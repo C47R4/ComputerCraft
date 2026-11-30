@@ -56,6 +56,30 @@ local function pad(s, w)
   return s .. string.rep(" ", w - #s)
 end
 
+-- Dugmeleri soldan saga diz, sigmayan alt satira gecsin.
+-- items: { {label=, bg=, fn=} | {label=, text=true, fg=} }  -> satirlar
+local function flow(items, x0, xmax)
+  local rows, row, x = {}, {}, x0
+  for _, it in ipairs(items) do
+    local w = #it.label
+    if #row > 0 and x + w - 1 > xmax then rows[#rows + 1] = row; row = {}; x = x0 end
+    row[#row + 1] = { x = x, it = it }
+    x = x + w + 1
+  end
+  if #row > 0 then rows[#rows + 1] = row end
+  return rows
+end
+
+local function drawFlow(rows, y0)
+  for i, row in ipairs(rows) do
+    for _, c in ipairs(row) do
+      if c.it.text then text(c.x, y0 + i - 1, c.it.label, c.it.fg or colors.white)
+      else btn(c.x, y0 + i - 1, c.it.label, c.it.bg or colors.lightGray, c.it.fn) end
+    end
+  end
+  return y0 + #rows
+end
+
 function P.flash(msg)
   P.flashMsg = tostring(msg)
   P.flashUntil = U.now() + 6
@@ -77,7 +101,19 @@ function P.clearModals() P.stack = {} end
 local function drawMenu(m, W, H)
   local items = m.items()
   local y0 = 3
-  local per = math.max(1, H - y0 - 1)
+  -- alt dugme satirlari (GERI her zaman ilk; dar ekranda alt satira kayar)
+  local function navItems(pages)
+    local nav = { { label = m.backLabel or " GERI ", bg = colors.red, fn = m.back or P.pop } }
+    if pages > 1 then
+      nav[#nav + 1] = { label = " < ", bg = colors.lightGray, fn = function() m.page = math.max(1, (m.page or 1) - 1) end }
+      nav[#nav + 1] = { label = (m.page or 1) .. "/" .. pages, text = true }
+      nav[#nav + 1] = { label = " > ", bg = colors.lightGray, fn = function() m.page = math.min(pages, (m.page or 1) + 1) end }
+    end
+    for _, b in ipairs(m.buttons or {}) do nav[#nav + 1] = { label = b.label, bg = b.bg or colors.cyan, fn = b.fn } end
+    return flow(nav, 2, W - 1)
+  end
+  local navRows = #navItems(2)
+  local per = math.max(1, H - y0 - navRows)
   local pages = math.max(1, math.ceil(#items / per))
   m.page = math.min(m.page or 1, pages)
   for i = 1, per do
@@ -87,14 +123,8 @@ local function drawMenu(m, W, H)
     if it.fn then btn(2, y, pad(it.label, W - 3), it.bg or colors.lightGray, it.fn)
     else text(2, y, it.label, it.fg or colors.white, W - 2, it.bg) end
   end
-  local x = 2
-  if pages > 1 then
-    x = btn(x, H, " < ", colors.lightGray, function() m.page = math.max(1, m.page - 1) end)
-    text(x, H, m.page .. "/" .. pages, colors.white); x = x + #(m.page .. "/" .. pages) + 1
-    x = btn(x, H, " > ", colors.lightGray, function() m.page = math.min(pages, m.page + 1) end)
-  end
-  for _, b in ipairs(m.buttons or {}) do x = btn(x, H, b.label, b.bg or colors.cyan, b.fn) end
-  btn(x, H, m.backLabel or " GERI ", colors.red, m.back or P.pop)
+  local rows = navItems(pages)
+  drawFlow(rows, H - #rows + 1)
 end
 
 function P.menu(title, items, opts)
@@ -581,7 +611,46 @@ function P.view3d()
   local function cmd(fn) return function() fn(); m.dirty = true end end
   m.draw = function(_, W, H)
     if cam.res == nil or cam.resAuto == nil then cam.res = (W * H > 1800) and 2 or 1; cam.resAuto = true end
-    local vh = H - 3
+    -- kontroller (KAPAT ilk; dar monitorde alt satira kayar)
+    local st = math.max(1, floor((cam.dist or 12) / 6))
+    local ctrl = { { label = " KAPAT ", bg = colors.red, fn = P.pop } }
+    local function add(label, bg, f) ctrl[#ctrl + 1] = { label = label, bg = bg, fn = cmd(f) } end
+    if cam.mode == "orbit" then
+      add(" << ", colors.lightGray, function() R3.orbit(cam, -math.pi / 8, 0) end)
+      add(" >> ", colors.lightGray, function() R3.orbit(cam, math.pi / 8, 0) end)
+      add(" UST ", colors.lightGray, function() R3.orbit(cam, 0, -0.2) end)
+      add(" ALT ", colors.lightGray, function() R3.orbit(cam, 0, 0.2) end)
+      add(" YAKIN ", colors.lime, function() R3.zoom(cam, 0.75) end)
+      add(" UZAK ", colors.lime, function() R3.zoom(cam, 1.33) end)
+      add(" < ", colors.gray, function() R3.pan(cam, -st, 0) end)
+      add(" ^ ", colors.gray, function() R3.pan(cam, 0, st) end)
+      add(" v ", colors.gray, function() R3.pan(cam, 0, -st) end)
+      add(" > ", colors.gray, function() R3.pan(cam, st, 0) end)
+    else
+      add(" << ", colors.lightGray, function() R3.turn(cam, -math.pi / 8, 0) end)
+      add(" ILERI ", colors.lime, function() R3.move(cam, 2, 0, 0) end)
+      add(" GERI ", colors.orange, function() R3.move(cam, -2, 0, 0) end)
+      add(" >> ", colors.lightGray, function() R3.turn(cam, math.pi / 8, 0) end)
+      add(" SOL ", colors.lightGray, function() R3.move(cam, 0, -2, 0) end)
+      add(" SAG ", colors.lightGray, function() R3.move(cam, 0, 2, 0) end)
+      add(" YUKARI ", colors.lightGray, function() R3.move(cam, 0, 0, 1) end)
+      add(" ASAGI ", colors.lightGray, function() R3.move(cam, 0, 0, -1) end)
+      add(" BAK^ ", colors.lightGray, function() R3.turn(cam, 0, 0.2) end)
+      add(" BAKv ", colors.lightGray, function() R3.turn(cam, 0, -0.2) end)
+    end
+    add(" MERKEZ ", colors.cyan, function()
+      if not R3.focusMap(cam) then P.flash("Harita henuz bos") end
+    end)
+    add(" LIDER ", colors.cyan, function()
+      local p = leaderPos()
+      if p then R3.focusPoint(cam, p, 12) else P.flash("Lider konumu yok") end
+    end)
+    add(cam.mode == "orbit" and " MOD:ORBIT " or " MOD:YURU ", colors.yellow, function() R3.toggleMode(cam) end)
+    add(" XRAY ", cam.xray and colors.lime or colors.gray, function() cam.xray = not cam.xray end)
+    add(" DETAY ", cam.res == 1 and colors.lime or colors.gray, function() cam.res = (cam.res == 1) and 2 or 1 end)
+    local rows = flow(ctrl, 1, W)
+
+    local vh = math.max(3, H - 1 - #rows)
     if m.dirty or U.now() - m.at > 3 or m.w ~= W or m.h ~= vh then
       m.frame = R3.render(cam, W, vh, R3.occupancy(P.ctl.members, SLOT_CHAR), true)
       m.dirty, m.at, m.w, m.h = false, U.now(), W, vh
@@ -598,43 +667,7 @@ function P.view3d()
     info = info .. (cam.xray and "  XRAY" or "") .. (cam.res > 1 and "  (hizli)" or "")
     text(1, 1, pad(info, W), colors.yellow, W, colors.gray)
 
-    local x, y1, y2 = 1, H - 1, H
-    if cam.mode == "orbit" then
-      local st = math.max(1, floor(cam.dist / 6))
-      x = btn(x, y1, " << ", colors.lightGray, cmd(function() R3.orbit(cam, -math.pi / 8, 0) end))
-      x = btn(x, y1, " >> ", colors.lightGray, cmd(function() R3.orbit(cam, math.pi / 8, 0) end))
-      x = btn(x, y1, " UST ", colors.lightGray, cmd(function() R3.orbit(cam, 0, -0.2) end))
-      x = btn(x, y1, " ALT ", colors.lightGray, cmd(function() R3.orbit(cam, 0, 0.2) end))
-      x = btn(x, y1, " YAKIN ", colors.lime, cmd(function() R3.zoom(cam, 0.75) end))
-      x = btn(x, y1, " UZAK ", colors.lime, cmd(function() R3.zoom(cam, 1.33) end))
-      x = btn(x, y1, " < ", colors.gray, cmd(function() R3.pan(cam, -st, 0) end))
-      x = btn(x, y1, " ^ ", colors.gray, cmd(function() R3.pan(cam, 0, st) end))
-      x = btn(x, y1, " v ", colors.gray, cmd(function() R3.pan(cam, 0, -st) end))
-      btn(x, y1, " > ", colors.gray, cmd(function() R3.pan(cam, st, 0) end))
-    else
-      x = btn(x, y1, " << ", colors.lightGray, cmd(function() R3.turn(cam, -math.pi / 8, 0) end))
-      x = btn(x, y1, " ILERI ", colors.lime, cmd(function() R3.move(cam, 2, 0, 0) end))
-      x = btn(x, y1, " GERI ", colors.orange, cmd(function() R3.move(cam, -2, 0, 0) end))
-      x = btn(x, y1, " >> ", colors.lightGray, cmd(function() R3.turn(cam, math.pi / 8, 0) end))
-      x = btn(x, y1, " SOL ", colors.lightGray, cmd(function() R3.move(cam, 0, -2, 0) end))
-      x = btn(x, y1, " SAG ", colors.lightGray, cmd(function() R3.move(cam, 0, 2, 0) end))
-      x = btn(x, y1, " YUKARI ", colors.lightGray, cmd(function() R3.move(cam, 0, 0, 1) end))
-      x = btn(x, y1, " ASAGI ", colors.lightGray, cmd(function() R3.move(cam, 0, 0, -1) end))
-      x = btn(x, y1, " BAK^ ", colors.lightGray, cmd(function() R3.turn(cam, 0, 0.2) end))
-      btn(x, y1, " BAKv ", colors.lightGray, cmd(function() R3.turn(cam, 0, -0.2) end))
-    end
-    x = 1
-    x = btn(x, y2, " MERKEZ ", colors.cyan, cmd(function()
-      if not R3.focusMap(cam) then P.flash("Harita henuz bos") end
-    end))
-    x = btn(x, y2, " LIDER ", colors.cyan, cmd(function()
-      local p = leaderPos()
-      if p then R3.focusPoint(cam, p, 12) else P.flash("Lider konumu yok") end
-    end))
-    x = btn(x, y2, cam.mode == "orbit" and " MOD:ORBIT " or " MOD:YURU ", colors.yellow, cmd(function() R3.toggleMode(cam) end))
-    x = btn(x, y2, " XRAY ", cam.xray and colors.lime or colors.gray, cmd(function() cam.xray = not cam.xray end))
-    x = btn(x, y2, " DETAY ", cam.res == 1 and colors.lime or colors.gray, cmd(function() cam.res = (cam.res == 1) and 2 or 1 end))
-    btn(x, y2, " KAPAT ", colors.red, P.pop)
+    drawFlow(rows, H - #rows + 1)
   end
   P.push(m)
 end
@@ -666,29 +699,32 @@ local function tabs(ctl)
   return r
 end
 
-local function actionButtons(ctl, e, sx, y)
+local function actionButtons(ctl, e, sx, y, SW)
   local function act(a) return function() try(ctl.action(e, a)) end end
-  local bx = btn(sx, y, "DEPLOY", colors.yellow, act("deploy"))
-  bx = btn(bx, y, "START", colors.lime, act("start"))
-  btn(bx, y, "PAUSE", colors.orange, act("pause"))
-  y = y + 2
-  bx = btn(sx, y, "RECALL", colors.magenta, act("recall"))
-  bx = btn(bx, y, "STOP", colors.red, act("stop"))
-  btn(bx, y, "FILL", colors.cyan, function() ctl.fill(e) end)
-  return y + 2
+  local rows = flow({
+    { label = "DEPLOY", bg = colors.yellow, fn = act("deploy") },
+    { label = "START", bg = colors.lime, fn = act("start") },
+    { label = "PAUSE", bg = colors.orange, fn = act("pause") },
+    { label = "RECALL", bg = colors.magenta, fn = act("recall") },
+    { label = "STOP", bg = colors.red, fn = act("stop") },
+    { label = "FILL", bg = colors.cyan, fn = function() ctl.fill(e) end },
+  }, sx, sx + SW - 1)
+  return drawFlow(rows, y) + 1
 end
 
-local function manageButtons(ctl, e, sx, y, canDelete)
-  local bx = btn(sx, y, "AYAR", colors.lightBlue, function() P.settings(e) end)
-  bx = btn(bx, y, "ATA", colors.lightBlue, function() assignForEntity(e) end)
+local function manageButtons(ctl, e, sx, y, canDelete, SW)
+  local items = {
+    { label = "AYAR", bg = colors.lightBlue, fn = function() P.settings(e) end },
+    { label = "ATA", bg = colors.lightBlue, fn = function() assignForEntity(e) end },
+  }
   if canDelete then
-    btn(bx, y, "SIL", colors.red, function()
+    items[#items + 1] = { label = "SIL", bg = colors.red, fn = function()
       P.confirm(e.name .. " silinsin mi?", function()
         if try(ctl.delete(e)) then P.selName, P.sub = nil, nil end
       end)
-    end)
+    end }
   end
-  return y + 2
+  return drawFlow(flow(items, sx, sx + SW - 1), y) + 1
 end
 
 local function drawUnit(ctl, u, sx, y, SW, H)
@@ -703,8 +739,8 @@ local function drawUnit(ctl, u, sx, y, SW, H)
   text(sx, y, "Bas: " .. (u.origin and U.key(u.origin) or "(lider konumu)"), colors.lightGray, SW); y = y + 1
   local on, tot = u:onlineCount()
   text(sx, y, ("Uye: %d/%d  Rota: %d"):format(on, tot, u.cfg.length), colors.lightGray, SW); y = y + 2
-  if not u.parent then y = actionButtons(ctl, u, sx, y) end
-  y = manageButtons(ctl, u, sx, y, not u.parent)
+  if not u.parent then y = actionButtons(ctl, u, sx, y, SW) end
+  y = manageButtons(ctl, u, sx, y, not u.parent, SW)
 
   for _, slot in ipairs(u:slotList()) do
     if y >= H then break end
@@ -736,8 +772,8 @@ local function drawSwarm(ctl, sw, sx, y, SW, H)
   text(sx, y, sw.msg or "", colors.lightGray, SW); y = y + 1
   text(sx, y, ("Rota:%d Kat arasi:%d Fark:%d"):format(sw.cfg.length, sw.cfg.layerGap, sw.cfg.maxLag), colors.lightGray, SW); y = y + 1
   text(sx, y, "Bas: " .. (sw.origin and U.key(sw.origin) or "(1. grup lideri)") .. " " .. U.dirName(sw.heading), colors.lightGray, SW); y = y + 2
-  y = actionButtons(ctl, sw, sx, y)
-  y = manageButtons(ctl, sw, sx, y, true)
+  y = actionButtons(ctl, sw, sx, y, SW)
+  y = manageButtons(ctl, sw, sx, y, true, SW)
   text(sx, y, "Katmanlar (dokun: detay)", colors.white, SW); y = y + 1
   local gs = sw:groupList()
   for i = #gs, 1, -1 do
@@ -763,28 +799,35 @@ local function drawMain(ctl, W, H)
   local unit = cur and (isSwarm and (P.sub and ctl.units[P.sub]) or (not isSwarm and cur.e)) or nil
   if isSwarm and P.sub and not unit then P.sub = nil end
 
-  -- ust bar
-  mon.setCursorPos(1, 1)
-  mon.setBackgroundColor(colors.gray)
-  mon.clearLine()
-  mon.setTextColor(colors.yellow)
-  mon.write(" HIVEMIND ")
-  local right = W - 33
-  btn(right, 1, " + ", colors.cyan, P.newMenu)
-  btn(right + 4, 1, " 3D ", colors.lime, P.view3d)
-  btn(right + 9, 1, " BLOK ", colors.lightBlue, P.blocksPage)
-  btn(right + 16, 1, " KARAKOL ", colors.orange, P.outpostsPage)
-  btn(right + 26, 1, " CEVHER ", colors.lightBlue, P.oresPage)
-  local x = 12
+  -- ust bar: sekmeler + dugmeler; sigmayan alt satira kayar
+  local bar = {}
+  if W >= 60 then bar[1] = { label = "HIVEMIND", text = true, fg = colors.yellow } end
   for _, t in ipairs(list) do
-    if x + #t.label + 2 > right - 1 then break end
-    x = btn(x, 1, " " .. t.label .. " ", t == cur and colors.lime or colors.lightGray, function()
+    bar[#bar + 1] = { label = " " .. t.label .. " ", bg = t == cur and colors.lime or colors.lightGray, fn = function()
       P.selName = t.name; P.sub = nil; P.panX, P.panZ = 0, 0
-    end)
+    end }
   end
+  bar[#bar + 1] = { label = " + ", bg = colors.cyan, fn = P.newMenu }
+  bar[#bar + 1] = { label = " 3D ", bg = colors.lime, fn = P.view3d }
+  bar[#bar + 1] = { label = " BLOK ", bg = colors.lightBlue, fn = P.blocksPage }
+  bar[#bar + 1] = { label = " KARAKOL ", bg = colors.orange, fn = P.outpostsPage }
+  bar[#bar + 1] = { label = " CEVHER ", bg = colors.lightBlue, fn = P.oresPage }
+  local barRows = flow(bar, 1, W)
+  for r = 1, #barRows do
+    mon.setCursorPos(1, r)
+    mon.setBackgroundColor(colors.gray)
+    mon.clearLine()
+  end
+  for i, row in ipairs(barRows) do
+    for _, c in ipairs(row) do
+      if c.it.text then text(c.x, i, c.it.label, c.it.fg, nil, colors.gray)
+      else btn(c.x, i, c.it.label, c.it.bg, c.it.fn) end
+    end
+  end
+  local top = #barRows
 
   local SW = math.min(32, math.floor(W * 0.45))
-  local mapW, mapH = W - SW - 1, H - 1
+  local mapW, mapH = W - SW - 1, H - top
   local sx = mapW + 2
 
   local focus = unit or (isSwarm and cur.e:groupList()[1]) or nil
@@ -834,11 +877,11 @@ local function drawMain(ctl, W, H)
       if o then ch, fg = o.c, o.fg; if bg == colors.gray then bg = colors.black end end
       t[col], f[col], b[col] = ch, hex(fg), hex(bg)
     end
-    mon.setCursorPos(1, row + 1)
+    mon.setCursorPos(1, row + top)
     mon.blit(table.concat(t), table.concat(f), table.concat(b))
   end
 
-  local y = 2
+  local y = top + 1
   if not cur then
     text(sx, y, "Birim yok. [+] ile olusturun.", colors.white, SW)
     y = y + 2
