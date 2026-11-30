@@ -162,6 +162,21 @@ Metin/sayı gereken her yerde monitörde **dokunmatik klavye** açılır.
 | `SIL` | Onay sorarak birimi/sürüyü sil |
 | Harita | `Y-` `Y+` katman, `TAKIP`, `< ^ v >` kaydır, `ORTALA` |
 
+### 3B ASCII görüntüleyici
+
+Scratch'teki "2D motorda 3D" raycaster'lar gibi: ekrandaki her karakter için kameradan bir ışın atılır ve
+haritada blok blok ilerlenir (3D DDA). Işın ilk dolu bloğa çarpınca uzaklığa göre `@ % # * + = - : .`
+(yakından uzağa) karakteri, blok türüne göre renk seçilir. Taş yüzeye göre gölgelenir (üst/alt açık,
+yanlar koyu); listedeki bloklar kendi renginde, yakındaysa kendi simgesiyle çizilir. Bilinmeyen hücreler ve
+hava saydamdır, yani sadece turtle'ların gördüğü yüzeyler görünür. Turtle'lar slot harfiyle (`@ < > M s`) çizilir.
+
+- **Panel:** üst barda `3D`. `<<` `>>` dön, `ILERI` `GERI` `SOL` `SAG` `YUKARI` `ASAGI` yürü, `BAK^` `BAKv`,
+  `XRAY` (sadece focus/good bloklar ve turtle'lar: damarları taşın arkasından gösterir),
+  `DETAY` (tam / yarım çözünürlük; büyük monitörde yarım daha hızlı), `LIDER` (seçili birimin liderinin arkasına ışınlan), `KAPAT`.
+- **Terminal:** `view [ad]` — `WASD` yürü, oklar bak, `R`/`F` yukarı/aşağı, `X` xray, `Z` detay, `L` lider, `Q` çıkış.
+
+Kare sadece kamera hareket edince ya da 3 saniyede bir (turtle'lar ilerledikçe) yeniden hesaplanır.
+
 ### Terminal
 
 Blok listeleri:
@@ -232,6 +247,7 @@ Turtle'lar: `@` lider, `<` `>` kollar, `M` ana loader, `s` yedek loader (sarı =
 | `lib/astar.lua` | Loaderlar için yol bulma |
 | `lib/blocks.lua` | Focus / good listeleri, eşya tahmini |
 | `lib/panel.lua` | Monitör arayüzü |
+| `lib/render3d.lua` | 3B ASCII görüntüleyici (voxel raycaster) |
 | `lib/sched.lua`, `lib/net.lua`, `lib/util.lua`, `lib/config.lua` | Yardımcılar |
 | `tools/sim.lua` | Oyun dışı test simülatörü: 1 solo + 2 gruplu sürü senaryosu (`lua5.4 hivemind/tools/sim.lua`) |
 

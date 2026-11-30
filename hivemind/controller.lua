@@ -17,6 +17,7 @@ local Unit = require("lib.unit")
 local Swarm = require("lib.swarm")
 local Blocks = require("lib.blocks")
 local Panel = require("lib.panel")
+local R3 = require("lib.render3d")
 
 local Ctl = { members = {}, units = {}, swarms = {}, nextCmd = 0, logs = {}, dirty = false }
 Ctl.Unit, Ctl.Swarm, Ctl.Blocks, Ctl.Map = Unit, Swarm, Blocks, Map
@@ -450,6 +451,7 @@ blocks                   focus / good listeleri
 block add <ad> [focus|good] [simge] [renk]
 block del|move|sym|color <ad> [deger]
   (* joker: "*iron_ore", modlu: "create:zinc_ore")
+view [ad]                3B ASCII goruntuleyici
 log [n]   save   ores   exit]]
 
 local function getEntity(name)
@@ -660,6 +662,59 @@ CMDS.ores = function()
   print("Haritadaki (kazilmamis) focus/good bloklar:")
   for _, r in ipairs(st) do print(("  %-5s %-26s %d"):format(r.list, r.name, r.count)) end
   print("Bilinen hucre: " .. Map.known)
+end
+
+-- 3B ASCII goruntuleyici (terminalde, klavyeyle)
+CMDS.view = function(a)
+  local e = a[1] and getEntity(a[1])
+  local u = e and (Ctl.isSwarm(e) and e:groupList()[1] or e)
+  local function leaderCam()
+    local L = u and u:member("leader")
+    if L and L.pos then return R3.cameraBehind(L.pos, u.heading or L.dir, 4) end
+    for _, m in pairs(Ctl.members) do if m.pos then return R3.cameraBehind(m.pos, m.dir, 4) end end
+    return R3.newCamera({ x = 0, y = 64, z = 0 }, 0)
+  end
+  local cam = leaderCam()
+  local color = term.isColor and term.isColor()
+  local help = "WASD:yuru oklar:bak R/F:yukari/asagi X:xray Z:detay L:lider Q:cikis"
+  while true do
+    local W, H = term.getSize()
+    local frame = R3.render(cam, W, H - 1, R3.occupancy(Ctl.members), color)
+    R3.blit(term, frame, 1)
+    term.setCursorPos(1, H)
+    term.setBackgroundColor(colors.gray)
+    term.setTextColor(colors.yellow)
+    term.clearLine()
+    term.write((("%d,%d,%d %s %s| "):format(math.floor(cam.x), math.floor(cam.y), math.floor(cam.z),
+      R3.headingName(cam), cam.xray and "XRAY " or "") .. help):sub(1, W))
+    term.setBackgroundColor(colors.black)
+    local timer = os.startTimer(3)
+    local ev, k
+    repeat
+      ev, k = os.pullEvent()
+    until (ev == "key") or (ev == "timer" and k == timer)
+    if ev == "key" then
+      if k == keys.q then break
+      elseif k == keys.w then R3.move(cam, 1, 0, 0)
+      elseif k == keys.s then R3.move(cam, -1, 0, 0)
+      elseif k == keys.a then R3.move(cam, 0, -1, 0)
+      elseif k == keys.d then R3.move(cam, 0, 1, 0)
+      elseif k == keys.r then R3.move(cam, 0, 0, 1)
+      elseif k == keys.f then R3.move(cam, 0, 0, -1)
+      elseif k == keys.left then R3.turn(cam, -math.pi / 12, 0)
+      elseif k == keys.right then R3.turn(cam, math.pi / 12, 0)
+      elseif k == keys.up then R3.turn(cam, 0, 0.15)
+      elseif k == keys.down then R3.turn(cam, 0, -0.15)
+      elseif k == keys.x then cam.xray = not cam.xray
+      elseif k == keys.z then cam.res = (cam.res == 1) and 2 or 1
+      elseif k == keys.l then local c = leaderCam(); c.xray, c.res = cam.xray, cam.res; cam = c end
+    end
+  end
+  os.pullEvent("char")  -- 'q' karakterinin komut satirina dusmesini engelle
+  term.setBackgroundColor(colors.black)
+  term.setTextColor(colors.white)
+  term.clear()
+  term.setCursorPos(1, 1)
 end
 
 CMDS.exit = function() Sched.stop() end

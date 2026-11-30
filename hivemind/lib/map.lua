@@ -83,6 +83,11 @@ function Map.get(x, y, z)
   return id and Map.pal[id] or nil
 end
 
+-- Hizli erisim icin (3B goruntuleyici): chunk hucre tablosu, indeks = ((y+64)*16 + z%16)*16 + x%16
+function Map.cells(cx, cz)
+  return getChunk(cx, cz).cells
+end
+
 function Map.passable(x, y, z)
   local n = Map.get(x, y, z)
   return n ~= nil and U.PASSABLE[n] == true

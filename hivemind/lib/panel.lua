@@ -6,6 +6,7 @@
 local U = require("lib.util")
 local Map = require("lib.map")
 local Blocks = require("lib.blocks")
+local R3 = require("lib.render3d")
 
 local P = {
   selName = nil, sub = nil, y = nil, follow = true, panX = 0, panZ = 0,
@@ -23,6 +24,7 @@ local STATE_COLOR = {
 }
 
 local function hex(c) return string.format("%x", math.floor(math.log(c) / math.log(2) + 0.5)) end
+local floor = math.floor
 local function fgFor(bg) return DARK[bg] and colors.white or colors.black end
 
 ---------------------------------------------------------------- cizim yardimcilari
@@ -435,6 +437,51 @@ function P.oresPage()
   end)
 end
 
+---------------------------------------------------------------- 3B goruntuleyici
+local function leaderCamera()
+  local f = P.focus
+  local L = f and f:member("leader")
+  if L and L.pos then return R3.cameraBehind(L.pos, f.heading or L.dir, 4) end
+  for _, m in pairs(P.ctl.members) do if m.pos then return R3.cameraBehind(m.pos, m.dir, 4) end end
+  return R3.newCamera({ x = 0, y = 64, z = 0 }, 0)
+end
+
+function P.view3d()
+  local cam = leaderCamera()
+  local m = { title = "3D", dirty = true, at = 0 }
+  local function cmd(fn) return function() fn(); m.dirty = true end end
+  m.draw = function(_, W, H)
+    if cam.res == nil then cam.res = (W * H > 1800) and 2 or 1 end
+    local vh = H - 3
+    if m.dirty or U.now() - m.at > 3 or m.w ~= W or m.h ~= vh then
+      m.frame = R3.render(cam, W, vh, R3.occupancy(P.ctl.members, SLOT_CHAR), true)
+      m.dirty, m.at, m.w, m.h = false, U.now(), W, vh
+    end
+    R3.blit(P.mon, m.frame, 2)
+    text(1, 1, pad((" 3D  x=%d y=%d z=%d  %s  bakis:%d  %s%s"):format(floor(cam.x), floor(cam.y), floor(cam.z),
+      R3.headingName(cam), math.floor(math.deg(cam.pitch)), cam.xray and "XRAY " or "", cam.res > 1 and "(hizli)" or ""), W),
+      colors.yellow, W, colors.gray)
+    local x = 1
+    local y1, y2 = H - 1, H
+    x = btn(x, y1, " << ", colors.lightGray, cmd(function() R3.turn(cam, -math.pi / 8, 0) end))
+    x = btn(x, y1, " ILERI ", colors.lime, cmd(function() R3.move(cam, 2, 0, 0) end))
+    x = btn(x, y1, " >> ", colors.lightGray, cmd(function() R3.turn(cam, math.pi / 8, 0) end))
+    x = btn(x, y1, " SOL ", colors.lightGray, cmd(function() R3.move(cam, 0, -2, 0) end))
+    x = btn(x, y1, " SAG ", colors.lightGray, cmd(function() R3.move(cam, 0, 2, 0) end))
+    x = btn(x, y1, " YUKARI ", colors.lightGray, cmd(function() R3.move(cam, 0, 0, 1) end))
+    btn(x, y1, " ASAGI ", colors.lightGray, cmd(function() R3.move(cam, 0, 0, -1) end))
+    x = 1
+    x = btn(x, y2, " GERI ", colors.orange, cmd(function() R3.move(cam, -2, 0, 0) end))
+    x = btn(x, y2, " BAK^ ", colors.lightGray, cmd(function() R3.turn(cam, 0, 0.2) end))
+    x = btn(x, y2, " BAKv ", colors.lightGray, cmd(function() R3.turn(cam, 0, -0.2) end))
+    x = btn(x, y2, " XRAY ", cam.xray and colors.lime or colors.gray, cmd(function() cam.xray = not cam.xray end))
+    x = btn(x, y2, " DETAY ", cam.res == 1 and colors.lime or colors.gray, cmd(function() cam.res = (cam.res == 1) and 2 or 1 end))
+    x = btn(x, y2, " LIDER ", colors.cyan, cmd(function() local c = leaderCamera(); c.xray, c.res = cam.xray, cam.res; cam = c end))
+    btn(x, y2, " KAPAT ", colors.red, P.pop)
+  end
+  P.push(m)
+end
+
 ---------------------------------------------------------------- ana ekran
 local function cellStyle(name)
   if not name then return " ", colors.black, colors.black end
@@ -565,10 +612,11 @@ local function drawMain(ctl, W, H)
   mon.clearLine()
   mon.setTextColor(colors.yellow)
   mon.write(" HIVEMIND ")
-  local right = W - 18
+  local right = W - 23
   btn(right, 1, " + ", colors.cyan, P.newMenu)
-  btn(right + 4, 1, " BLOK ", colors.lightBlue, P.blocksPage)
-  btn(right + 11, 1, " CEVHER ", colors.lightBlue, P.oresPage)
+  btn(right + 4, 1, " 3D ", colors.lime, P.view3d)
+  btn(right + 9, 1, " BLOK ", colors.lightBlue, P.blocksPage)
+  btn(right + 16, 1, " CEVHER ", colors.lightBlue, P.oresPage)
   local x = 12
   for _, t in ipairs(list) do
     if x + #t.label + 2 > right - 1 then break end
@@ -582,6 +630,7 @@ local function drawMain(ctl, W, H)
   local sx = mapW + 2
 
   local focus = unit or (isSwarm and cur.e:groupList()[1]) or nil
+  P.focus = focus
   local center
   if focus then
     local L = focus:member("leader")

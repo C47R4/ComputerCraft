@@ -438,6 +438,8 @@ touchSeq(2, { "BLOK", "+ YENI BLOK", "(dokun ve yaz)", "a", "m", "e", "t", "h", 
   "SEC#1", "$", "SEC#2", "purple", "EKLE", "GERI" })
 -- 2) suru ayari panelden: rota uzunlugu 70
 touchSeq(14, { "#alpha", "AYAR", "Rota uzunlugu", "TEMIZLE", "7", "0", "TAMAM", "GERI" })
+-- 3) 3B goruntuleyici
+touchSeq(150, { "3D", "ILERI", ">>", "XRAY", "DETAY", "LIDER", "KAPAT" })
 local ctl = makeComputer({ program = "controller.lua", label = "ctl", script = script, monitor = true, verbose = true })
 local tlist = {}
 for i = 0, 9 do
@@ -511,6 +513,39 @@ while NOW < MAXTIME do
     local line = {}
     for _, t in ipairs(tlist) do line[#line + 1] = string.format("#%d%s(%d,%d,%d)f%d", t.id, t.kind == "loader" and "L" or "", t.pos.x, t.pos.y, t.pos.z, t.fuel) end
     print(string.format("== t=%.0f oresMined=%d %s", NOW, World.oresMined or 0, table.concat(line, " ")))
+  end
+end
+
+-- 3B goruntuleyiciden ornek kareler (konsola)
+do
+  local R = ctl.requireCache["lib.render3d"]
+  if R then
+    local function show(title, cam)
+      local co = coroutine.create(function() return R.render(cam, 78, 24, {}, true) end)
+      local ok, frame = coroutine.resume(co)
+      while coroutine.status(co) ~= "dead" do ok, frame = coroutine.resume(co, "hm_render") end
+      print("---- " .. title)
+      for _, r in ipairs(frame) do print(r[1]) end
+    end
+    local cam = R.newCamera({ x = 6, y = 39, z = -1 }, 0)
+    show("koridor (normal)", cam)
+    -- haritada kalan (kazilmamis) focus/good bloklar
+    local Ctl_ore = {}
+    local Map = ctl.requireCache["lib.map"]
+    local Blocks = ctl.requireCache["lib.blocks"]
+    local n, first = 0, nil
+    for k, ch in pairs(Map.chunks) do
+      for i, id in pairs(ch.cells) do
+        if Blocks.find(Map.pal[id]) then n = n + 1; if not first then first = { k, i } end end
+      end
+    end
+    print("haritada kalan focus/good blok:", n)
+    -- xray testi icin haritaya birkac cevher yaz
+    for _, c in ipairs({ { 6, 39, -12 }, { 7, 39, -12 }, { 7, 40, -12 }, { 2, 41, -20 }, { 10, 38, -6 } }) do
+      Map.set(c[1], c[2], c[3], (c[1] == 2) and "redstone_ore" or "diamond_ore")
+    end
+    cam = R.newCamera({ x = 6, y = 46, z = 8 }, 0); cam.pitch = -0.35; cam.xray = true
+    show("xray (yukaridan, rotaya dogru)", cam)
   end
 end
 
