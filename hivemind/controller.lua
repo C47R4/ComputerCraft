@@ -19,7 +19,7 @@ local Blocks = require("lib.blocks")
 local Panel = require("lib.panel")
 local R3 = require("lib.render3d")
 
-local Ctl = { members = {}, units = {}, swarms = {}, nextCmd = 0, logs = {}, dirty = false }
+local Ctl = { members = {}, units = {}, swarms = {}, outposts = {}, nextCmd = 0, logs = {}, dirty = false }
 Ctl.Unit, Ctl.Swarm, Ctl.Blocks, Ctl.Map = Unit, Swarm, Blocks, Map
 
 ---------------------------------------------------------------- log
@@ -33,7 +33,8 @@ end
 
 ---------------------------------------------------------------- kalicilik
 function Ctl.save()
-  local data = { units = {}, swarms = {}, members = {}, blocks = Blocks.export(), mapBounds = Map.bounds }
+  local data = { units = {}, swarms = {}, members = {}, blocks = Blocks.export(), mapBounds = Map.bounds, outposts = {} }
+  for n, o in pairs(Ctl.outposts) do data.outposts[n] = { name = o.name, pos = o.pos, dir = o.dir } end
   for name, u in pairs(Ctl.units) do data.units[name] = u:serialize() end
   for name, sw in pairs(Ctl.swarms) do data.swarms[name] = sw:serialize() end
   for id, m in pairs(Ctl.members) do
@@ -54,6 +55,7 @@ function Ctl.load()
   if type(data) ~= "table" then return end
   if data.blocks then Blocks.import(data.blocks) end
   if data.mapBounds then Map.bounds = data.mapBounds end
+  for n, o in pairs(data.outposts or {}) do Ctl.outposts[n] = { name = n, pos = o.pos, dir = o.dir or 0 } end
   for id, m in pairs(data.members or {}) do
     Ctl.members[id] = { id = id, label = m.label, kind = m.kind, pos = m.pos, dir = m.dir, lastDone = 0 }
   end
@@ -82,9 +84,19 @@ function Ctl.command(m, op, params)
   return id
 end
 
-function Ctl.path(from, to, max)
+-- avoidId verilirse diger turtle'larin durdugu hucrelerden kacinilir (hedef haric)
+function Ctl.path(from, to, max, avoidId)
   if not from or not to then return {}, false end
-  return AStar.find(from, to, Map.passable, max or cfg.astarMax)
+  local pass = Map.passable
+  if avoidId then
+    local occ = {}
+    for id, m in pairs(Ctl.members) do
+      if id ~= avoidId and m.pos and U.online(m) then occ[U.key(m.pos)] = true end
+    end
+    occ[U.key(to)] = nil
+    pass = function(x, y, z) return not occ[x .. "," .. y .. "," .. z] and Map.passable(x, y, z) end
+  end
+  return AStar.find(from, to, pass, max or cfg.astarMax)
 end
 
 ---------------------------------------------------------------- mesajlar
@@ -113,6 +125,7 @@ function Ctl.handle(id, msg)
     m.lastSeen = U.now()
     if msg.pos then m.pos = msg.pos end
     if msg.dir then m.dir = msg.dir end
+    if msg.fuel then m.fuel = msg.fuel end
     if msg.id >= (m.lastDone or 0) then
       m.lastDone, m.lastOk, m.lastWhy = msg.id, msg.ok, msg.why
     end
@@ -319,6 +332,7 @@ function Ctl.unitAction(u, act)
     u:setState("paused", "Duraklatildi")
   elseif act == "recall" then
     if not u.origin then return false, "birim hic yerlesmedi" end
+    u.autoResume = false
     u:setState("recalling", "Geri cagriliyor")
   elseif act == "stop" then
     for _, id in pairs(u.slots) do
@@ -375,6 +389,39 @@ function Ctl.setCfg(e, key, v)
   v = tonumber(v)
   if not v then return false, "sayi bekleniyor" end
   e.cfg[key] = v
+  Ctl.dirty = true
+  return true
+end
+
+---------------------------------------------------------------- karakollar
+function Ctl.outpostSet(name, pos, dir)
+  name = name and tostring(name)
+  if not name or name == "" then return false, "karakol adi bos" end
+  if not pos or not (pos.x and pos.y and pos.z) then return false, "koordinat eksik" end
+  local o = Ctl.outposts[name]
+  if not o then o = { name = name }; Ctl.outposts[name] = o; Ctl.log("Karakol eklendi: " .. name) end
+  o.pos = { x = math.floor(pos.x), y = math.floor(pos.y), z = math.floor(pos.z) }
+  o.dir = U.parseDir(dir) or o.dir or 0
+  Ctl.dirty = true
+  return true, o
+end
+
+function Ctl.outpostDel(name)
+  if not Ctl.outposts[name or ""] then return false, "karakol yok: " .. tostring(name) end
+  Ctl.outposts[name] = nil
+  for _, u in pairs(Ctl.units) do if u.outpost == name then u.outpost = nil end end
+  for _, sw in pairs(Ctl.swarms) do if sw.outpost == name then sw.outpost = nil end end
+  Ctl.log("Karakol silindi: " .. name)
+  Ctl.dirty = true
+  return true
+end
+
+-- Birimi/suruyu karakola bagla (name nil -> baglantiyi kaldir)
+function Ctl.attach(e, name)
+  if name and not Ctl.outposts[name] then return false, "karakol yok: " .. tostring(name) end
+  if not Ctl.isSwarm(e) and e.parent then return false, e.name .. " surude; karakolu suruye baglayin" end
+  e.outpost = name
+  if Ctl.isSwarm(e) then for _, g in ipairs(e:groupList()) do g.outpost = name end end
   Ctl.dirty = true
   return true
 end
@@ -452,6 +499,11 @@ blocks                   focus / good listeleri
 block add <ad> [focus|good] [simge] [renk]
 block del|move|sym|color <ad> [deger]
   (* joker: "*iron_ore", modlu: "create:zinc_ore")
+outposts                 karakollari listele
+outpost add <ad> <x> <y> <z> [yon]  (dock; alti: bosaltma
+  sandigi, ustu: yakit sandigi; yon: park sirasi)
+outpost move|dir|del <ad> ...
+attach <birim|suru> <karakol|none>
 view [ad]                3B ASCII goruntuleyici
 log [n]   save   ores   exit]]
 
@@ -576,6 +628,45 @@ CMDS.set = function(a)
   print("Tamam")
 end
 
+CMDS.outposts = function()
+  local any = false
+  for n, o in pairs(Ctl.outposts) do
+    any = true
+    local users = {}
+    for un, u in pairs(Ctl.units) do if u.outpost == n and not u.parent then users[#users + 1] = un end end
+    for sn, sw in pairs(Ctl.swarms) do if sw.outpost == n then users[#users + 1] = "#" .. sn end end
+    print(("%-10s %s yon:%s  bagli: %s"):format(n, U.key(o.pos), U.dirName(o.dir), table.concat(users, ",")))
+  end
+  if not any then print("Karakol yok. outpost add <ad> <x> <y> <z> [yon]") end
+end
+
+CMDS.outpost = function(a)
+  local sub, name = a[1], a[2]
+  local ok, err
+  if sub == "add" or sub == "move" then
+    local x, y, z = tonumber(a[3]), tonumber(a[4]), tonumber(a[5])
+    if not (x and y and z) then error("outpost " .. sub .. " <ad> <x> <y> <z> [north|east|south|west]", 0) end
+    if sub == "move" and not Ctl.outposts[name or ""] then error("karakol yok", 0) end
+    ok, err = Ctl.outpostSet(name, { x = x, y = y, z = z }, a[6])
+  elseif sub == "dir" then
+    local o = Ctl.outposts[name or ""]
+    if not o then error("karakol yok", 0) end
+    ok, err = Ctl.outpostSet(name, o.pos, a[3])
+  elseif sub == "del" then ok, err = Ctl.outpostDel(name)
+  else error("outpost add|move|dir|del", 0) end
+  if not ok then error(err, 0) end
+  print("Tamam")
+end
+
+CMDS.attach = function(a)
+  local e = getEntity(a[1])
+  local name = a[2]
+  if name == "none" or name == "yok" then name = nil end
+  local ok, err = Ctl.attach(e, name)
+  if not ok then error(err, 0) end
+  print(name and (e.name .. " -> karakol " .. name) or (e.name .. " karakoldan ayrildi"))
+end
+
 CMDS.blocks = function()
   for _, list in ipairs({ "focus", "good" }) do
     term.setTextColor(colors.yellow)
@@ -624,7 +715,7 @@ end
 CMDS.info = function(a)
   local e = getEntity(a[1])
   if Ctl.isSwarm(e) then
-    print("SURU " .. e.name .. ": " .. e.state .. " - " .. e.msg)
+    print("SURU " .. e.name .. ": " .. e.state .. " - " .. e.msg .. "  karakol: " .. tostring(e.outpost or "-"))
     print("Baslangic: " .. (e.origin and U.key(e.origin) or "-") .. " yon " .. U.dirName(e.heading))
     print(cfgLine(e.cfg))
     for i, g in ipairs(e:groupList()) do
@@ -635,7 +726,8 @@ CMDS.info = function(a)
     return
   end
   print(e.kind:upper() .. " " .. e.name .. ": " .. e.state .. " - " .. e.msg .. (e.parent and (" (suru " .. e.parent .. ")") or ""))
-  print("Baslangic: " .. (e.origin and U.key(e.origin) or "-") .. " yon " .. U.dirName(e.heading))
+  print("Baslangic: " .. (e.origin and U.key(e.origin) or "-") .. " yon " .. U.dirName(e.heading)
+    .. "  karakol: " .. tostring(e.outpost or "-"))
   print(("s=%d d=%d damar=%d atlanan=%d adim=%d"):format(e.s, e.d, e.stats.veins, e.stats.skipped, e.stats.steps))
   print(cfgLine(e.cfg))
   for _, slot in ipairs(e:slotList()) do

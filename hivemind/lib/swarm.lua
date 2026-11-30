@@ -25,7 +25,9 @@ function Swarm.new(ctl, name, data)
   self.origin, self.heading = nil, nil
   self.state = "idle"
   self.msg = ""
+  self.outpost = nil
   if data then
+    self.outpost = data.outpost
     self.groups = data.groups or {}
     U.merge(self.cfg, data.cfg)
     self.origin, self.heading = data.origin, data.heading
@@ -37,7 +39,7 @@ function Swarm.new(ctl, name, data)
 end
 
 function Swarm:serialize()
-  return { groups = self.groups, cfg = self.cfg, origin = self.origin, heading = self.heading, state = self.state }
+  return { outpost = self.outpost, groups = self.groups, cfg = self.cfg, origin = self.origin, heading = self.heading, state = self.state }
 end
 
 function Swarm:log(msg) self.ctl.log("{" .. self.name .. "} " .. msg) end
@@ -81,6 +83,7 @@ function Swarm:layout()
     g.origin = { x = origin.x, y = origin.y + (i - 1) * self.cfg.layerGap, z = origin.z }
     g.heading = heading
     g.cfg.length = self.cfg.length
+    g.outpost = self.outpost
   end
   return true
 end
@@ -129,8 +132,10 @@ function Swarm:run()
     if ACTIVE[self.state] and #gs > 0 then
       for _, g in ipairs(gs) do
         if g.state == "recalling" then
-          self:log(g.name .. " eve donuyor: tum suru geri cagriliyor")
+          local resume = g.autoResume and self.outpost ~= nil
+          self:log(g.name .. " eve donuyor: tum suru geri cagriliyor" .. (resume and " (karakol hizmetinden sonra devam)" or ""))
           self:action("recall")
+          self.autoResume = resume
           break
         elseif g.state == "paused" or g.state == "error" or g.state == "idle" then
           self:action("pause")
@@ -144,7 +149,15 @@ function Swarm:run()
         for _, g in ipairs(gs) do if g.state ~= st then return false end end
         return true
       end
-      if self.state ~= "parked" and all("parked") then self:setState("parked", "Suru eve dondu")
+      if self.state ~= "parked" and all("parked") then
+        if self.autoResume then
+          self.autoResume = false
+          self:log("Karakol hizmeti bitti, suru kaldigi yerden devam ediyor")
+          local ok, err = self:action("start")
+          if not ok then self:setState("paused", "Devam edilemedi: " .. tostring(err)) end
+        else
+          self:setState("parked", "Suru eve dondu")
+        end
       elseif self.state == "deploying" and all("ready") then self:setState("ready", "Suru hazir")
       elseif self.state == "deploying" and all("mining") then self:setState("mining", "Suru kaziya basladi") end
     end

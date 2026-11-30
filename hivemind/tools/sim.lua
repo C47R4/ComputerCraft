@@ -47,6 +47,11 @@ for _, c in ipairs({ { 2, 39, -30 }, { 2, 40, -30 }, { 1, 40, -30 } }) do World.
 for _, c in ipairs({ { 15, 43, -12 }, { 16, 43, -12 }, { 16, 44, -12 }, { 16, 44, -13 } }) do
   World.set(c[1], c[2], c[3], "minecraft:diamond_ore"); oreCells[K(c[1], c[2], c[3])] = "minecraft:diamond_ore"
 end
+-- karakol: dock (20,60,2), altinda bosaltma sandigi, ustunde 10 stak komurlu yakit sandigi
+World.inv = {}
+World.set(20, 59, 2, "minecraft:chest"); World.inv[K(20, 59, 2)] = {}
+World.set(20, 61, 2, "minecraft:chest"); World.inv[K(20, 61, 2)] = {}
+for i = 1, 10 do World.inv[K(20, 61, 2)][i] = { name = "minecraft:coal", count = 64 } end
 local function occupied(x, y, z)
   for _, c in pairs(computers) do
     if c.turtle and c.pos.x == x and c.pos.y == y and c.pos.z == z then return c end
@@ -193,7 +198,15 @@ local function makeComputer(opts)
     if opts.monitor then sides.left = "monitor" end
   end
   periph.getNames = function() local r = {} for s in pairs(sides) do r[#r + 1] = s end return r end
-  periph.getType = function(s) if s == "bottom" and opts.chestBelow then return "minecraft:chest", "inventory" end return sides[s] end
+  periph.getType = function(s)
+    if c.turtle and (s == "top" or s == "bottom" or s == "front") then
+      local x, y, z = c.pos.x, c.pos.y, c.pos.z
+      if s == "top" then y = y + 1 elseif s == "bottom" then y = y - 1
+      else local v = ({ [0] = { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } })[c.dir]; x, z = x + v[1], z + v[2] end
+      if World.inv[K(x, y, z)] then return "minecraft:chest", "inventory" end
+    end
+    return sides[s]
+  end
   periph.hasType = function(s, t) return periph.getType(s) == t end
   periph.wrap = function(s)
     if sides[s] == "modem" then return { isWireless = function() return true end } end
@@ -364,12 +377,40 @@ local function makeComputer(opts)
       n = math.min(n or it.count, it.count)
       local x, y, z = front(m)
       local o = occupied(x, y, z)
-      if o then o.addItem(it.name, n) end
+      local chest = World.inv[K(x, y, z)]
+      if o then o.addItem(it.name, n)
+      elseif chest then
+        chest[#chest + 1] = { name = it.name, count = n }
+        World.deposited = World.deposited or {}
+        World.deposited[it.name] = (World.deposited[it.name] or 0) + n
+        it.count = it.count - n
+        if it.count == 0 then c.inv[c.sel] = nil end
+        return true
+      end
       it.count = it.count - n
       if it.count == 0 then c.inv[c.sel] = nil end
       if not o then World.dropped = World.dropped or {}; World.dropped[it.name] = (World.dropped[it.name] or 0) + n end
       return true
     end
+    local function suck(m, n)
+      wait()
+      local x, y, z = front(m)
+      local chest = World.inv[K(x, y, z)]
+      if not chest then return false end
+      for i, st in pairs(chest) do
+        if st and st.count > 0 then
+          local take = math.min(n or 64, st.count)
+          if not addItem(st.name, take) then return false end
+          st.count = st.count - take
+          if st.count == 0 then chest[i] = nil end
+          return true
+        end
+      end
+      return false
+    end
+    T.suck = function(n) return suck("f", n) end
+    T.suckUp = function(n) return suck("u", n) end
+    T.suckDown = function(n) return suck("d", n) end
     T.drop = function(n) return drop("f", n) end
     T.dropUp = function(n) return drop("u", n) end
     T.dropDown = function(n) return drop("d", n) end
@@ -414,14 +455,18 @@ end
 ------------------------------------------------------------ setup
 local script = {
   { 1, "block add *granite good" },
+  { 1.2, "outpost add base 20 60 2 east" },
   -- solo: tek miner kendi tunelini kazar
   { 5, "solo kazmaci 2" },
   { 5.5, "set kazmaci origin 14 43 -2" },
   { 6, "set kazmaci heading north" },
   { 6.5, "set kazmaci length 40" },
+  { 6.7, "attach kazmaci base" },
+  { 6.8, "set kazmaci fuelMargin 2900" },
   { 7, "start kazmaci" },
   -- suru: kalan turtle'lar 2 gruba bolunur, ust uste ilerler
   { 8, "autoswarm alpha 2" },
+  { 8.5, "attach alpha base" },
   { 9, "set alpha origin 6 39 -2" },
   { 9.5, "set alpha heading north" },
   { 10, "set alpha length 60" },
@@ -561,6 +606,12 @@ print("ores mined:", World.oresMined or 0, "remaining in world:", remaining, "lo
 local dl = {}
 for n, c in pairs(World.dropped or {}) do dl[#dl + 1] = n:gsub("minecraft:", "") .. "=" .. c end
 print("yere atilan:", table.concat(dl, " "))
+local dp = {}
+for n, c in pairs(World.deposited or {}) do dp[#dp + 1] = n:gsub("minecraft:", "") .. "=" .. c end
+print("karakola birakilan:", table.concat(dp, " "))
+local coal = 0
+for _, st in pairs(World.inv[K(20, 61, 2)]) do coal = coal + st.count end
+print("yakit sandiginda kalan komur:", coal)
 for _, t in ipairs(tlist) do
   local inv = {}
   for i = 1, 16 do local it = t.inv[i]; if it then inv[#inv + 1] = it.name:gsub("minecraft:", "") .. "x" .. it.count end end

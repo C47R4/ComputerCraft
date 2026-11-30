@@ -208,6 +208,9 @@ function P.settings(e)
     local items = {}
     local locked = function(k) return ctl.lockedKey(e, k) end
     local o = e.origin and U.key(e.origin) or "(lider konumu)"
+    local inSwarm = getmetatable(e) ~= ctl.Swarm and e.parent
+    items[#items + 1] = { label = "Karakol: " .. tostring(e.outpost or "-") .. (inSwarm and "  (suruden)" or ""),
+      fn = not inSwarm and function() attachMenu(e) end or nil, fg = colors.gray }
     items[#items + 1] = { label = "Baslangic: " .. o .. (locked("origin") and "  (suruden)" or ""),
       fn = not locked("origin") and function() originMenu(e) end or nil, fg = colors.gray }
     items[#items + 1] = { label = "Yon: " .. U.dirName(e.heading) .. (locked("heading") and "  (suruden)" or ""),
@@ -232,6 +235,95 @@ function P.settings(e)
     end
     return items
   end)
+end
+
+---------------------------------------------------------------- karakollar
+local DIR_OPTS = {
+  { label = "KUZEY (north, -z)", value = 0 }, { label = "DOGU (east, +x)", value = 1 },
+  { label = "GUNEY (south, +z)", value = 2 }, { label = "BATI (west, -x)", value = 3 },
+}
+
+-- Koordinat sec: elle ya da bir turtle'in su anki konumu
+local function pickCoords(title, init, cb)
+  P.menu(title, {
+    { label = "ELLE GIR (x y z)", bg = colors.cyan, fn = function()
+      P.pop()
+      init = init or {}
+      P.prompt(title .. " X", init.x, "number", function(x)
+        P.prompt(title .. " Y", init.y, "number", function(y)
+          P.prompt(title .. " Z", init.z, "number", function(z) cb({ x = x, y = y, z = z }) end)
+        end)
+      end)
+    end },
+    { label = "BIR TURTLE'IN DURDUGU YER", bg = colors.lime, fn = function()
+      P.pop()
+      local opts = {}
+      for _, m in pairs(P.ctl.members) do
+        if m.pos then opts[#opts + 1] = { label = turtleLabel(m), value = m.pos } end
+      end
+      table.sort(opts, function(a, b) return a.label < b.label end)
+      P.pick("Hangi turtle'in konumu?", opts, cb)
+    end },
+  }, { backLabel = " IPTAL " })
+end
+
+local function outpostEditor(o)
+  local ctl = P.ctl
+  P.menu("Karakol: " .. o.name, function()
+    local users = {}
+    for un, u in pairs(ctl.units) do if u.outpost == o.name and not u.parent then users[#users + 1] = un end end
+    for sn, sw in pairs(ctl.swarms) do if sw.outpost == o.name then users[#users + 1] = "#" .. sn end end
+    return {
+      { label = "Dock: " .. U.key(o.pos) .. "  (degistir)", fn = function()
+        pickCoords("Dock", o.pos, function(p) try(ctl.outpostSet(o.name, p, o.dir)) end)
+      end },
+      { label = "Park sirasi yonu: " .. U.dirName(o.dir) .. "  (degistir)", fn = function()
+        P.pick("Park sirasi hangi yone uzansin?", DIR_OPTS, function(d) try(ctl.outpostSet(o.name, o.pos, d)) end)
+      end },
+      { label = "Bagli: " .. (#users > 0 and table.concat(users, ", ") or "-"), fg = colors.lightGray },
+      { label = "Kurulum: dock bos olmali, ALTINA bosaltma sandigi,", fg = colors.gray },
+      { label = "USTUNE yakit (komur) sandigi koyun.", fg = colors.gray },
+      { label = "SIL", bg = colors.red, fn = function()
+        P.confirm(o.name .. " silinsin mi?", function() if try(ctl.outpostDel(o.name)) then P.pop() end end)
+      end },
+    }
+  end)
+end
+
+function P.outpostsPage()
+  local ctl = P.ctl
+  P.menu("Karakollar (dokun: duzenle)", function()
+    local items, names = {}, {}
+    for n in pairs(ctl.outposts) do names[#names + 1] = n end
+    table.sort(names)
+    for _, n in ipairs(names) do
+      local o = ctl.outposts[n]
+      items[#items + 1] = { label = ("K %-12s %s  park:%s"):format(n, U.key(o.pos), U.dirName(o.dir)), bg = colors.orange,
+        fn = function() outpostEditor(o) end }
+    end
+    if #items == 0 then items[1] = { label = "(karakol yok)", fg = colors.gray } end
+    return items
+  end, { buttons = { { label = " + YENI KARAKOL ", bg = colors.lime, fn = function()
+    local i = 1
+    while ctl.outposts["karakol" .. i] do i = i + 1 end
+    P.prompt("Karakol adi", "karakol" .. i, "text", function(name)
+      pickCoords("Dock koordinati", nil, function(p)
+        P.pick("Park sirasi hangi yone uzansin?", DIR_OPTS, function(d)
+          try(ctl.outpostSet(name, p, d))
+        end)
+      end)
+    end)
+  end } } })
+end
+
+local function attachMenu(e)
+  local ctl = P.ctl
+  local opts = { { label = "(karakol yok - eski davranis: rota basina don)", value = false, bg = colors.gray } }
+  local names = {}
+  for n in pairs(ctl.outposts) do names[#names + 1] = n end
+  table.sort(names)
+  for _, n in ipairs(names) do opts[#opts + 1] = { label = n .. "  " .. U.key(ctl.outposts[n].pos), value = n } end
+  P.pick("Bagli karakol: " .. e.name, opts, function(v) try(ctl.attach(e, v or nil)) end)
 end
 
 ---------------------------------------------------------------- atama menusu
@@ -641,11 +733,12 @@ local function drawMain(ctl, W, H)
   mon.clearLine()
   mon.setTextColor(colors.yellow)
   mon.write(" HIVEMIND ")
-  local right = W - 23
+  local right = W - 33
   btn(right, 1, " + ", colors.cyan, P.newMenu)
   btn(right + 4, 1, " 3D ", colors.lime, P.view3d)
   btn(right + 9, 1, " BLOK ", colors.lightBlue, P.blocksPage)
-  btn(right + 16, 1, " CEVHER ", colors.lightBlue, P.oresPage)
+  btn(right + 16, 1, " KARAKOL ", colors.orange, P.outpostsPage)
+  btn(right + 26, 1, " CEVHER ", colors.lightBlue, P.oresPage)
   local x = 12
   for _, t in ipairs(list) do
     if x + #t.label + 2 > right - 1 then break end
@@ -682,6 +775,12 @@ local function drawMain(ctl, W, H)
     end
   end
 
+  for _, o in pairs(ctl.outposts) do
+    if o.pos.y == P.y then
+      local k = o.pos.x .. "," .. o.pos.z
+      if not occ[k] then occ[k] = { c = "K", fg = colors.orange } end
+    end
+  end
   local x0, z0 = cx - math.floor(mapW / 2), cz - math.floor(mapH / 2)
   for row = 1, mapH do
     local z = z0 + row - 1

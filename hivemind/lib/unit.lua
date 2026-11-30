@@ -16,6 +16,7 @@ local U = require("lib.util")
 local cfg = require("lib.config")
 local Map = require("lib.map")
 local Blocks = require("lib.blocks")
+local Outpost = require("lib.outpost")
 
 local Unit = {}
 Unit.__index = Unit
@@ -38,6 +39,8 @@ function Unit.new(ctl, name, kind, data)
   self.name = name
   self.kind = kind or (data and data.kind) or "group"
   self.parent = data and data.parent or nil   -- bagli oldugu surunun adi
+  self.outpost = data and data.outpost or nil -- bagli oldugu karakolun adi
+  self.resumeS = data and data.resumeS or nil -- eve donmeden onceki ilerleme (devam icin)
   self.cfg = U.copy(cfg.swarmDefaults)
   self.slots = {}
   self.state = "idle"
@@ -70,7 +73,7 @@ end
 
 function Unit:serialize()
   return {
-    kind = self.kind, parent = self.parent,
+    kind = self.kind, parent = self.parent, outpost = self.outpost, resumeS = self.resumeS,
     cfg = self.cfg, slots = self.slots, origin = self.origin, heading = self.heading,
     s = self.s, d = self.d, state = self.state, stats = self.stats,
   }
@@ -157,8 +160,27 @@ function Unit:issue(slot, op, params)
   return self.ctl.command(m, op, params)
 end
 
-function Unit:path(m, target, max)
-  return self.ctl.path(m.pos, target, max)
+function Unit:path(m, target, max, avoid)
+  return self.ctl.path(m.pos, target, max, avoid and m.id or nil)
+end
+
+-- Loaderi hedefe gotur; takilirsa yeni yolla (diger turtle'lardan kacinarak) tekrar dene.
+-- Donus: true | false | nil (iptal)
+function Unit:moveLoader(ls, target, face, st, timeout, tries, avoidFirst)
+  local m = self:member(ls)
+  if not (U.online(m) and m.pos) then return false end
+  local deadline = U.now() + (timeout or 900)
+  for attempt = 1, (tries or 4) do
+    if U.eq(m.pos, target) then return true end
+    local path = self:path(m, target, 40000, avoidFirst or attempt > 1)
+    local id = self.ctl.command(m, "goto", { pos = target, path = path, face = face })
+    local ok, _, why = self:waitAll({ [ls] = id }, math.max(30, deadline - U.now()), st)
+    if why == "interrupted" then return nil end
+    if ok and m.lastOk ~= false and U.eq(m.pos, target) then return true end
+    if U.now() > deadline then break end
+    os.sleep(1 + attempt)
+  end
+  return U.eq(m.pos, target)
 end
 
 -- ids: slot -> komut id. Hepsi bitene kadar bekle.
@@ -212,7 +234,7 @@ end
 ---------------------------------------------------------------- deploy
 function Unit:pickEscort(p)
   local best, bd
-  for _, s in ipairs(Unit.WINGS) do
+  for _, s in ipairs(self.kind == "solo" and {} or Unit.MINERS) do
     local m = self:member(s)
     if U.online(m) and m.pos then
       local d = U.manhattan(m.pos, p)
@@ -220,6 +242,36 @@ function Unit:pickEscort(p)
     end
   end
   return best
+end
+
+-- Kazamayan bir loaderi hedefe gotur. Bilinen hava uzerinden yol yoksa bir miner
+-- (eskort) loaderin yanina gidip hedefe kadar tunel acar, sonra escHome(esc) noktasina doner.
+-- Donus: true (ulasti) | false (ulasamadi, devam edilebilir) | nil, sebep (iptal)
+function Unit:placeLoader(ls, target, face, st, escHome, avoid)
+  local L = self:member(ls)
+  if not (U.online(L) and L.pos) then
+    if self.slots[ls] then self:log(ls .. " cevrimdisi, atlandi") end
+    return false
+  end
+  local _, reached = self.ctl.path(L.pos, target, 40000, avoid and L.id or nil)
+  if not reached then
+    local esc = self:pickEscort(L.pos)
+    if esc then
+      self:log(esc .. " -> " .. ls .. " icin tunel aciyor")
+      local e = self:member(esc)
+      local i1 = self:issue(esc, "approach", { pos = L.pos })
+      if not self:waitAll({ [esc] = i1 }, 900, st) then return nil, "eskort iptal" end
+      local i2 = self:issue(esc, "goto", { pos = target })
+      if not self:waitAll({ [esc] = i2 }, 900, st) then return nil, "eskort iptal" end
+      if e.lastOk == false then self:log("eskort hedefe ulasamadi: " .. tostring(e.lastWhy)) end
+      local i3 = self:issue(esc, "goto", { pos = escHome(esc), face = self.heading })
+      if not self:waitAll({ [esc] = i3 }, 300, st) then return nil, "eskort iptal" end
+    end
+  end
+  local ok = self:moveLoader(ls, target, face, st, 900, 4, avoid)
+  if ok == nil then return nil, "loader iptal" end
+  if not ok then self:log(ls .. " yerine ulasamadi: " .. tostring(L.lastWhy)) end
+  return ok
 end
 
 function Unit:deploy()
@@ -233,9 +285,14 @@ function Unit:deploy()
   end
   if not self.origin then self.origin = U.copyPos(leader.pos) end
   if self.heading == nil then self.heading = leader.dir or 0 end
-  self.s, self.d = 0, 0
+  -- karakoldan donuldukten sonra kaldigi yerden devam
+  local rs = self.resumeS
+  self.resumeS = nil
+  self.s = (rs and rs > 0 and rs < self.cfg.length) and rs or 0
+  self.d = 0
   self.ops, self.busy, self.queue, self.queued = {}, {}, {}, {}
-  self:log("Deploy: baslangic " .. U.key(self.origin) .. " yon " .. U.dirName(self.heading))
+  self:log("Deploy: baslangic " .. U.key(self.origin) .. " yon " .. U.dirName(self.heading)
+    .. (self.s > 0 and (" (s=" .. self.s .. "'dan devam)") or ""))
 
   local function fail(why)
     if self.state == st then self:setState("paused", "Deploy basarisiz: " .. why) end
@@ -252,31 +309,8 @@ function Unit:deploy()
 
   -- 2) Loaderlari yerlestir. Yol yoksa bir kol onlara tunel acar (eskort).
   for _, ls in ipairs(Unit.LOADERS) do
-    local L = self:member(ls)
-    if U.online(L) and L.pos then
-      local target = self:slotPos(ls)
-      local path, reached = self.ctl.path(L.pos, target)
-      if not reached then
-        local esc = self:pickEscort(L.pos)
-        if esc then
-          self:log(esc .. " -> " .. ls .. " icin tunel aciyor")
-          local e = self:member(esc)
-          local i1 = self:issue(esc, "approach", { pos = L.pos })
-          if not self:waitAll({ [esc] = i1 }, 900, st) then return fail("eskort iptal") end
-          local i2 = self:issue(esc, "goto", { pos = target })
-          if not self:waitAll({ [esc] = i2 }, 900, st) then return fail("eskort iptal") end
-          if e.lastOk == false then self:log("eskort hedefe ulasamadi: " .. tostring(e.lastWhy)) end
-          local i3 = self:issue(esc, "goto", { pos = self:slotPos(esc), face = self.heading })
-          if not self:waitAll({ [esc] = i3 }, 300, st) then return fail("eskort iptal") end
-          path, reached = self.ctl.path(L.pos, target)
-        end
-      end
-      local lid = self:issue(ls, "goto", { pos = target, path = path, face = self.heading })
-      if not self:waitAll({ [ls] = lid }, 900, st) then return fail("loader iptal") end
-      if L.lastOk == false then self:log(ls .. " yerine ulasamadi: " .. tostring(L.lastWhy)) end
-    elseif self.slots[ls] then
-      self:log(ls .. " cevrimdisi, atlandi")
-    end
+    local ok, why = self:placeLoader(ls, self:slotPos(ls), self.heading, st, function(esc) return self:slotPos(esc) end)
+    if ok == nil then return fail(why) end
   end
 
   -- 3) Kollar yerlerine
@@ -609,7 +643,8 @@ function Unit:mineTick()
   local st = "mining"
   local reason = self:recallReason()
   if reason then
-    self:setState("recalling", "Eve donus: " .. reason)
+    self.autoResume = (self.outpost ~= nil)
+    self:setState("recalling", (self.outpost and "Karakola donus (hizmet sonrasi devam): " or "Eve donus: ") .. reason)
     return
   end
   if self:checkOffline() then os.sleep(1); return end
@@ -632,6 +667,7 @@ function Unit:mineTick()
     nd = self.d - U.sign(self.d)
   else
     if self.s >= self.cfg.length then
+      self.autoResume = false
       self:setState("recalling", "Rota tamamlandi, eve donuluyor")
       return
     end
@@ -646,7 +682,14 @@ end
 ---------------------------------------------------------------- eve donus
 function Unit:recall()
   local st = "recalling"
+  if self.s > 0 then self.resumeS = self.s end
   self.ops, self.busy, self.queue = {}, {}, {}
+  -- karakol bagliysa dogrudan karakola git (miner'lar kazar, loaderlar onlarin tunellerini izler)
+  local op = self.outpost and self.ctl.outposts[self.outpost]
+  if op then
+    self.s, self.d = 0, 0
+    return self:returnToOutpost(op, st)
+  end
   local ids = {}
   for _, slot in ipairs(Unit.SLOTS) do
     local m = self:member(slot)
@@ -661,6 +704,14 @@ function Unit:recall()
   end
   local ok, _, why = self:waitAll(ids, 120 + 3 * (math.abs(self.s) + math.abs(self.d) + 10), st)
   if why == "interrupted" then return end
+  -- yerine varamayan loaderlari yeni yolla tekrar dene
+  for _, ls in ipairs(Unit.LOADERS) do
+    local m = self:member(ls)
+    local target = self:slotPos(ls, 0, 0)
+    if U.online(m) and m.pos and not U.eq(m.pos, target) then
+      if self:moveLoader(ls, target, self.heading, st, 300, 4) == nil then return end
+    end
+  end
   self.s, self.d = 0, 0
   ids = {}
   for _, slot in ipairs(Unit.SLOTS) do
@@ -672,6 +723,148 @@ function Unit:recall()
   self:waitAll(ids, 120, st)
   if self.state == st then
     self:setState("parked", "Birim eve dondu" .. (ok and "" or " (bazi uyeler ulasamadi)"))
+  end
+end
+
+---------------------------------------------------------------- karakol
+-- Karakolda bu birime ayrilan park sirasi (her birime Outpost.PER_UNIT yer)
+function Unit:outpostBase(o)
+  local names = {}
+  for n, u in pairs(self.ctl.units) do if u.outpost == o.name then names[#names + 1] = n end end
+  table.sort(names)
+  for i, n in ipairs(names) do if n == self.name then return (i - 1) * Outpost.PER_UNIT end end
+  return 0
+end
+
+-- Karakolun dock'unu kilitle (ayni anda tek turtle hizmet alir)
+function Unit:lockDock(o, st)
+  while o.lockedBy and o.lockedBy ~= self.name and U.now() - (o.lockedAt or 0) < 600 do
+    if self.state ~= st then return false end
+    os.sleep(0.5)
+  end
+  o.lockedBy, o.lockedAt = self.name, U.now()
+  return true
+end
+
+-- Karakola giden miner icin ara noktalar: kendi katina dik in, katinda yatay git,
+-- hedef sutunun altina gel. (kat = dock'un 2+k blok alti; her turtle'in kati farkli)
+function Unit:cruiseVia(m, target, k)
+  local cy = target.y - 2 - k
+  return {
+    { x = m.pos.x, y = cy, z = m.pos.z },
+    { x = target.x, y = cy, z = target.z },
+  }
+end
+
+function Unit:returnToOutpost(o, st)
+  self:log("Karakola donuluyor: " .. o.name .. " @" .. U.key(o.pos))
+  local base = self:outpostBase(o)
+  local order, idx = {}, {}
+  for _, slot in ipairs(self:slotList()) do
+    local m = self:member(slot)
+    if U.online(m) and m.pos then order[#order + 1] = slot; idx[slot] = base + #order end
+  end
+  local maxK = base + #order
+  local leader = self:member("leader")
+  local function fail(why)
+    if o.lockedBy == self.name then o.lockedBy = nil end
+    if self.state == st then self:setState("paused", "Karakola donus basarisiz: " .. why) end
+  end
+
+  -- 1) Lider seridi (en uzaktan dock'a) ve loaderlarin park yerlerini kazar
+  if U.online(leader) then
+    local id = self:issue("leader", "goto", { pos = Outpost.lane(o, maxK), via = self:cruiseVia(leader, Outpost.lane(o, maxK), idx.leader) })
+    if not self:waitAll({ leader = id }, 1800, st) then return fail("lider karakola varamadi") end
+    -- serit ve dock'u kullanirken kilitle (baska turtle hizmet almasin)
+    if not self:lockDock(o, st) then return end
+    id = self:issue("leader", "goto", { pos = Outpost.lane(o, 0) })
+    if not self:waitAll({ leader = id }, 300, st) then return fail("lider seridi kazamadi") end
+    for _, ls in ipairs(Unit.LOADERS) do
+      if idx[ls] then
+        id = self:issue("leader", "goto", { pos = Outpost.park(o, idx[ls]), path = Outpost.pathFromDock(o, idx[ls]) })
+        if not self:waitAll({ leader = id }, 300, st) then return fail("loader park yeri kazilamadi") end
+        id = self:issue("leader", "goto", { pos = Outpost.lane(o, 0), path = Outpost.pathToDock(o, idx[ls]) })
+        if not self:waitAll({ leader = id }, 300, st) then return fail("lider dock'a donemedi") end
+      end
+    end
+    id = self:issue("leader", "goto", { pos = Outpost.park(o, idx.leader), path = Outpost.pathFromDock(o, idx.leader), face = o.dir })
+    if not self:waitAll({ leader = id }, 300, st) then return fail("lider park edemedi") end
+    o.lockedBy = nil
+  end
+
+  -- 2) Diger miner'lar park yerlerine (kazarak)
+  local ids = {}
+  for _, slot in ipairs(order) do
+    if slot ~= "leader" and not IS_LOADER[slot] then
+      local m = self:member(slot)
+      ids[slot] = self:issue(slot, "goto", { pos = Outpost.park(o, idx[slot]), face = o.dir,
+        via = self:cruiseVia(m, Outpost.park(o, idx[slot]), idx[slot]) })
+    end
+  end
+  if not self:waitAll(ids, 1800, st) and self.state ~= st then return end
+  -- varamayanlari tek tek tekrar gonder
+  for _, slot in ipairs(order) do
+    if slot ~= "leader" and not IS_LOADER[slot] then
+      local m = self:member(slot)
+      for _ = 1, 3 do
+        if not (U.online(m) and m.pos) or U.eq(m.pos, Outpost.park(o, idx[slot])) then break end
+        local id = self:issue(slot, "goto", { pos = Outpost.park(o, idx[slot]), face = o.dir })
+        if not self:waitAll({ [slot] = id }, 300, st) and self.state ~= st then return end
+      end
+    end
+  end
+
+  -- 3) Loaderlar (bilinen hava uzerinden, gerekirse eskortla); serit kullanilabilecegi icin kilitli
+  local anyLoader = false
+  for _, ls in ipairs(Unit.LOADERS) do if idx[ls] then anyLoader = true end end
+  if anyLoader and not self:lockDock(o, st) then return end
+  for _, ls in ipairs(Unit.LOADERS) do
+    if idx[ls] then
+      local ok, why = self:placeLoader(ls, Outpost.park(o, idx[ls]), o.dir, st, function(esc) return Outpost.park(o, idx[esc]) end, true)
+      if ok == nil then return fail(why) end
+    end
+  end
+  if o.lockedBy == self.name then o.lockedBy = nil end
+
+  -- 4) Sirayla hizmet: park -> dock (bosalt + yakit al) -> park
+  for _, slot in ipairs(order) do
+    local m = self:member(slot)
+    if U.online(m) and U.eq(m.pos, Outpost.park(o, idx[slot])) then
+      if not self:lockDock(o, st) then return end
+      local id = self.ctl.command(m, "goto", { pos = Outpost.lane(o, 0), path = Outpost.pathToDock(o, idx[slot]) })
+      self:waitAll({ [slot] = id }, 300, st)
+      if U.eq(m.pos, Outpost.lane(o, 0)) then
+        local loader = IS_LOADER[slot]
+        id = self.ctl.command(m, "service", {
+          fuelTarget = loader and cfg.outpostLoaderFuel or cfg.outpostMinerFuel,
+          keepFuel = loader and cfg.outpostLoaderKeep or cfg.outpostMinerKeep,
+        })
+        self:waitAll({ [slot] = id }, 120, st)
+        local want = loader and cfg.outpostLoaderFuel or cfg.outpostMinerFuel
+        if (m.fuel or 0) < want * 0.9 then
+          self:log("UYARI: " .. o.name .. " yakit sandigi bos olabilir! " .. slot .. " yakiti " .. tostring(m.fuel))
+        else
+          self:log(slot .. " karakolda hizmet aldi (yakit " .. tostring(m.fuel) .. ")")
+        end
+      else
+        self:log(slot .. " dock'a ulasamadi: " .. tostring(m.lastWhy))
+      end
+      id = self.ctl.command(m, "goto", { pos = Outpost.park(o, idx[slot]), path = Outpost.pathFromDock(o, idx[slot]), face = o.dir })
+      self:waitAll({ [slot] = id }, 300, st)
+      o.lockedBy = nil
+      if self.state ~= st then return end
+    else
+      self:log(slot .. " park yerinde degil, hizmet atlandi")
+    end
+  end
+
+  if self.state ~= st then return end
+  if self.autoResume and not self.parent then
+    self.autoResume = false
+    self.autoStart = true
+    self:setState("deploying", "Karakolda hizmet bitti, kaldigi yerden devam ediyor")
+  else
+    self:setState("parked", "Karakolda park etti: " .. o.name)
   end
 end
 

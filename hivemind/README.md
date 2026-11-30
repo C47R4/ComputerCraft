@@ -41,6 +41,46 @@ için bu koridor ve kazılan damar tünelleri üzerinden A* ile hareket eder.
 
 Eksik slotlar boş kalabilir (ör. 2 miner + 1 loader'lık küçük grup); lider ve M zorunludur.
 
+## Karakollar
+
+Karakol, koordinatla tanımlanan bir yanaşma noktasıdır (dock). Birimler (solo/grup/sürü) bir karakola bağlanır:
+
+| Olay | Davranış |
+|---|---|
+| `RECALL` | Birim karakola döner, malzemeyi bırakır, yakıt alır ve **park eder** |
+| Envanter doldu / yakıt azaldı | Karakola döner, hizmet alır ve **kaldığı yerden otomatik devam eder** (sürüde tüm gruplar birlikte) |
+| Rota bitti | Karakola döner, hizmet alır ve park eder |
+| Karakol bağlı değil | Eski davranış: rota başına döner |
+
+**Kurulum** (dock koordinatı `D`):
+```
+  yan görünüm             üstten görünüm (park yönü: east)
+   [yakıt sandığı]          [D] [L1] [L2] [L3] ...   <- şerit (hizmete giden/dönen)
+   [D] (boş)                     [P1] [P2] [P3] ...  <- park yerleri (şeridin sağı)
+   [bırakma sandığı]
+```
+- `D` boş olmalı. **Altına** bırakma sandığı, **üstüne** yakıt (kömür) sandığı koyun.
+- Park sırası ve şerit `D`'den seçilen yöne uzanır; miner'lar gerekirse kendileri kazar (her birime 10 park yeri).
+- Turtle'lar karakola dönerken her biri **kendi yükseklik katında** gelir (dock'un altından), yolları kesişmez;
+  loader'lar miner'ların açtığı tünellerden, diğer turtle'ların durduğu hücrelerden kaçınarak gelir.
+- Hizmet sırayla yapılır (dock aynı anda tek turtle'a hizmet verir): park → şerit → dock → bırak + yakıt al → park.
+  - Miner'lar `outpostMinerFuel` (5000) yakıta kadar yakar, yanında 16 kömür taşır.
+  - Loader'lar `outpostLoaderFuel` (5000) yakıta kadar yakar, yanında 64 kömür taşır (zincirdeki aktarım için).
+  - Yakıt sandığı boşsa log'a uyarı düşer.
+
+**Terminal:**
+```
+outpost add base 120 64 -30 east   -- karakol ekle (yön: park sırasının uzanacağı yön)
+outpost move base 121 64 -30       -- koordinat değiştir
+outpost dir base south             -- park yönünü değiştir
+outpost del base
+outposts                           -- listele (bağlı birimlerle)
+attach alpha base                  -- sürüyü/birimi karakola bağla (none: ayır)
+```
+**Panel:** üst barda `KARAKOL` → `+ YENI KARAKOL` (ad, koordinat: elle ya da **bir turtle'ın durduğu yer**, park yönü).
+Karakola dokununca koordinat/yön değiştirme ve silme. Birimin `AYAR` menüsünde `Karakol:` satırından bağlanır.
+Haritada karakollar turuncu `K` ile gösterilir.
+
 ## Blok listeleri (focus / good to have)
 
 | Liste | Davranış |
@@ -258,6 +298,7 @@ Turtle'lar: `@` lider, `<` `>` kollar, `M` ana loader, `s` yedek loader (sarı =
 | `lib/map.lua` | 3B harita deposu |
 | `lib/astar.lua` | Loaderlar için yol bulma |
 | `lib/blocks.lua` | Focus / good listeleri, eşya tahmini |
+| `lib/outpost.lua` | Karakol geometrisi (dock, şerit, park yerleri) |
 | `lib/panel.lua` | Monitör arayüzü |
 | `lib/render3d.lua` | 3B ASCII görüntüleyici (voxel raycaster) |
 | `lib/sched.lua`, `lib/net.lua`, `lib/util.lua`, `lib/config.lua` | Yardımcılar |

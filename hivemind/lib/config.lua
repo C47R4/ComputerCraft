@@ -27,6 +27,10 @@ local cfg = {
   -- Envanter dolunca bosaltmak icin yerlestirilebilen sandiklar (ornegin EnderStorage)
   dumpChests = { ["enderstorage:ender_chest"] = true },
 
+  -- Karakolda hizmet: bu yakit seviyesine kadar yakar, yaninda su kadar yakit esyasi tasir
+  outpostMinerFuel = 5000, outpostMinerKeep = 16,
+  outpostLoaderFuel = 5000, outpostLoaderKeep = 64,
+
   minerRefuelAt = 1000,     -- miner yakiti bunun altina inince envanterden yakar
   minerFuelTarget = 2500,
   loaderRefuelAt = 1200,    -- loader yakiti bunun altina inince envanterden yakar...

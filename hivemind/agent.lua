@@ -314,7 +314,17 @@ CMD["goto"] = function(c)
       ok, why = Nav.goTo(c.pos)
     end
   else
-    ok, why = Nav.goTo(c.pos, c.order)
+    -- ara noktalar (her turtle kendi katinda seyahat eder, yollar kesismez)
+    for _, wp in ipairs(c.via or {}) do
+      local okv, whyv = Nav.goTo(wp)
+      if not okv and whyv == "fuel" then return false, whyv end
+    end
+    if c.path and #c.path > 0 then
+      -- miner: verilen yolu izle (gerekirse kazar), sonra kalan mesafeyi git
+      ok, why = Nav.followPath(c.path)
+      if not ok then ok, why = Nav.goTo(c.pos, c.order) end
+    end
+    if not U.eq(Nav.pos, c.pos) then ok, why = Nav.goTo(c.pos, c.order) else ok = true end
   end
   if ok then
     face(c.face)
@@ -434,6 +444,88 @@ CMD.park = function(c)
   return true
 end
 
+-- Karakol hizmeti (dock'tayken): alttaki sandiga malzemeyi birak, ustteki sandiktan yakit al
+local SIDES = {
+  up = { drop = turtle.dropUp, suck = turtle.suckUp, per = "top" },
+  down = { drop = turtle.dropDown, suck = turtle.suckDown, per = "bottom" },
+  front = { drop = turtle.drop, suck = turtle.suck, per = "front" },
+}
+
+local function firstEmpty()
+  for i = 1, 16 do if (Inv.count[i] or 0) == 0 then return i end end
+  return nil
+end
+
+CMD.service = function(c)
+  Inv.scan()
+  local dep = SIDES[c.depositSide or "down"]
+  local fu = SIDES[c.fuelSide or "up"]
+  local keep = c.keepFuel or 16
+  local deposited, kept = 0, 0
+  -- 1) bosalt: yakit (keep kadar) ve bosaltma sandiklari haric her sey
+  if hasInventory(dep.per) then
+    for i = 1, 16 do
+      local n = Inv.name[i]
+      if n then
+        local give = false
+        if cfg.fuelItems[n] then
+          if kept + Inv.count[i] > keep then give = true else kept = kept + Inv.count[i] end
+        elseif not cfg.dumpChests[n] then
+          give = true
+        end
+        if give then
+          turtle.select(i)
+          local before = Inv.count[i]
+          dep.drop()
+          Inv.refresh(i)
+          deposited = deposited + (before - Inv.count[i])
+        end
+      end
+    end
+  end
+  -- 2) yakit al: ustteki sandiktan cek, hedefe kadar yak
+  local got = 0
+  if hasInventory(fu.per) then
+    local guard = 0
+    while Nav.fuel() < (c.fuelTarget or cfg.outpostMinerFuel) and guard < 64 do
+      guard = guard + 1
+      local slot = firstEmpty()
+      if not slot then break end
+      turtle.select(slot)
+      if not fu.suck(16) then break end
+      Inv.refresh(slot)
+      if Inv.name[slot] and cfg.fuelItems[Inv.name[slot]] then
+        while Nav.fuel() < (c.fuelTarget or cfg.outpostMinerFuel) and turtle.getItemCount(slot) > 0 do
+          if not turtle.refuel(1) then break end
+          got = got + 1
+        end
+        Inv.refresh(slot)
+      elseif Inv.name[slot] then
+        fu.drop()   -- yakit olmayan esya: geri koy
+        Inv.refresh(slot)
+        break
+      end
+    end
+    -- 3) yaninda tasinacak yakit (loader zinciri icin)
+    local have = fuelItemCount()
+    guard = 0
+    while have < keep and guard < 8 do
+      guard = guard + 1
+      local slot = firstEmpty()
+      if not slot then break end
+      turtle.select(slot)
+      if not fu.suck(math.min(64, keep - have)) then break end
+      Inv.refresh(slot)
+      if not (Inv.name[slot] and cfg.fuelItems[Inv.name[slot]]) then fu.drop(); Inv.refresh(slot); break end
+      have = fuelItemCount()
+    end
+  end
+  Inv.scan()
+  A.full = false
+  turtle.select(1)
+  return true, ("birakilan %d, yakilan %d, yakit %s"):format(deposited, got, tostring(Nav.fuel()))
+end
+
 CMD.stop = function() return true end
 
 CMD.calibrate = function() return Nav.calibrate() end
@@ -462,7 +554,8 @@ local function executor()
       A.lastDone = c.id
       A.state = "idle"
       flush()
-      send({ t = "ack", id = c.id, ok = res.ok, why = res.why, pos = Nav.pos, dir = Nav.dir })
+      local fl = Nav.fuel()
+      send({ t = "ack", id = c.id, ok = res.ok, why = res.why, pos = Nav.pos, dir = Nav.dir, fuel = (fl == math.huge) and 999999 or fl })
       pcall(upkeep)
     else
       os.pullEvent("hm_wake")
