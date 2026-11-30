@@ -15,6 +15,7 @@
 local U = require("lib.util")
 local cfg = require("lib.config")
 local Map = require("lib.map")
+local Blocks = require("lib.blocks")
 
 local Unit = {}
 Unit.__index = Unit
@@ -387,7 +388,7 @@ function Unit:dispatch()
     local o = self.queue[i]
     local cur = Map.get(o.pos)
     local remove = false
-    if not cur or not U.isOre(cur, cfg) then
+    if not cur or not Blocks.isFocus(cur) then
       remove = true                       -- zaten kazilmis
     elseif self:inPath(o.pos) then
       remove = true                       -- suru zaten kazacak

@@ -88,17 +88,6 @@ function U.matchAny(name, patterns)
   return false
 end
 
-function U.isOre(name, cfg)
-  if not name then return false end
-  return U.matchAny(U.blockPart(name), cfg.orePatterns)
-end
-
--- "deepslate_iron_ore" -> "iron", "ancient_debris" -> "ancient_debris"
-function U.oreType(name)
-  local b = U.blockPart(name):gsub("^deepslate_", ""):gsub("^nether_", "")
-  return b:match("^(.-)_ore$") or b
-end
-
 function U.copy(t)
   if type(t) ~= "table" then return t end
   local r = {}

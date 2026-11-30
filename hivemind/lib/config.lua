@@ -10,19 +10,10 @@ local cfg = {
   gpsResync = 100,          -- her N harekette GPS ile konum dogrulama
   minY = -59,               -- bunun altina damar takibi yapilmaz (bedrock)
 
-  -- Maden sayilan bloklar (namespace'siz blok adina lua pattern olarak uygulanir)
-  orePatterns = { "_ore$", "^ancient_debris$" },
-
-  -- Envanter dolunca atilacak copler
-  junk = {
-    "minecraft:cobblestone", "minecraft:cobbled_deepslate", "minecraft:stone",
-    "minecraft:deepslate", "minecraft:dirt", "minecraft:gravel", "minecraft:sand",
-    "minecraft:andesite", "minecraft:diorite", "minecraft:granite", "minecraft:tuff",
-    "minecraft:calcite", "minecraft:netherrack", "minecraft:blackstone",
-    "minecraft:basalt", "minecraft:smooth_basalt", "minecraft:dripstone_block",
-    "minecraft:end_stone", "minecraft:soul_sand", "minecraft:soul_soil",
-    "minecraft:flint", "minecraft:sandstone", "minecraft:mossy_cobblestone",
-  },
+  -- Kazilacak/tutulacak bloklar (focus / good to have) lib/blocks.lua'da tanimlidir ve
+  -- panelden ya da terminalden ("blocks", "block add ...") yonetilir.
+  -- Listelerde olmayan her esya (yakit haric) envantere girdigi anda yere atilir.
+  invCheckEvery = 40,       -- her N harekette tam envanter kontrolu (gozden kacanlari atar)
 
   -- Asla kirilmayacak bloklar (tam isme pattern)
   protectedPatterns = { "bedrock", "^computercraft:", "chest", "spawner", "shulker", "barrel" },
@@ -69,7 +60,7 @@ if fs and fs.exists("/hivemind/local.lua") then
   local ok, over = pcall(dofile, "/hivemind/local.lua")
   if ok and type(over) == "table" then
     for k, v in pairs(over) do
-      if type(v) == "table" and type(cfg[k]) == "table" and k ~= "orePatterns" and k ~= "junk" then
+      if type(v) == "table" and type(cfg[k]) == "table" then
         for k2, v2 in pairs(v) do cfg[k][k2] = v2 end
       else
         cfg[k] = v
@@ -77,9 +68,5 @@ if fs and fs.exists("/hivemind/local.lua") then
     end
   end
 end
-
--- junk listesini kume yap
-cfg.junkSet = {}
-for _, n in ipairs(cfg.junk) do cfg.junkSet[n] = true end
 
 return cfg

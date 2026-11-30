@@ -17,7 +17,8 @@ local Nav = {
 Nav.check = function() end            -- iptal kontrolu (hata firlatabilir)
 Nav.report = function(p, name) end    -- harita bildirimi
 Nav.afterMove = function() end        -- envanter/yakit bakimi
-Nav.onDig = function(name) end        -- kazilan blok istatistigi
+Nav.beforeDig = function(name) end    -- kazmadan once (bos is slotunu sec)
+Nav.onDig = function(name) end        -- kazdiktan sonra (dusen esyayi siniflandir)
 
 local DIR_FILE = "/hivemind/.dir"
 
@@ -140,6 +141,7 @@ function Nav.step(m)
       if isTurtle(data.name) then
         os.sleep(0.5)
       elseif Nav.canDig and not isProtected(data.name) then
+        Nav.beforeDig(data.name)
         if A.dig() then Nav.onDig(data.name) else os.sleep(0.4) end
       else
         Nav.remember(Nav.offset(m), data.name)

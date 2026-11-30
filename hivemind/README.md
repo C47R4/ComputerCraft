@@ -41,6 +41,30 @@ için bu koridor ve kazılan damar tünelleri üzerinden A* ile hareket eder.
 
 Eksik slotlar boş kalabilir (ör. 2 miner + 1 loader'lık küçük grup); lider ve M zorunludur.
 
+## Blok listeleri (focus / good to have)
+
+| Liste | Davranış |
+|---|---|
+| **focus** | Aranır: görülünce damara kol gönderilir. Eşyası asla atılmaz. |
+| **good to have** | Aranmaz ama kazılırsa tutulur. Sadece envanter **tamamen dolunca** (en küçük yığından) atılır. |
+| *(hiçbiri)* | Yakıt hariç, envantere girdiği anda yere atılır. |
+
+- İsimler `minecraft:` olmadan yazılabilir. `*` joker karakterdir: `*iron_ore` hem `iron_ore` hem
+  `deepslate_iron_ore` ile eşleşir. Modlu bloklar `create:zinc_ore` gibi yazılır.
+- Her bloğun haritadaki **simgesi ve rengi** seçilebilir. Seçilmezse boş beyaz kare olarak görünür.
+- Varsayılan focus: elmas, zümrüt, altın, demir, redstone, lapis, kömür, antik kalıntı, nether quartz.
+  Varsayılan good: bakır.
+- Liste değişince kontrolcü tüm turtle'lara yeni listeyi gönderir (turtle'lar kendi diskine de kaydeder).
+
+### Envanter boşaltma
+- Turtle her kazmadan önce boş bir "iş slotu" seçer. Kırdığı bloğu zaten gördüğü için düşen eşyanın
+  ne olduğunu bilir (ör. `diamond_ore` → `diamond`; bilmediği eşleşmeleri kendisi öğrenir).
+  Eşya iş slotuna düşer, hemen sınıflandırılır: değersizse yere atılır, değerliyse aynı eşyanın yığınına eklenir.
+  Böylece her adımda envanterin tamamı taranmaz.
+- Gözden kaçan bir şey olursa her `invCheckEvery` (40) harekette bir ve envanter dolunca tam kontrol yapılır.
+- Envanter tamamen doluysa sırayla: mod sandığına boşaltma (`dumpChests`), fazla yakıt yığını, en küçük
+  good yığını atılır. Envanter yalnızca focus eşyalarla doluysa birim eve döner.
+
 ## Çalışma mantığı
 
 1. Her turtle her adımda önündeki, üstündeki ve altındaki bloğu inceler ve **konumuyla birlikte**
@@ -120,8 +144,38 @@ Kurulum `startup.lua` yazar; bilgisayarlar yeniden başlayınca program otomatik
    start alpha
    ```
 3. Panelde sekmeler: `#ad` = sürü, `.ad` = solo, `ad` = grup. Sürü seçilince katmanları listelenir,
-   bir katmana dokununca o grubun detayı açılır. Düğmeler: `DEPLOY` (sadece yerleş), `START`, `PAUSE`, `RECALL` (eve dön), `STOP` (acil durdurma),
+   bir katmana dokununca o grubun detayı açılır. Terminaldeki her şey panelden de yapılabilir (aşağıda). Düğmeler: `DEPLOY` (sadece yerleş), `START`, `PAUSE`, `RECALL` (eve dön), `STOP` (acil durdurma),
    `FILL`. Harita için `Y-`/`Y+` (katman), `TAKIP` (lideri takip et), ok tuşları ve `ORTALA`.
+
+### Panel
+
+Metin/sayı gereken her yerde monitörde **dokunmatik klavye** açılır.
+
+| Yer | Ne yapar |
+|---|---|
+| Üst bar `+` | Yeni **grup**, **solo** (miner seçerek), **sürü** (hazır grupları sırayla seçerek) veya **oto-sürü** (grup sayısı girerek) |
+| Üst bar `BLOK` | Focus / good listeleri. Satıra dokun → düzenle (liste, simge, renk, sil). `+ YENI BLOK` → ad yaz, liste seç, simge/renk seç (isteğe bağlı), `EKLE` |
+| Üst bar `CEVHER` | Haritadaki kazılmamış focus/good blok sayıları |
+| `DEPLOY` `START` `PAUSE` `RECALL` `STOP` `FILL` | Seçili sürü/grup/soloya komutlar |
+| `AYAR` | Başlangıç (liderin konumu / elle x y z / temizle), yön, tüm sayısal ayarlar |
+| `ATA` | Slot slot turtle ata veya boşalt, `OTOMATIK DOLDUR` |
+| `SIL` | Onay sorarak birimi/sürüyü sil |
+| Harita | `Y-` `Y+` katman, `TAKIP`, `< ^ v >` kaydır, `ORTALA` |
+
+### Terminal
+
+Blok listeleri:
+```
+blocks                                   -- listeleri göster
+block add amethyst_block focus $ purple  -- simge ve renk isteğe bağlı
+block add *granite good
+block move *copper_ore focus
+block sym amethyst_block o
+block color amethyst_block magenta
+block del amethyst_block
+block reset                              -- varsayılan listeler
+```
+Renkler: white orange magenta lightBlue yellow lime pink gray lightGray cyan purple blue brown green red black
 
 Diğer komutlar: `list` (turtle'lar), `units` (sürü/grup/solo), `info <ad>`, `unassign <id>`,
 `del <ad>`, `log [n]`, `ores` (haritadaki kazılmamış cevherler), `save`, `exit`.
@@ -152,17 +206,17 @@ her grupta ayrı yapılabilir.
 | `loaderFuelMin` | 1200 | Bu seviyenin altındaki loadera yakıt aktarılır |
 | `stepTimeout` | 45 | Bir formasyon adımı için bekleme (sn) |
 
-Genel ayarlar (cevher listesi, çöp listesi, korunan bloklar, yakıt eşikleri) `lib/config.lua`'dadır.
+Genel ayarlar (korunan bloklar, yakıt eşikleri, envanter kontrol sıklığı) `lib/config.lua`'dadır.
 Güncellemede kaybolmaması için değişiklikleri `/hivemind/local.lua` dosyasına yazın:
 ```lua
-return { orePatterns = { "_ore$", "^ancient_debris$", "^amethyst_cluster$" } }
+return { invCheckEvery = 20, minerRefuelAt = 2000 }
 ```
 
 ## Panel renkleri
 
-Gri = boş/kazılmış, açık gri = taş, siyah = bilinmiyor, `*` = cevher
-(kahverengi kömür, pembe demir, turuncu bakır, sarı altın, kırmızı redstone, mavi lapis,
-açık mavi elmas, yeşil zümrüt, mor antik kalıntı). `~` mavi su, turuncu lav.
+Gri = boş/kazılmış, açık gri = taş, siyah = bilinmiyor. Listedeki bloklar kendi simge ve rengiyle
+gösterilir (varsayılanlar: kahverengi kömür, pembe demir, turuncu bakır, sarı altın, kırmızı redstone,
+mavi lapis, açık mavi elmas, yeşil zümrüt, mor antik kalıntı). `~` mavi su, turuncu lav.
 Turtle'lar: `@` lider, `<` `>` kollar, `M` ana loader, `s` yedek loader (sarı = görevde, kırmızı = çevrimdışı).
 
 ## Dosyalar
@@ -176,6 +230,7 @@ Turtle'lar: `@` lider, `<` `>` kollar, `M` ana loader, `s` yedek loader (sarı =
 | `lib/nav.lua` | Turtle hareket, GPS, tarama |
 | `lib/map.lua` | 3B harita deposu |
 | `lib/astar.lua` | Loaderlar için yol bulma |
+| `lib/blocks.lua` | Focus / good listeleri, eşya tahmini |
 | `lib/panel.lua` | Monitör arayüzü |
 | `lib/sched.lua`, `lib/net.lua`, `lib/util.lua`, `lib/config.lua` | Yardımcılar |
 | `tools/sim.lua` | Oyun dışı test simülatörü: 1 solo + 2 gruplu sürü senaryosu (`lua5.4 hivemind/tools/sim.lua`) |

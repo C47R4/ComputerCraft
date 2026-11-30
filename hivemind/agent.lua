@@ -4,8 +4,11 @@ local U = require("lib.util")
 local cfg = require("lib.config")
 local net = require("lib.net")
 local Nav = require("lib.nav")
+local Blocks = require("lib.blocks")
 
 local ABORT = "__hm_abort__"
+local LISTS_FILE = "/hivemind/lists.dat"
+local LEARN_FILE = "/hivemind/learned.dat"
 
 local A = {
   kind = "miner",
@@ -19,6 +22,7 @@ local A = {
   full = false,
   ores = 0,
   mined = 0,
+  dropped = 0,
   swarm = nil,
   slot = nil,
 }
@@ -51,41 +55,78 @@ local function flush()
   A.urgent = false
 end
 
-local function countEmpty()
+---------------------------------------------------------------- envanter
+-- Envanterin bir modeli tutulur; her karede 16 slot taranmaz.
+-- Kazma oncesi bos bir "is slotu" secilir; kirilan blok bilindigi icin dusen esya
+-- o slota gelir ve hemen siniflandirilir:
+--   junk  -> aninda yere atilir
+--   focus/good/yakit -> ayni esyanin yiginina eklenir
+-- Kacan bir sey olursa periyodik envanter kontrolu (invCheckEvery) toplar.
+local Inv = { name = {}, count = {}, work = nil, since = 0 }
+
+function Inv.refresh(i)
+  local d = turtle.getItemDetail(i)
+  Inv.name[i] = d and d.name or nil
+  Inv.count[i] = d and d.count or 0
+  return d
+end
+
+function Inv.scan()
+  for i = 1, 16 do Inv.refresh(i) end
+  Inv.since = 0
+end
+
+function Inv.empties()
   local n = 0
-  for i = 1, 16 do if turtle.getItemCount(i) == 0 then n = n + 1 end end
+  for i = 1, 16 do if (Inv.count[i] or 0) == 0 then n = n + 1 end end
   return n
+end
+
+function Inv.total()
+  local n = 0
+  for i = 1, 16 do n = n + (Inv.count[i] or 0) end
+  return n
+end
+
+-- Model bozulmus mu? (sadece sayilar, ucuz)
+function Inv.quickCheck()
+  local n = 0
+  for i = 1, 16 do n = n + turtle.getItemCount(i) end
+  if n ~= Inv.total() then Inv.scan() end
+end
+
+local function classify(item)
+  if not item then return nil end
+  if cfg.fuelItems[item] then return "fuel" end
+  if cfg.dumpChests[item] then return "keep" end
+  return Blocks.itemClass(item)
 end
 
 local function fuelItemCount()
   local n = 0
   for i = 1, 16 do
-    local d = turtle.getItemDetail(i)
-    if d and cfg.fuelItems[d.name] then n = n + d.count end
+    if Inv.name[i] and cfg.fuelItems[Inv.name[i]] then n = n + Inv.count[i] end
   end
   return n
+end
+
+local function dropSlot(i)
+  turtle.select(i)
+  if not turtle.dropDown() then
+    if not turtle.dropUp() then turtle.drop() end
+  end
+  Inv.refresh(i)
 end
 
 local function refuelTo(target)
   for i = 1, 16 do
     if Nav.fuel() >= target then break end
-    local d = turtle.getItemDetail(i)
-    if d and cfg.fuelItems[d.name] then
+    if Inv.name[i] and cfg.fuelItems[Inv.name[i]] then
       turtle.select(i)
       while Nav.fuel() < target and turtle.getItemCount(i) > 0 do
         if not turtle.refuel(1) then break end
       end
-    end
-  end
-  turtle.select(1)
-end
-
-local function dropJunk()
-  for i = 1, 16 do
-    local d = turtle.getItemDetail(i)
-    if d and cfg.junkSet[d.name] then
-      turtle.select(i)
-      if not turtle.dropDown() then turtle.dropUp() end
+      Inv.refresh(i)
     end
   end
   turtle.select(1)
@@ -94,8 +135,7 @@ end
 local function dumpToChest()
   local slot
   for i = 1, 16 do
-    local d = turtle.getItemDetail(i)
-    if d and cfg.dumpChests[d.name] then slot = i; break end
+    if Inv.name[i] and cfg.dumpChests[Inv.name[i]] then slot = i; break end
   end
   if not slot then return false end
   if turtle.detectUp() and not turtle.digUp() then return false end
@@ -110,24 +150,103 @@ local function dumpToChest()
   end
   turtle.select(slot)
   turtle.digUp()
-  turtle.select(1)
+  Inv.scan()
   return true
+end
+
+-- Kazmadan once: bos is slotunu sec (model ipucu + tek slot dogrulama)
+local function beforeDig(block)
+  if A.kind ~= "miner" then return end
+  local w = Inv.work
+  if w and turtle.getItemCount(w) ~= 0 then Inv.refresh(w); w = nil end
+  if not w then
+    for i = 16, 1, -1 do
+      if (Inv.count[i] or 0) == 0 then
+        if turtle.getItemCount(i) == 0 then w = i; break end
+        Inv.refresh(i)
+      end
+    end
+    Inv.work = w
+  end
+  if w then turtle.select(w) end
+end
+
+-- Kazdiktan sonra: is slotuna dusen esyayi tahmine gore isle
+local function afterDig(block)
+  A.mined = A.mined + 1
+  if Blocks.isFocus(block) then A.ores = A.ores + 1 end
+  local w = Inv.work
+  if A.kind ~= "miner" or not w then return end
+  local d = Inv.refresh(w)
+  if not d then return end
+  Blocks.learn(block, d.name)
+  local bc, ic = Blocks.classOf(block), classify(d.name)
+  local cls
+  if bc == "focus" or ic == "focus" then cls = "focus"
+  elseif bc == "good" or ic == "good" then cls = "good"
+  elseif ic == "fuel" or ic == "keep" then cls = ic
+  else cls = "junk" end
+  if cls == "junk" then
+    dropSlot(w)
+    A.dropped = A.dropped + d.count
+    return
+  end
+  -- degerli: ayni esyanin mevcut yiginina aktar
+  for i = 1, 16 do
+    if i ~= w and Inv.name[i] == d.name and (Inv.count[i] or 0) < 64 then
+      turtle.select(w)
+      turtle.transferTo(i)
+      Inv.refresh(i)
+      if Inv.refresh(w) == nil then break end
+    end
+  end
+  if (Inv.count[w] or 0) > 0 then Inv.work = nil end   -- yeni yigin oldu, baska is slotu sec
+end
+
+-- Periyodik envanter kontrolu
+local function inventoryCheck()
+  Inv.scan()
+  for i = 1, 16 do
+    if Inv.name[i] and classify(Inv.name[i]) == "junk" then
+      A.dropped = A.dropped + Inv.count[i]
+      dropSlot(i)
+    end
+  end
+  if Inv.empties() == 0 then
+    if not dumpToChest() then
+      -- tamamen dolu: once fazla yakit, sonra en kucuk "good" yigini at
+      local fuelSeen, pick, pc = false, nil, nil
+      for i = 1, 16 do
+        local c = classify(Inv.name[i])
+        if c == "fuel" then
+          if fuelSeen and (not pc or Inv.count[i] < pc) then pick, pc = i, Inv.count[i] end
+          fuelSeen = true
+        end
+      end
+      if not pick then
+        for i = 1, 16 do
+          if classify(Inv.name[i]) == "good" and (not pc or Inv.count[i] < pc) then pick, pc = i, Inv.count[i] end
+        end
+      end
+      if pick then A.dropped = A.dropped + Inv.count[pick]; dropSlot(pick) end
+    end
+  end
+  local focusSlots = 0
+  for i = 1, 16 do if classify(Inv.name[i]) == "focus" then focusSlots = focusSlots + 1 end end
+  A.full = Inv.empties() == 0 or focusSlots >= 15
+  turtle.select(Inv.work or 1)
 end
 
 local function upkeep()
   if A.kind == "loader" then
+    Inv.quickCheck()
     -- esik altina dusmeden yakma: fazlasi zincirdeki diger loaderlara aktarilir
     if Nav.fuel() < cfg.loaderRefuelAt then refuelTo(cfg.loaderFuelTarget) end
     return
   end
   if Nav.fuel() < cfg.minerRefuelAt then refuelTo(cfg.minerFuelTarget) end
-  if countEmpty() < 2 then
-    dropJunk()
-    if countEmpty() < 2 then dumpToChest() end
-    A.full = countEmpty() < 1
-  else
-    A.full = false
-  end
+  Inv.since = Inv.since + 1
+  if Inv.since >= cfg.invCheckEvery or Inv.empties() == 0 then inventoryCheck() end
 end
 
 local function hasInventory(side)
@@ -144,8 +263,8 @@ local function status(t)
   return {
     t = t or "hb", kind = A.kind, label = os.getComputerLabel(),
     pos = Nav.pos, dir = Nav.dir, fuel = (f == math.huge) and 999999 or f,
-    fuelItems = fuelItemCount(), free = countEmpty(), full = A.full,
-    state = A.state, lastDone = A.lastDone, ores = A.ores, mined = A.mined,
+    fuelItems = fuelItemCount(), free = Inv.empties(), full = A.full,
+    state = A.state, lastDone = A.lastDone, ores = A.ores, mined = A.mined, dropped = A.dropped,
   }
 end
 
@@ -157,14 +276,12 @@ end
 Nav.report = function(p, name)
   local s = U.short(name)
   A.buf[#A.buf + 1] = { p.x, p.y, p.z, s }
-  if U.isOre(s, cfg) then A.urgent = true end
+  if Blocks.isFocus(s) then A.urgent = true end
   if #A.buf >= 48 or A.urgent then flush() end
 end
 
-Nav.onDig = function(name)
-  A.mined = A.mined + 1
-  if U.isOre(name, cfg) then A.ores = A.ores + 1 end
-end
+Nav.beforeDig = beforeDig
+Nav.onDig = afterDig
 
 Nav.afterMove = function()
   if Nav.moves % cfg.gpsResync == 0 then
@@ -245,12 +362,12 @@ CMD.vein = function(c)
   local function findNext()
     for _, m in ipairs({ "u", "d" }) do
       local n, p = nameAt(m)
-      if not visited[U.key(p)] and allowed(p) and U.isOre(n, cfg) then return p end
+      if not visited[U.key(p)] and allowed(p) and Blocks.isFocus(n) then return p end
     end
     for i = 0, 3 do
       local d = (Nav.dir + i) % 4
       local n, p = nameAt("f", d)
-      if not visited[U.key(p)] and allowed(p) and U.isOre(n, cfg) then return p end
+      if not visited[U.key(p)] and allowed(p) and Blocks.isFocus(n) then return p end
     end
     return nil
   end
@@ -290,6 +407,7 @@ CMD.feed = function(c)
     turtle.select(1)
   end
   Nav.turnTo(d0)
+  Inv.scan()
   return given > 0, given
 end
 
@@ -311,6 +429,7 @@ CMD.park = function(c)
       end
     end
     turtle.select(1)
+    Inv.scan()
   end
   return true
 end
@@ -370,6 +489,9 @@ local function receiver()
           if msg.swarm and msg.slot then
             os.setComputerLabel("hm-" .. msg.swarm .. "-" .. msg.slot)
           end
+        elseif msg.t == "lists" then
+          Blocks.import(msg.entries)
+          Blocks.saveFile(LISTS_FILE, Blocks.export())
         elseif msg.t == "ping" then
           send(status())
         end
@@ -380,6 +502,10 @@ end
 
 local function heartbeat()
   while true do
+    if Blocks.learnedDirty then
+      Blocks.learnedDirty = false
+      Blocks.saveFile(LEARN_FILE, Blocks.learned)
+    end
     flush()
     send(status())
     os.sleep(cfg.heartbeat)
@@ -395,7 +521,8 @@ local function screen()
     print("Konum: " .. (Nav.pos and U.key(Nav.pos) or "?") .. " " .. U.dirName(Nav.dir))
     print("Yakit: " .. tostring(Nav.fuel()))
     print("Durum: " .. A.state)
-    print("Kazilan: " .. A.mined .. "  Cevher: " .. A.ores)
+    print("Kazilan: " .. A.mined .. "  Focus: " .. A.ores .. "  Atilan: " .. A.dropped)
+    print("Bos slot: " .. Inv.empties() .. (A.full and "  (DOLU)" or ""))
     print("Kontrolcu: " .. tostring(A.controller))
     os.sleep(2)
   end
@@ -408,6 +535,10 @@ print("Hivemind ajani basliyor...")
 net.open()
 A.kind = detectKind()
 Nav.canDig = (A.kind ~= "loader")
+local saved = Blocks.loadFile(LISTS_FILE)
+if saved then Blocks.import(saved) end
+Blocks.learned = Blocks.loadFile(LEARN_FILE) or {}
+Inv.scan()
 print("Tur: " .. A.kind)
 
 if Nav.fuel() < 10 then refuelTo(200) end

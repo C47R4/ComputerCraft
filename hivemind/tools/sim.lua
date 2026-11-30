@@ -18,6 +18,8 @@ local oreCells = {}
 local function gen(x, y, z)
   if y <= -60 then return "minecraft:bedrock" end
   if y >= 70 then return "minecraft:air" end
+  local h = (x * 73856093 ~ y * 19349663 ~ z * 83492791) % 10
+  if h == 0 then return "minecraft:andesite" elseif h == 1 then return "minecraft:gravel" elseif h == 2 then return "minecraft:dirt" end
   return "minecraft:stone"
 end
 function World.get(x, y, z)
@@ -39,6 +41,8 @@ for i = 1, 40 do
     World.set(x, y, z, name); oreCells[K(x, y, z)] = name
   end
 end
+-- panelden eklenecek yeni focus blok (amethyst_block) surunun rotasinin yaninda
+for _, c in ipairs({ { 2, 39, -30 }, { 2, 40, -30 }, { 1, 40, -30 } }) do World.set(c[1], c[2], c[3], "minecraft:amethyst_block") end
 -- solo rotasinin yaninda sabit bir test damari
 for _, c in ipairs({ { 15, 43, -12 }, { 16, 43, -12 }, { 16, 44, -12 }, { 16, 44, -13 } }) do
   World.set(c[1], c[2], c[3], "minecraft:diamond_ore"); oreCells[K(c[1], c[2], c[3])] = "minecraft:diamond_ore"
@@ -283,13 +287,20 @@ local function makeComputer(opts)
       c.fuel = c.fuel - 1
       return true
     end
+    -- CC:Tweaked gibi: secili slottan baslayip sarmal sekilde yerlestir
     local function addItem(name, n)
-      for i = 1, 16 do local it = c.inv[i]; if it and it.name == name and it.count < 64 then local add = math.min(n, 64 - it.count); it.count = it.count + add; n = n - add; if n == 0 then return true end end end
-      for i = 1, 16 do if not c.inv[i] then c.inv[i] = { name = name, count = math.min(n, 64) }; n = n - math.min(n, 64); if n == 0 then return true end end end
-      return n == 0
+      for k = 0, 15 do
+        local i = (c.sel - 1 + k) % 16 + 1
+        local it = c.inv[i]
+        if not it then c.inv[i] = { name = name, count = math.min(n, 64) }; n = n - math.min(n, 64)
+        elseif it.name == name and it.count < 64 then local add = math.min(n, 64 - it.count); it.count = it.count + add; n = n - add end
+        if n == 0 then return true end
+      end
+      World.lostItems = (World.lostItems or 0) + n
+      return false
     end
     c.addItem = addItem
-    local DROPS = { ["minecraft:stone"] = "minecraft:cobblestone", ["minecraft:coal_ore"] = "minecraft:coal", ["minecraft:iron_ore"] = "minecraft:raw_iron",
+    local DROPS = { ["minecraft:stone"] = "minecraft:cobblestone", ["minecraft:amethyst_block"] = "minecraft:amethyst_block", ["minecraft:coal_ore"] = "minecraft:coal", ["minecraft:iron_ore"] = "minecraft:raw_iron",
       ["minecraft:diamond_ore"] = "minecraft:diamond", ["minecraft:deepslate_gold_ore"] = "minecraft:raw_gold", ["minecraft:redstone_ore"] = "minecraft:redstone" }
     local function dig(m)
       wait()
@@ -356,17 +367,32 @@ local function makeComputer(opts)
       if o then o.addItem(it.name, n) end
       it.count = it.count - n
       if it.count == 0 then c.inv[c.sel] = nil end
+      if not o then World.dropped = World.dropped or {}; World.dropped[it.name] = (World.dropped[it.name] or 0) + n end
       return true
     end
     T.drop = function(n) return drop("f", n) end
     T.dropUp = function(n) return drop("u", n) end
     T.dropDown = function(n) return drop("d", n) end
     T.placeUp = function() return false end
+    T.transferTo = function(slot, n)
+      local it = c.inv[c.sel]
+      if not it or slot == c.sel then return false end
+      local dst = c.inv[slot]
+      if dst and dst.name ~= it.name then return false end
+      local room = dst and (64 - dst.count) or 64
+      n = math.min(n or it.count, it.count, room)
+      if n <= 0 then return false end
+      if dst then dst.count = dst.count + n else c.inv[slot] = { name = it.name, count = n } end
+      it.count = it.count - n
+      if it.count == 0 then c.inv[c.sel] = nil end
+      return true
+    end
     env.turtle = T
   end
 
   -- require
   local cache = {}
+  c.requireCache = cache
   env.require = function(name)
     if cache[name] ~= nil then return cache[name] end
     local path = SRC .. "/" .. name:gsub("%.", "/") .. ".lua"
@@ -387,6 +413,7 @@ end
 
 ------------------------------------------------------------ setup
 local script = {
+  { 1, "block add *granite good" },
   -- solo: tek miner kendi tunelini kazar
   { 5, "solo kazmaci 2" },
   { 5.5, "set kazmaci origin 14 43 -2" },
@@ -400,7 +427,17 @@ local script = {
   { 10, "set alpha length 60" },
   { 11, "start alpha" },
   { 15, "units" },
+  { 20, "blocks" },
+  { 20.5, "info alpha" },
 }
+-- monitore dokunma senaryosu: {zaman, dugme etiketi} ("#n" = n. eslesme)
+TOUCHES = {}
+local function touchSeq(t0, labels) for i, l in ipairs(labels) do TOUCHES[#TOUCHES + 1] = { t0 + i * 0.3, l } end end
+-- 1) panelden yeni focus blok: amethyst_block, simge $, renk purple
+touchSeq(2, { "BLOK", "+ YENI BLOK", "(dokun ve yaz)", "a", "m", "e", "t", "h", "y", "s", "t", "_", "b", "l", "o", "c", "k", "TAMAM",
+  "SEC#1", "$", "SEC#2", "purple", "EKLE", "GERI" })
+-- 2) suru ayari panelden: rota uzunlugu 70
+touchSeq(14, { "#alpha", "AYAR", "Rota uzunlugu", "TEMIZLE", "7", "0", "TAMAM", "GERI" })
 local ctl = makeComputer({ program = "controller.lua", label = "ctl", script = script, monitor = true, verbose = true })
 local tlist = {}
 for i = 0, 9 do
@@ -431,9 +468,33 @@ local function runComputer(c)
   end
 end
 
+local function doTouch(label)
+  local P = ctl.requireCache["lib.panel"]
+  if not P then print("panel yok"); return end
+  local want, nth = label:match("^(.-)#(%d+)$")
+  want = want or label; nth = tonumber(nth) or 1
+  local found = 0
+  for _, b in ipairs(P.buttons) do
+    local l = (b.label or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if l == want or (#want > 2 and l:find(want, 1, true)) then
+      found = found + 1
+      if found == nth then
+        table.insert(ctl.events, { "monitor_touch", "left", b.x1, b.y, n = 4 })
+        print(string.format("[%7.2f] TOUCH '%s'", NOW, label))
+        return
+      end
+    end
+  end
+  print(string.format("[%7.2f] TOUCH FAILED '%s' (ekranda yok)", NOW, label))
+end
 local lastReport = 0
 while NOW < MAXTIME do
   for _, c in pairs(computers) do runComputer(c) end
+  while TOUCHES[1] and TOUCHES[1][1] <= NOW do
+    doTouch(table.remove(TOUCHES, 1)[2])
+    runComputer(ctl)
+    -- panelin yeniden cizmesi icin
+  end
   -- advance time
   local tmin
   for _, d in ipairs(delayed) do if not tmin or d.t < tmin then tmin = d.t end end
@@ -456,7 +517,10 @@ end
 -- summary
 local remaining = 0
 for _ in pairs(oreCells) do remaining = remaining + 1 end
-print("ores mined:", World.oresMined or 0, "remaining in world:", remaining)
+print("ores mined:", World.oresMined or 0, "remaining in world:", remaining, "lost(overflow):", World.lostItems or 0)
+local dl = {}
+for n, c in pairs(World.dropped or {}) do dl[#dl + 1] = n:gsub("minecraft:", "") .. "=" .. c end
+print("yere atilan:", table.concat(dl, " "))
 for _, t in ipairs(tlist) do
   local inv = {}
   for i = 1, 16 do local it = t.inv[i]; if it then inv[#inv + 1] = it.name:gsub("minecraft:", "") .. "x" .. it.count end end

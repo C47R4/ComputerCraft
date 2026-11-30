@@ -1,31 +1,441 @@
--- Monitor kontrol paneli.
--- Ust bar: suruler ve bagimsiz birimler (grup/solo) sekme olarak.
--- Suru secilince katmanlari (gruplari) listelenir; bir gruba dokununca grup detayi acilir.
--- Sol taraf: kesfedilen 3B haritanin secilen Y katmanindan kusbakisi gorunumu.
+-- Monitor kontrol paneli (dokunmatik).
+--
+-- Ana ekran: sol tarafta harita, sagda secili surunun/grubun/solonun bilgileri ve dugmeleri.
+-- Ust bar: sekmeler + [+] (yeni birim) [BLOK] (blok listeleri) [CEVHER] (harita istatistigi).
+-- Klavye gerektiren her sey (isim, sayi) monitorde acilan dokunmatik klavyeyle girilir.
 local U = require("lib.util")
-local cfg = require("lib.config")
 local Map = require("lib.map")
+local Blocks = require("lib.blocks")
 
-local P = { selName = nil, sub = nil, y = nil, follow = true, panX = 0, panZ = 0, buttons = {}, mon = nil }
-
-local ORE_COLORS = {
-  coal = colors.brown, iron = colors.pink, copper = colors.orange, gold = colors.yellow,
-  redstone = colors.red, lapis = colors.blue, diamond = colors.lightBlue, emerald = colors.lime,
-  ancient_debris = colors.purple, quartz = colors.white,
+local P = {
+  selName = nil, sub = nil, y = nil, follow = true, panX = 0, panZ = 0,
+  buttons = {}, mon = nil, ctl = nil, stack = {}, flashMsg = nil, flashUntil = 0,
 }
-local DARK = { [colors.brown] = true, [colors.blue] = true, [colors.purple] = true, [colors.red] = true, [colors.black] = true, [colors.gray] = true }
 
+local DARK = {
+  [colors.brown] = true, [colors.blue] = true, [colors.purple] = true, [colors.red] = true,
+  [colors.black] = true, [colors.gray] = true, [colors.green] = true, [colors.magenta] = true,
+}
 local SLOT_CHAR = { leader = "@", L1 = "<", L2 = "<", L3 = "<", R1 = ">", R2 = ">", R3 = ">", M = "M", S1 = "s", S2 = "s" }
-
 local STATE_COLOR = {
   idle = colors.lightGray, ready = colors.cyan, deploying = colors.yellow, mining = colors.lime,
   paused = colors.orange, recalling = colors.magenta, parked = colors.white, error = colors.red,
 }
 
-local function hex(c)
-  return string.format("%x", math.floor(math.log(c) / math.log(2) + 0.5))
+local function hex(c) return string.format("%x", math.floor(math.log(c) / math.log(2) + 0.5)) end
+local function fgFor(bg) return DARK[bg] and colors.white or colors.black end
+
+---------------------------------------------------------------- cizim yardimcilari
+local function btn(x, y, label, bg, fn)
+  local mon = P.mon
+  mon.setCursorPos(x, y)
+  mon.setBackgroundColor(bg)
+  mon.setTextColor(fgFor(bg))
+  mon.write(label)
+  P.buttons[#P.buttons + 1] = { x1 = x, x2 = x + #label - 1, y = y, fn = fn, label = label }
+  mon.setBackgroundColor(colors.black)
+  return x + #label + 1
 end
 
+local function text(x, y, s, fg, maxw, bg)
+  local mon = P.mon
+  s = tostring(s)
+  if maxw then s = s:sub(1, math.max(0, maxw)) end
+  mon.setCursorPos(x, y)
+  mon.setBackgroundColor(bg or colors.black)
+  mon.setTextColor(fg or colors.white)
+  mon.write(s)
+  mon.setBackgroundColor(colors.black)
+end
+
+local function pad(s, w)
+  s = tostring(s)
+  if #s >= w then return s:sub(1, w) end
+  return s .. string.rep(" ", w - #s)
+end
+
+function P.flash(msg)
+  P.flashMsg = tostring(msg)
+  P.flashUntil = U.now() + 6
+  if P.ctl then P.ctl.log("Panel: " .. P.flashMsg) end
+end
+
+-- ok, err donduren bir cagriyi calistir, hatayi goster
+local function try(ok, err)
+  if not ok then P.flash(err or "hata") end
+  return ok
+end
+
+---------------------------------------------------------------- modal yigini
+function P.push(m) P.stack[#P.stack + 1] = m end
+function P.pop() P.stack[#P.stack] = nil end
+function P.clearModals() P.stack = {} end
+
+-- Menu: m.items() -> { {label=, fn=, bg=, fg=} ... } (fn yoksa sadece yazi)
+local function drawMenu(m, W, H)
+  local items = m.items()
+  local y0 = 3
+  local per = math.max(1, H - y0 - 1)
+  local pages = math.max(1, math.ceil(#items / per))
+  m.page = math.min(m.page or 1, pages)
+  for i = 1, per do
+    local it = items[(m.page - 1) * per + i]
+    if not it then break end
+    local y = y0 + i - 1
+    if it.fn then btn(2, y, pad(it.label, W - 3), it.bg or colors.lightGray, it.fn)
+    else text(2, y, it.label, it.fg or colors.white, W - 2, it.bg) end
+  end
+  local x = 2
+  if pages > 1 then
+    x = btn(x, H, " < ", colors.lightGray, function() m.page = math.max(1, m.page - 1) end)
+    text(x, H, m.page .. "/" .. pages, colors.white); x = x + #(m.page .. "/" .. pages) + 1
+    x = btn(x, H, " > ", colors.lightGray, function() m.page = math.min(pages, m.page + 1) end)
+  end
+  for _, b in ipairs(m.buttons or {}) do x = btn(x, H, b.label, b.bg or colors.cyan, b.fn) end
+  btn(x, H, m.backLabel or " GERI ", colors.red, m.back or P.pop)
+end
+
+function P.menu(title, items, opts)
+  local m = opts or {}
+  m.title = title
+  m.items = type(items) == "function" and items or function() return items end
+  P.push(m)
+  return m
+end
+
+-- Tek secim: options = { {label=, value=, bg=} }
+function P.pick(title, options, cb)
+  local items = {}
+  for _, o in ipairs(options) do
+    items[#items + 1] = { label = o.label, bg = o.bg, fn = function() P.pop(); cb(o.value) end }
+  end
+  if #items == 0 then items[1] = { label = "(secenek yok)", fg = colors.gray } end
+  P.menu(title, items, { backLabel = " IPTAL " })
+end
+
+function P.confirm(question, cb)
+  P.menu(question, {
+    { label = "EVET", bg = colors.lime, fn = function() P.pop(); cb() end },
+    { label = "HAYIR", bg = colors.red, fn = P.pop },
+  }, { backLabel = " IPTAL " })
+end
+
+-- Dokunmatik klavye. mode: "text" | "number"
+local KEYS_TEXT = { "1234567890", "qwertyuiop", "asdfghjkl_", "zxcvbnm:*.", "-" }
+local KEYS_NUM = { "789", "456", "123", "-0" }
+
+function P.prompt(title, init, mode, cb)
+  local m = { title = title, value = tostring(init or ""), mode = mode or "text" }
+  m.draw = function(_, W, H)
+    text(2, 3, pad("> " .. m.value .. "_", W - 2), colors.yellow, W - 2, colors.gray)
+    local rows = m.mode == "number" and KEYS_NUM or KEYS_TEXT
+    local kw = math.max(1, math.min(3, math.floor((W - 2) / 10) - 1))
+    local y = 5
+    for _, row in ipairs(rows) do
+      local x = 2
+      for ch in row:gmatch(".") do
+        local label = kw >= 3 and (" " .. ch .. " ") or (kw == 2 and (ch .. " ") or ch)
+        x = btn(x, y, label, colors.lightGray, function() m.value = m.value .. ch end)
+      end
+      y = y + 2
+      if y >= H - 1 then break end
+    end
+    local x = 2
+    x = btn(x, H, " <SIL ", colors.orange, function() m.value = m.value:sub(1, -2) end)
+    x = btn(x, H, " TEMIZLE ", colors.orange, function() m.value = "" end)
+    x = btn(x, H, " IPTAL ", colors.red, P.pop)
+    btn(x, H, " TAMAM ", colors.lime, function()
+      local v = m.value
+      if m.mode == "number" then
+        v = tonumber(v)
+        if not v then P.flash("Gecerli bir sayi girin"); return end
+      end
+      P.pop()
+      cb(v)
+    end)
+  end
+  P.push(m)
+end
+
+---------------------------------------------------------------- yardimci listeler
+local function freeTurtles(kind)
+  local r = {}
+  for _, m in pairs(P.ctl.members) do
+    if not m.unit and U.online(m) and (kind == nil or (m.kind == "loader") == (kind == "loader")) then r[#r + 1] = m end
+  end
+  table.sort(r, function(a, b) return a.id < b.id end)
+  return r
+end
+
+local function turtleLabel(m)
+  return ("#%-4d %-6s F:%-6s %s"):format(m.id, tostring(m.kind), tostring(m.fuel or "?"), m.pos and U.key(m.pos) or "?")
+end
+
+---------------------------------------------------------------- ayarlar menusu
+local CFG_LABEL = {
+  length = "Rota uzunlugu", spread = "Kol araligi", detourMax = "Damar sapmasi",
+  loaderRadius = "Loader yaricapi", veinMax = "Damar max blok", veinRadius = "Damar yaricapi",
+  veinReach = "Damar menzili", veinTimeout = "Damar zaman asimi", stepTimeout = "Adim zaman asimi",
+  fuelMargin = "Yakit payi", loaderFuelMin = "Loader yakit esigi", feedCount = "Aktarim miktari",
+  helperDist = "Yardimci mesafe", offlineGrace = "Cevrimdisi bekleme",
+  layerGap = "Katman araligi", maxLag = "Max adim farki",
+}
+
+local function originMenu(e)
+  local ctl = P.ctl
+  P.menu("Baslangic: " .. e.name, {
+    { label = "LIDERIN SU ANKI KONUMU", bg = colors.lime, fn = function() P.pop(); try(ctl.originFromLeader(e)) end },
+    { label = "ELLE GIR (x y z)", bg = colors.cyan, fn = function()
+      P.pop()
+      local o = e.origin or {}
+      P.prompt("Baslangic X", o.x, "number", function(x)
+        P.prompt("Baslangic Y", o.y, "number", function(y)
+          P.prompt("Baslangic Z", o.z, "number", function(z)
+            try(ctl.setOrigin(e, { x = x, y = y, z = z }))
+          end)
+        end)
+      end)
+    end },
+    { label = "TEMIZLE (deploy'da lider konumu)", bg = colors.orange, fn = function() P.pop(); try(ctl.setOrigin(e, nil)) end },
+  })
+end
+
+function P.settings(e)
+  local ctl = P.ctl
+  P.menu("Ayarlar: " .. e.name, function()
+    local items = {}
+    local locked = function(k) return ctl.lockedKey(e, k) end
+    local o = e.origin and U.key(e.origin) or "(lider konumu)"
+    items[#items + 1] = { label = "Baslangic: " .. o .. (locked("origin") and "  (suruden)" or ""),
+      fn = not locked("origin") and function() originMenu(e) end or nil, fg = colors.gray }
+    items[#items + 1] = { label = "Yon: " .. U.dirName(e.heading) .. (locked("heading") and "  (suruden)" or ""),
+      fn = not locked("heading") and function()
+        P.pick("Rota yonu", {
+          { label = "KUZEY (north, -z)", value = 0 }, { label = "DOGU (east, +x)", value = 1 },
+          { label = "GUNEY (south, +z)", value = 2 }, { label = "BATI (west, -x)", value = 3 },
+        }, function(d) try(ctl.setHeading(e, d)) end)
+      end or nil, fg = colors.gray }
+    local keys = {}
+    for k in pairs(e.cfg) do keys[#keys + 1] = k end
+    table.sort(keys)
+    for _, k in ipairs(keys) do
+      local lk = locked(k)
+      items[#items + 1] = {
+        label = ("%-20s %s%s"):format(CFG_LABEL[k] or k, tostring(e.cfg[k]), lk and "  (suruden)" or ""),
+        fg = colors.gray,
+        fn = not lk and function()
+          P.prompt((CFG_LABEL[k] or k) .. " (" .. k .. ")", e.cfg[k], "number", function(v) try(ctl.setCfg(e, k, v)) end)
+        end or nil,
+      }
+    end
+    return items
+  end)
+end
+
+---------------------------------------------------------------- atama menusu
+function P.assignMenu(u)
+  local ctl = P.ctl
+  P.menu("Turtle ata: " .. u.name, function()
+    local items = {}
+    for _, slot in ipairs(u:slotList()) do
+      local m = u:member(slot)
+      local need = ctl.Unit.IS_LOADER[slot] and "loader" or "miner"
+      items[#items + 1] = {
+        label = ("%-7s %s"):format(slot, m and turtleLabel(m) or ("-- bos (" .. need .. ")")),
+        bg = m and (U.online(m) and colors.lime or colors.red) or colors.lightGray,
+        fn = function()
+          local opts = {}
+          for _, t in ipairs(freeTurtles(need)) do opts[#opts + 1] = { label = turtleLabel(t), value = t } end
+          if m then opts[#opts + 1] = { label = "(BOSALT: #" .. m.id .. " cikar)", value = "clear", bg = colors.orange } end
+          P.pick(u.name .. " / " .. slot, opts, function(v)
+            if v == "clear" then ctl.unassign(m) else try(ctl.assign(u, slot, v)) end
+          end)
+        end,
+      }
+    end
+    return items
+  end, { buttons = { { label = " OTOMATIK DOLDUR ", bg = colors.cyan, fn = function() ctl.fill(u) end } } })
+end
+
+local function assignForEntity(e)
+  if getmetatable(e) == P.ctl.Swarm then
+    local opts = {}
+    for _, g in ipairs(e:groupList()) do opts[#opts + 1] = { label = g.name, value = g } end
+    P.pick("Hangi grup?", opts, function(g) P.assignMenu(g) end)
+  else
+    P.assignMenu(e)
+  end
+end
+
+---------------------------------------------------------------- yeni birim
+function P.newMenu()
+  local ctl = P.ctl
+  P.menu("Yeni olustur", {
+    { label = "GRUP  (>=1 miner + >=1 loader)", bg = colors.lime, fn = function()
+      P.pop()
+      P.prompt("Grup adi", ctl.autoName("grup"), "text", function(name)
+        local g, err = ctl.newUnit(name, "group")
+        if not try(g, err) then return end
+        P.selName, P.sub = g.name, nil
+        P.assignMenu(g)
+      end)
+    end },
+    { label = "SOLO  (tek miner)", bg = colors.cyan, fn = function()
+      P.pop()
+      local opts = { { label = "(OTOMATIK: bostaki ilk miner)", value = "auto", bg = colors.cyan } }
+      for _, t in ipairs(freeTurtles("miner")) do opts[#opts + 1] = { label = turtleLabel(t), value = t } end
+      P.pick("Solo icin miner sec", opts, function(t)
+        P.prompt("Solo adi", ctl.autoName("solo"), "text", function(name)
+          local u, err = ctl.newUnit(name, "solo")
+          if not try(u, err) then return end
+          if t == "auto" then ctl.fill(u) else try(ctl.assign(u, "leader", t)) end
+          P.selName, P.sub = u.name, nil
+        end)
+      end)
+    end },
+    { label = "SURU  (hazir gruplardan, en az 2)", bg = colors.yellow, fn = function()
+      P.pop()
+      local sel, order = {}, {}
+      P.menu("Suruye girecek gruplar (alttan uste)", function()
+        local items = {}
+        local names = {}
+        for n, u in pairs(ctl.units) do if u.kind == "group" and not u.parent then names[#names + 1] = n end end
+        table.sort(names)
+        for _, n in ipairs(names) do
+          local idx
+          for i, o in ipairs(order) do if o == n then idx = i end end
+          items[#items + 1] = {
+            label = (idx and ("[" .. idx .. "] ") or "[ ] ") .. n,
+            bg = idx and colors.lime or colors.lightGray,
+            fn = function()
+              if sel[n] then
+                sel[n] = nil
+                for i, o in ipairs(order) do if o == n then table.remove(order, i); break end end
+              else
+                sel[n] = true; order[#order + 1] = n
+              end
+            end,
+          }
+        end
+        if #items == 0 then items[1] = { label = "(bagimsiz grup yok, once grup olusturun)", fg = colors.gray } end
+        return items
+      end, { buttons = { { label = " DEVAM ", bg = colors.lime, fn = function()
+        if #order < ctl.Swarm.MIN_GROUPS then P.flash("En az " .. ctl.Swarm.MIN_GROUPS .. " grup secin"); return end
+        P.pop()
+        P.prompt("Suru adi", ctl.autoName("suru"), "text", function(name)
+          local sw, err = ctl.newSwarm(name, order)
+          if try(sw, err) then P.selName, P.sub = sw.name, nil end
+        end)
+      end } }, backLabel = " IPTAL " })
+    end },
+    { label = "OTO-SURU  (bostakileri gruplara bol)", bg = colors.orange, fn = function()
+      P.pop()
+      P.prompt("Kac grup?", 2, "number", function(n)
+        P.prompt("Suru adi", ctl.autoName("suru"), "text", function(name)
+          local sw, err = ctl.autoSwarm(name, math.floor(n))
+          if try(sw, err) then P.selName, P.sub = sw.name, nil end
+        end)
+      end)
+    end },
+  })
+end
+
+---------------------------------------------------------------- blok listeleri
+local function blockEditor(entry)
+  local ctl = P.ctl
+  local st = entry and { name = entry.name, list = entry.list, sym = entry.sym, color = entry.color, old = entry.name }
+    or { name = "", list = "focus", sym = Blocks.DEFAULT_SYM, color = Blocks.DEFAULT_COLOR }
+  local m = { title = entry and ("Blok duzenle: " .. entry.name) or "Yeni blok ekle" }
+  m.draw = function(_, W, H)
+    local y = 3
+    text(2, y, "Blok adi:", colors.lightGray)
+    btn(12, y, pad(st.name == "" and "(dokun ve yaz)" or st.name, math.max(10, W - 14)), colors.gray, function()
+      P.prompt("Blok adi (ornek: diamond_ore, *iron_ore, create:zinc_ore)", st.name, "text", function(v)
+        st.name = Blocks.norm(v)
+      end)
+    end)
+    y = y + 2
+    text(2, y, "Liste:", colors.lightGray)
+    local x = btn(12, y, " FOCUS ", st.list == "focus" and colors.lime or colors.gray, function() st.list = "focus" end)
+    btn(x, y, " GOOD TO HAVE ", st.list == "good" and colors.lime or colors.gray, function() st.list = "good" end)
+    y = y + 1
+    text(12, y, st.list == "focus" and "aranir, damara kol gider, asla atilmaz"
+      or "tutulur, sadece envanter tamamen dolunca atilir", colors.gray, W - 13)
+    y = y + 2
+    text(2, y, "Simge:", colors.lightGray)
+    x = btn(12, y, " '" .. st.sym .. "' ", st.color, function() end)
+    btn(x, y, " SEC ", colors.cyan, function()
+      local opts = {}
+      for _, s in ipairs(Blocks.SYMBOLS) do
+        opts[#opts + 1] = { label = " " .. s .. "   " .. (s == " " and "(bos)" or ""), value = s, bg = st.color }
+      end
+      P.pick("Simge sec", opts, function(v) st.sym = v end)
+    end)
+    y = y + 2
+    text(2, y, "Renk:", colors.lightGray)
+    x = btn(12, y, "     ", st.color, function() end)
+    text(x, y, Blocks.colorName(st.color), colors.white)
+    btn(x + 11, y, " SEC ", colors.cyan, function()
+      local opts = {}
+      for _, n in ipairs(Blocks.COLOR_NAMES) do opts[#opts + 1] = { label = n, value = colors[n], bg = colors[n] } end
+      P.pick("Renk sec", opts, function(v) st.color = v end)
+    end)
+    y = y + 2
+    text(2, y, "Haritada:", colors.lightGray)
+    text(12, y, st.sym, fgFor(st.color), nil, st.color)
+    text(14, y, "(varsayilan: bos beyaz kare)", colors.gray, W - 15)
+
+    x = 2
+    x = btn(x, H, entry and " KAYDET " or " EKLE ", colors.lime, function()
+      if st.name == "" then P.flash("Blok adi bos olamaz"); return end
+      if st.old and st.old ~= st.name then Blocks.remove(st.old) end
+      local ok, err = ctl.blockAdd(st.name, st.list, st.sym, st.color)
+      if try(ok, err) then P.pop() end
+    end)
+    if entry then
+      x = btn(x, H, " SIL ", colors.red, function()
+        P.confirm(entry.name .. " listeden silinsin mi?", function()
+          try(ctl.blockRemove(entry.name)); P.pop()
+        end)
+      end)
+    end
+    btn(x, H, " IPTAL ", colors.orange, P.pop)
+  end
+  P.push(m)
+end
+
+function P.blocksPage()
+  P.menu("Blok listeleri (dokun: duzenle)", function()
+    local items = {}
+    for _, list in ipairs({ "focus", "good" }) do
+      items[#items + 1] = { label = list == "focus" and "FOCUS - aranir, asla atilmaz"
+        or "GOOD TO HAVE - envanter dolunca atilir", fg = colors.yellow }
+      for _, e in ipairs(Blocks.entries) do
+        if e.list == list then
+          items[#items + 1] = { label = "[" .. e.sym .. "] " .. e.name, bg = e.color, fn = function() blockEditor(e) end }
+        end
+      end
+    end
+    items[#items + 1] = { label = "Listede olmayan her esya (yakit haric) aninda atilir.", fg = colors.gray }
+    return items
+  end, { buttons = { { label = " + YENI BLOK ", bg = colors.lime, fn = function() blockEditor(nil) end } } })
+end
+
+function P.oresPage()
+  P.menu("Haritadaki kazilmamis bloklar", function()
+    local items = {}
+    for _, r in ipairs(P.ctl.oreStats()) do
+      local e = Blocks.find(r.name)
+      items[#items + 1] = { label = ("%-5s %-28s %d"):format(r.list or "", r.name, r.count), fg = colors.white, bg = nil }
+      if e then items[#items].fg = (e.color == colors.black) and colors.gray or e.color end
+    end
+    if #items == 0 then items[1] = { label = "(henuz kayitli focus/good blok yok)", fg = colors.gray } end
+    table.insert(items, 1, { label = "Bilinen hucre: " .. Map.known, fg = colors.lightGray })
+    return items
+  end)
+end
+
+---------------------------------------------------------------- ana ekran
 local function cellStyle(name)
   if not name then return " ", colors.black, colors.black end
   if U.PASSABLE[name] then
@@ -33,18 +443,14 @@ local function cellStyle(name)
     if name == "lava" then return "~", colors.yellow, colors.orange end
     return " ", colors.gray, colors.gray
   end
-  if U.isOre(name, cfg) then
-    local bg = ORE_COLORS[U.oreType(name)] or colors.magenta
-    return "*", DARK[bg] and colors.white or colors.black, bg
-  end
+  local e = Blocks.find(name)
+  if e then return e.sym, fgFor(e.color), e.color end
   if name:find("bedrock") then return "#", colors.gray, colors.black end
   return " ", colors.lightGray, colors.lightGray
 end
 
--- Sekmeler: once suruler, sonra suruye bagli olmayan birimler
 local function tabs(ctl)
-  local r = {}
-  local sn, un = {}, {}
+  local r, sn, un = {}, {}, {}
   for n in pairs(ctl.swarms) do sn[#sn + 1] = n end
   for n, u in pairs(ctl.units) do if not u.parent then un[#un + 1] = n end end
   table.sort(sn); table.sort(un)
@@ -56,33 +462,8 @@ local function tabs(ctl)
   return r
 end
 
-local function btn(x, y, label, bg, fn)
-  local mon = P.mon
-  mon.setCursorPos(x, y)
-  mon.setBackgroundColor(bg)
-  mon.setTextColor(DARK[bg] and colors.white or colors.black)
-  mon.write(label)
-  P.buttons[#P.buttons + 1] = { x1 = x, x2 = x + #label - 1, y = y, fn = fn }
-  mon.setBackgroundColor(colors.black)
-  return x + #label + 1
-end
-
-local function text(x, y, s, fg, maxw)
-  local mon = P.mon
-  if maxw then s = tostring(s):sub(1, maxw) end
-  mon.setCursorPos(x, y)
-  mon.setBackgroundColor(colors.black)
-  mon.setTextColor(fg or colors.white)
-  mon.write(s)
-end
-
 local function actionButtons(ctl, e, sx, y)
-  local function act(a)
-    return function()
-      local ok, err = ctl.action(e, a)
-      if not ok then ctl.log("[" .. e.name .. "] " .. a .. ": " .. tostring(err)) end
-    end
-  end
+  local function act(a) return function() try(ctl.action(e, a)) end end
   local bx = btn(sx, y, "DEPLOY", colors.yellow, act("deploy"))
   bx = btn(bx, y, "START", colors.lime, act("start"))
   btn(bx, y, "PAUSE", colors.orange, act("pause"))
@@ -93,7 +474,19 @@ local function actionButtons(ctl, e, sx, y)
   return y + 2
 end
 
--- Grup/solo detayi
+local function manageButtons(ctl, e, sx, y, canDelete)
+  local bx = btn(sx, y, "AYAR", colors.lightBlue, function() P.settings(e) end)
+  bx = btn(bx, y, "ATA", colors.lightBlue, function() assignForEntity(e) end)
+  if canDelete then
+    btn(bx, y, "SIL", colors.red, function()
+      P.confirm(e.name .. " silinsin mi?", function()
+        if try(ctl.delete(e)) then P.selName, P.sub = nil, nil end
+      end)
+    end)
+  end
+  return y + 2
+end
+
 local function drawUnit(ctl, u, sx, y, SW, H)
   if u.parent then
     btn(sx, y, "< " .. u.parent, colors.lightGray, function() P.sub = nil end)
@@ -107,6 +500,7 @@ local function drawUnit(ctl, u, sx, y, SW, H)
   local on, tot = u:onlineCount()
   text(sx, y, ("Uye: %d/%d  Rota: %d"):format(on, tot, u.cfg.length), colors.lightGray, SW); y = y + 2
   if not u.parent then y = actionButtons(ctl, u, sx, y) end
+  y = manageButtons(ctl, u, sx, y, not u.parent)
 
   for _, slot in ipairs(u:slotList()) do
     if y >= H then break end
@@ -132,7 +526,6 @@ local function drawUnit(ctl, u, sx, y, SW, H)
   return y
 end
 
--- Suru ozeti: katmanlar
 local function drawSwarm(ctl, sw, sx, y, SW, H)
   text(sx, y, "SURU: " .. sw.name, colors.yellow, SW); y = y + 1
   text(sx, y, "Durum: " .. sw.state, STATE_COLOR[sw.state] or colors.white, SW); y = y + 1
@@ -140,9 +533,10 @@ local function drawSwarm(ctl, sw, sx, y, SW, H)
   text(sx, y, ("Rota:%d Kat arasi:%d Fark:%d"):format(sw.cfg.length, sw.cfg.layerGap, sw.cfg.maxLag), colors.lightGray, SW); y = y + 1
   text(sx, y, "Bas: " .. (sw.origin and U.key(sw.origin) or "(1. grup lideri)") .. " " .. U.dirName(sw.heading), colors.lightGray, SW); y = y + 2
   y = actionButtons(ctl, sw, sx, y)
+  y = manageButtons(ctl, sw, sx, y, true)
   text(sx, y, "Katmanlar (dokun: detay)", colors.white, SW); y = y + 1
   local gs = sw:groupList()
-  for i = #gs, 1, -1 do   -- en ust katman en ustte
+  for i = #gs, 1, -1 do
     if y >= H then break end
     local g = gs[i]
     local on, tot = g:onlineCount()
@@ -155,13 +549,8 @@ local function drawSwarm(ctl, sw, sx, y, SW, H)
   return y + 1
 end
 
-function P.draw(ctl)
+local function drawMain(ctl, W, H)
   local mon = P.mon
-  local W, H = mon.getSize()
-  P.buttons = {}
-  mon.setBackgroundColor(colors.black)
-  mon.clear()
-
   local list = tabs(ctl)
   local cur
   for _, t in ipairs(list) do if t.name == P.selName then cur = t end end
@@ -176,20 +565,22 @@ function P.draw(ctl)
   mon.clearLine()
   mon.setTextColor(colors.yellow)
   mon.write(" HIVEMIND ")
+  local right = W - 18
+  btn(right, 1, " + ", colors.cyan, P.newMenu)
+  btn(right + 4, 1, " BLOK ", colors.lightBlue, P.blocksPage)
+  btn(right + 11, 1, " CEVHER ", colors.lightBlue, P.oresPage)
   local x = 12
   for _, t in ipairs(list) do
-    if x + #t.label + 2 > W - 4 then break end
+    if x + #t.label + 2 > right - 1 then break end
     x = btn(x, 1, " " .. t.label .. " ", t == cur and colors.lime or colors.lightGray, function()
       P.selName = t.name; P.sub = nil; P.panX, P.panZ = 0, 0
     end)
   end
-  btn(x, 1, " + ", colors.cyan, function() local g = ctl.newUnit(nil, "group"); if g then P.selName = g.name end end)
 
   local SW = math.min(32, math.floor(W * 0.45))
   local mapW, mapH = W - SW - 1, H - 1
   local sx = mapW + 2
 
-  -- harita merkezi: secili grubun / surunun ilk grubunun lideri
   local focus = unit or (isSwarm and cur.e:groupList()[1]) or nil
   local center
   if focus then
@@ -228,18 +619,16 @@ function P.draw(ctl)
     mon.blit(table.concat(t), table.concat(f), table.concat(b))
   end
 
-  -- yan panel
   local y = 2
   if not cur then
-    text(sx, y, "Birim yok. [+] grup olusturur.", colors.white, SW); y = y + 1
-    text(sx, y, "Terminal: solo/group/swarm", colors.lightGray, SW); y = y + 1
+    text(sx, y, "Birim yok. [+] ile olusturun.", colors.white, SW)
+    y = y + 2
   elseif unit then
     y = drawUnit(ctl, unit, sx, y, SW, H)
   else
     y = drawSwarm(ctl, cur.e, sx, y, SW, H)
   end
 
-  -- harita kontrolleri
   if y < H then
     y = y + 1
     local bx = btn(sx, y, "Y-", colors.lightGray, function() P.follow = false; P.y = P.y - 1 end)
@@ -256,7 +645,6 @@ function P.draw(ctl)
     btn(bx, y, "ORTALA", colors.lightGray, function() P.panX, P.panZ = 0, 0; P.follow = true end)
     y = y + 2
   end
-
   local remain = H - y + 1
   if remain > 0 then
     local logs = ctl.logs
@@ -264,19 +652,42 @@ function P.draw(ctl)
       text(sx, y, logs[i], colors.lightGray, SW); y = y + 1
     end
   end
+  if P.flashMsg and U.now() < P.flashUntil then text(sx, H, pad("! " .. P.flashMsg, SW), colors.white, SW, colors.red) end
+end
+
+function P.draw(ctl)
+  P.ctl = ctl
+  local mon = P.mon
+  local W, H = mon.getSize()
+  P.buttons = {}
+  mon.setBackgroundColor(colors.black)
+  mon.clear()
+  local m = P.stack[#P.stack]
+  if m then
+    mon.setCursorPos(1, 1)
+    mon.setBackgroundColor(colors.gray)
+    mon.clearLine()
+    text(1, 1, " " .. m.title, colors.yellow, W, colors.gray)
+    if P.flashMsg and U.now() < P.flashUntil then text(1, 2, pad("! " .. P.flashMsg, W), colors.white, W, colors.red) end
+    if m.draw then m.draw(m, W, H) else drawMenu(m, W, H) end
+    return
+  end
+  drawMain(ctl, W, H)
 end
 
 function P.touch(ctl, x, y)
-  for _, b in ipairs(P.buttons) do
+  for i = #P.buttons, 1, -1 do
+    local b = P.buttons[i]
     if y == b.y and x >= b.x1 and x <= b.x2 then
       local ok, err = pcall(b.fn)
-      if not ok then ctl.log("Panel hatasi: " .. tostring(err)) end
+      if not ok then P.flash("Hata: " .. tostring(err)) end
       return
     end
   end
 end
 
 function P.run(ctl)
+  P.ctl = ctl
   P.mon = peripheral.find("monitor")
   if not P.mon then
     ctl.log("Monitor bulunamadi, panel kapali")
@@ -293,7 +704,8 @@ function P.run(ctl)
       timer = os.startTimer(1)
     elseif ev == "monitor_touch" then
       P.touch(ctl, b, c)
-      pcall(P.draw, ctl)
+      local ok, err = pcall(P.draw, ctl)
+      if not ok then ctl.log("Panel cizim hatasi: " .. tostring(err)) end
     elseif ev == "monitor_resize" or ev == "peripheral" then
       P.mon = peripheral.find("monitor") or P.mon
     end

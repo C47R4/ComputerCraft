@@ -15,10 +15,11 @@ local AStar = require("lib.astar")
 local Sched = require("lib.sched")
 local Unit = require("lib.unit")
 local Swarm = require("lib.swarm")
+local Blocks = require("lib.blocks")
 local Panel = require("lib.panel")
 
 local Ctl = { members = {}, units = {}, swarms = {}, nextCmd = 0, logs = {}, dirty = false }
-Ctl.Unit, Ctl.Swarm = Unit, Swarm
+Ctl.Unit, Ctl.Swarm, Ctl.Blocks, Ctl.Map = Unit, Swarm, Blocks, Map
 
 ---------------------------------------------------------------- log
 function Ctl.log(msg)
@@ -31,7 +32,7 @@ end
 
 ---------------------------------------------------------------- kalicilik
 function Ctl.save()
-  local data = { units = {}, swarms = {}, members = {} }
+  local data = { units = {}, swarms = {}, members = {}, blocks = Blocks.export() }
   for name, u in pairs(Ctl.units) do data.units[name] = u:serialize() end
   for name, sw in pairs(Ctl.swarms) do data.swarms[name] = sw:serialize() end
   for id, m in pairs(Ctl.members) do
@@ -50,6 +51,7 @@ function Ctl.load()
   local data = textutils.unserialize(f.readAll())
   f.close()
   if type(data) ~= "table" then return end
+  if data.blocks then Blocks.import(data.blocks) end
   for id, m in pairs(data.members or {}) do
     Ctl.members[id] = { id = id, label = m.label, kind = m.kind, pos = m.pos, dir = m.dir, lastDone = 0 }
   end
@@ -100,6 +102,7 @@ function Ctl.handle(id, msg)
     m.lastSeen = U.now()
     if msg.t == "hello" then
       net.send(id, { t = "role", swarm = m.unit, slot = m.slot })
+      net.send(id, { t = "lists", entries = Blocks.export() })
       if m.pending and m.lastCmd then net.send(id, m.lastCmd) end
     end
   elseif not m then
@@ -117,7 +120,7 @@ function Ctl.handle(id, msg)
     local u = m.unit and Ctl.units[m.unit]
     for _, b in ipairs(msg.b) do
       Map.set(b[1], b[2], b[3], b[4])
-      if u and U.isOre(b[4], cfg) then u:onOre({ x = b[1], y = b[2], z = b[3] }, b[4]) end
+      if u and Blocks.isFocus(b[4]) then u:onOre({ x = b[1], y = b[2], z = b[3] }, b[4]) end
     end
   end
 end
@@ -132,6 +135,9 @@ local function autoName(prefix)
   while not nameFree(prefix .. i) do i = i + 1 end
   return prefix .. i
 end
+
+Ctl.autoName = autoName
+Ctl.nameFree = nameFree
 
 function Ctl.entity(name)
   return Ctl.units[name or ""] or Ctl.swarms[name or ""]
@@ -330,6 +336,99 @@ function Ctl.action(e, act)
   return Ctl.unitAction(e, act)
 end
 
+---------------------------------------------------------------- ayarlar (panel + terminal ortak)
+function Ctl.lockedKey(e, key)
+  return not Ctl.isSwarm(e) and e.parent ~= nil and (key == "origin" or key == "heading" or key == "length")
+end
+
+function Ctl.setOrigin(e, pos)
+  if Ctl.lockedKey(e, "origin") then return false, e.name .. " surude; ayari suruye yapin" end
+  e.origin = pos and { x = pos.x, y = pos.y, z = pos.z } or nil
+  Ctl.dirty = true
+  return true
+end
+
+-- Baslangici lider turtle'in su anki konumu yap
+function Ctl.originFromLeader(e)
+  local u = Ctl.isSwarm(e) and e:groupList()[1] or e
+  local L = u and u:member("leader")
+  if not L or not L.pos then return false, "lider konumu bilinmiyor" end
+  local ok, err = Ctl.setOrigin(e, L.pos)
+  if ok and e.heading == nil then e.heading = L.dir end
+  return ok, err
+end
+
+function Ctl.setHeading(e, d)
+  if Ctl.lockedKey(e, "heading") then return false, e.name .. " surude; ayari suruye yapin" end
+  d = U.parseDir(d)
+  if not d then return false, "yon: north/east/south/west" end
+  e.heading = d
+  Ctl.dirty = true
+  return true
+end
+
+function Ctl.setCfg(e, key, v)
+  if Ctl.lockedKey(e, key) then return false, e.name .. " surude; ayari suruye yapin" end
+  if e.cfg[key] == nil then return false, "bilinmeyen anahtar: " .. tostring(key) end
+  v = tonumber(v)
+  if not v then return false, "sayi bekleniyor" end
+  e.cfg[key] = v
+  Ctl.dirty = true
+  return true
+end
+
+---------------------------------------------------------------- blok listeleri
+function Ctl.pushLists()
+  local entries = Blocks.export()
+  for id in pairs(Ctl.members) do net.send(id, { t = "lists", entries = entries }) end
+  Ctl.dirty = true
+end
+
+function Ctl.blockAdd(name, list, sym, color)
+  local e, err = Blocks.add(name, list or "focus", sym, color)
+  if not e then return false, err end
+  Ctl.log("Blok listesi: " .. e.name .. " -> " .. e.list)
+  Ctl.pushLists()
+  return true, e
+end
+
+function Ctl.blockRemove(name)
+  if not Blocks.remove(name) then return false, "listede yok: " .. tostring(name) end
+  Ctl.log("Blok listeden cikarildi: " .. Blocks.norm(name))
+  Ctl.pushLists()
+  return true
+end
+
+function Ctl.blockSet(name, field, value)
+  local e = Blocks.get(name)
+  if not e then return false, "listede yok: " .. tostring(name) end
+  if field == "list" then
+    if value ~= "focus" and value ~= "good" then return false, "liste: focus veya good" end
+    e.list = value
+  elseif field == "sym" then
+    e.sym = tostring(value):sub(1, 1)
+    if e.sym == "" then e.sym = Blocks.DEFAULT_SYM end
+  elseif field == "color" then
+    local c = type(value) == "number" and value or colors[value]
+    if not c then return false, "renk: " .. table.concat(Blocks.COLOR_NAMES, " ") end
+    e.color = c
+  else
+    return false, "alan: list | sym | color"
+  end
+  Blocks.rebuild()
+  Ctl.pushLists()
+  return true
+end
+
+-- Haritadaki kazilmamis focus/good bloklar
+function Ctl.oreStats()
+  local st = Map.oreStats(function(n) return Blocks.find(n) ~= nil end)
+  local r = {}
+  for n, c in pairs(st) do r[#r + 1] = { name = n, count = c, list = Blocks.classOf(n) } end
+  table.sort(r, function(a, b) return a.count > b.count end)
+  return r
+end
+
 ---------------------------------------------------------------- komut satiri
 local HELP = [[
 KADEMELER: solo (1 miner) | grup (>=1 miner +
@@ -342,11 +441,15 @@ fill <ad>                bos turtle'lari ata
 assign <ad> <slot> <id>  slot: leader L1-3 R1-3 M S1 S2
 unassign <id>   del <ad>   list   units
 set <ad> <anahtar> <deger>
-  origin <x> <y> <z>|clear  heading n|e|s|w
+  origin <x> <y> <z>|leader|clear  heading n|e|s|w
   grup: length spread detourMax loaderRadius ...
   suru: length layerGap maxLag
 info <ad>
 deploy|start|pause|recall|stop <ad>
+blocks                   focus / good listeleri
+block add <ad> [focus|good] [simge] [renk]
+block del|move|sym|color <ad> [deger]
+  (* joker: "*iron_ore", modlu: "create:zinc_ore")
 log [n]   save   ores   exit]]
 
 local function getEntity(name)
@@ -452,28 +555,57 @@ end
 CMDS.set = function(a)
   local e = getEntity(a[1])
   local key = a[2]
-  if not Ctl.isSwarm(e) and e.parent and (key == "origin" or key == "heading" or key == "length") then
-    error(e.name .. " " .. e.parent .. " surusunde; bu ayari suruye yapin", 0)
-  end
+  local ok, err
   if key == "origin" then
-    if a[3] == "clear" then e.origin = nil
+    if a[3] == "clear" then ok, err = Ctl.setOrigin(e, nil)
+    elseif a[3] == "leader" then ok, err = Ctl.originFromLeader(e)
     else
       local x, y, z = tonumber(a[3]), tonumber(a[4]), tonumber(a[5])
-      if not (x and y and z) then error("origin <x> <y> <z>", 0) end
-      e.origin = { x = x, y = y, z = z }
+      if not (x and y and z) then error("origin <x> <y> <z> | leader | clear", 0) end
+      ok, err = Ctl.setOrigin(e, { x = x, y = y, z = z })
     end
   elseif key == "heading" then
-    local d = U.parseDir(a[3])
-    if not d then error("yon: north/east/south/west", 0) end
-    e.heading = d
-  elseif key and e.cfg[key] ~= nil then
-    local v = tonumber(a[3])
-    if not v then error("sayi bekleniyor", 0) end
-    e.cfg[key] = v
+    ok, err = Ctl.setHeading(e, a[3])
   else
-    error("bilinmeyen anahtar: " .. tostring(key), 0)
+    ok, err = Ctl.setCfg(e, key, a[3])
   end
-  Ctl.dirty = true
+  if not ok then error(err, 0) end
+  print("Tamam")
+end
+
+CMDS.blocks = function()
+  for _, list in ipairs({ "focus", "good" }) do
+    term.setTextColor(colors.yellow)
+    print(list == "focus" and "FOCUS (aranir, asla atilmaz):" or "GOOD TO HAVE (tutulur, envanter dolunca atilir):")
+    for _, e in ipairs(Blocks.entries) do
+      if e.list == list then
+        term.setTextColor(e.color)
+        write(" ['" .. e.sym .. "'] ")
+        term.setTextColor(colors.white)
+        print(e.name .. "  (" .. Blocks.colorName(e.color) .. ")")
+      end
+    end
+  end
+  term.setTextColor(colors.lightGray)
+  print("Listede olmayan her esya (yakit haric) aninda atilir.")
+  term.setTextColor(colors.white)
+end
+
+CMDS.block = function(a)
+  local sub, name = a[1], a[2]
+  local ok, err
+  if sub == "add" then
+    if not name then error("block add <ad> [focus|good] [simge] [renk]", 0) end
+    local color = a[5] and colors[a[5]]
+    if a[5] and not color then error("renk: " .. table.concat(Blocks.COLOR_NAMES, " "), 0) end
+    ok, err = Ctl.blockAdd(name, a[3] or "focus", a[4] and a[4]:sub(1, 1), color)
+  elseif sub == "del" then ok, err = Ctl.blockRemove(name)
+  elseif sub == "move" then ok, err = Ctl.blockSet(name, "list", a[3])
+  elseif sub == "sym" then ok, err = Ctl.blockSet(name, "sym", a[3] or " ")
+  elseif sub == "color" then ok, err = Ctl.blockSet(name, "color", a[3])
+  elseif sub == "reset" then Blocks.defaults(); Ctl.pushLists(); ok = true
+  else error("block add|del|move|sym|color|reset", 0) end
+  if not ok then error(err, 0) end
   print("Tamam")
 end
 
@@ -524,9 +656,9 @@ end
 CMDS.save = function() Ctl.save(); print("Kaydedildi") end
 
 CMDS.ores = function()
-  local st = Map.oreStats(function(n) return U.isOre(n, cfg) end)
-  print("Haritadaki (kazilmamis) cevherler:")
-  for n, c in pairs(st) do print(("  %-28s %d"):format(n, c)) end
+  local st = Ctl.oreStats()
+  print("Haritadaki (kazilmamis) focus/good bloklar:")
+  for _, r in ipairs(st) do print(("  %-5s %-26s %d"):format(r.list, r.name, r.count)) end
   print("Bilinen hucre: " .. Map.known)
 end
 
