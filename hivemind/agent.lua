@@ -299,6 +299,19 @@ Nav.report = function(p, name)
   if #A.buf >= 48 or A.urgent then flush() end
 end
 
+Nav.onBlocked = function(target)
+  send({ t = "blocked", pos = Nav.pos, target = target, kind = A.kind })
+end
+
+Nav.pollYield = function()
+  local r = A.yieldReq
+  if r and os.clock() - r.at < 12 then
+    A.yieldReq = nil
+    print("Yol veriliyor...")
+    Nav.yield(r.avoid)
+  end
+end
+
 Nav.beforeDig = beforeDig
 Nav.onDig = afterDig
 
@@ -576,6 +589,17 @@ local function executor()
       local fl = Nav.fuel()
       send({ t = "ack", id = c.id, ok = res.ok, why = res.why, pos = Nav.pos, dir = Nav.dir, fuel = (fl == math.huge) and 999999 or fl })
       pcall(upkeep)
+    elseif A.yieldReq then
+      -- bostayken yol istendi: cekil, gecmesini bekle, geri don
+      local r = A.yieldReq
+      A.yieldReq = nil
+      if os.clock() - r.at < 12 then
+        A.state = "yol veriyor"
+        print("Yol veriliyor...")
+        pcall(Nav.yield, r.avoid)
+        A.state = "idle"
+        send(status())
+      end
     else
       os.pullEvent("hm_wake")
     end
@@ -601,6 +625,9 @@ local function receiver()
           if msg.swarm and msg.slot then
             os.setComputerLabel("hm-" .. msg.swarm .. "-" .. msg.slot)
           end
+        elseif msg.t == "yield" then
+          A.yieldReq = { avoid = msg.avoid, at = os.clock() }
+          os.queueEvent("hm_wake")
         elseif msg.t == "lists" then
           Blocks.import(msg.entries)
           Blocks.saveFile(LISTS_FILE, Blocks.export())
