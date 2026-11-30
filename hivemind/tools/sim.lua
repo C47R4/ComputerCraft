@@ -674,7 +674,7 @@ local function touchSeq(t0, labels) for i, l in ipairs(labels) do TOUCHES[#TOUCH
 touchSeq(2, { "BLOK", "+ YENI BLOK", "(dokun ve yaz)", "a", "m", "e", "t", "h", "y", "s", "t", "_", "b", "l", "o", "c", "k", "TAMAM",
   "SEC#1", "$", "SEC#2", "purple", "EKLE", "GERI" })
 -- 2) suru ayari panelden: rota uzunlugu 70
-touchSeq(14, { "#alpha", "AYAR", "Rota uzunlugu", "TEMIZLE", "7", "0", "TAMAM", "GERI" })
+touchSeq(14, { "#alpha", "AYAR", "Rota uzunlugu", "TEMIZLE", "7", "0", "TAMAM", "Karakol:", "base", "GERI" })
 -- 3) 3B goruntuleyici
 touchSeq(150, { "3D", ">>", "UST", "YAKIN", "UZAK", ">", "^", "XRAY", "DETAY", "LIDER", "MERKEZ",
   "MOD:ORBIT", "ILERI", "BAK^", "MOD:YURU", "KAPAT" })
