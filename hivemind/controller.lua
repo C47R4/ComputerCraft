@@ -33,7 +33,7 @@ end
 
 ---------------------------------------------------------------- kalicilik
 function Ctl.save()
-  local data = { units = {}, swarms = {}, members = {}, blocks = Blocks.export() }
+  local data = { units = {}, swarms = {}, members = {}, blocks = Blocks.export(), mapBounds = Map.bounds }
   for name, u in pairs(Ctl.units) do data.units[name] = u:serialize() end
   for name, sw in pairs(Ctl.swarms) do data.swarms[name] = sw:serialize() end
   for id, m in pairs(Ctl.members) do
@@ -53,6 +53,7 @@ function Ctl.load()
   f.close()
   if type(data) ~= "table" then return end
   if data.blocks then Blocks.import(data.blocks) end
+  if data.mapBounds then Map.bounds = data.mapBounds end
   for id, m in pairs(data.members or {}) do
     Ctl.members[id] = { id = id, label = m.label, kind = m.kind, pos = m.pos, dir = m.dir, lastDone = 0 }
   end
@@ -668,15 +669,18 @@ end
 CMDS.view = function(a)
   local e = a[1] and getEntity(a[1])
   local u = e and (Ctl.isSwarm(e) and e:groupList()[1] or e)
-  local function leaderCam()
+  local function leaderPos()
     local L = u and u:member("leader")
-    if L and L.pos then return R3.cameraBehind(L.pos, u.heading or L.dir, 4) end
-    for _, m in pairs(Ctl.members) do if m.pos then return R3.cameraBehind(m.pos, m.dir, 4) end end
-    return R3.newCamera({ x = 0, y = 64, z = 0 }, 0)
+    if L and L.pos then return L.pos, u.heading or L.dir end
+    for _, m in pairs(Ctl.members) do if m.pos then return m.pos, m.dir end end
   end
-  local cam = leaderCam()
+  local lp, lh = leaderPos()
+  local cam = (u and lp) and R3.newOrbit({ x = lp.x + 0.5, y = lp.y + 0.5, z = lp.z + 0.5 }, 12, lh) or R3.defaultCamera(lp, lh)
   local color = term.isColor and term.isColor()
-  local help = "WASD:yuru oklar:bak R/F:yukari/asagi X:xray Z:detay L:lider Q:cikis"
+  local HELP = {
+    orbit = "oklar:don W/S:yakin/uzak A/D/R/F:kaydir C:merkez L:lider M:mod X:xray Z:detay Q:cikis",
+    fly = "WASD:yuru oklar:bak R/F:yukari/asagi C:merkez L:lider M:mod X:xray Z:detay Q:cikis",
+  }
   while true do
     local W, H = term.getSize()
     local frame = R3.render(cam, W, H - 1, R3.occupancy(Ctl.members), color)
@@ -685,8 +689,9 @@ CMDS.view = function(a)
     term.setBackgroundColor(colors.gray)
     term.setTextColor(colors.yellow)
     term.clearLine()
-    term.write((("%d,%d,%d %s %s| "):format(math.floor(cam.x), math.floor(cam.y), math.floor(cam.z),
-      R3.headingName(cam), cam.xray and "XRAY " or "") .. help):sub(1, W))
+    local info = cam.mode == "orbit" and ("ORBIT d=%d "):format(math.floor(cam.dist))
+      or ("%d,%d,%d "):format(math.floor(cam.x), math.floor(cam.y), math.floor(cam.z))
+    term.write((info .. (cam.xray and "XRAY " or "") .. "| " .. HELP[cam.mode]):sub(1, W))
     term.setBackgroundColor(colors.black)
     local timer = os.startTimer(3)
     local ev, k
@@ -694,20 +699,36 @@ CMDS.view = function(a)
       ev, k = os.pullEvent()
     until (ev == "key") or (ev == "timer" and k == timer)
     if ev == "key" then
+      local st = math.max(1, math.floor((cam.dist or 12) / 6))
       if k == keys.q then break
-      elseif k == keys.w then R3.move(cam, 1, 0, 0)
-      elseif k == keys.s then R3.move(cam, -1, 0, 0)
-      elseif k == keys.a then R3.move(cam, 0, -1, 0)
-      elseif k == keys.d then R3.move(cam, 0, 1, 0)
-      elseif k == keys.r then R3.move(cam, 0, 0, 1)
-      elseif k == keys.f then R3.move(cam, 0, 0, -1)
-      elseif k == keys.left then R3.turn(cam, -math.pi / 12, 0)
-      elseif k == keys.right then R3.turn(cam, math.pi / 12, 0)
-      elseif k == keys.up then R3.turn(cam, 0, 0.15)
-      elseif k == keys.down then R3.turn(cam, 0, -0.15)
+      elseif k == keys.c then R3.focusMap(cam)
+      elseif k == keys.l then local p = leaderPos(); if p then R3.focusPoint(cam, p, 12) end
+      elseif k == keys.m then R3.toggleMode(cam)
       elseif k == keys.x then cam.xray = not cam.xray
       elseif k == keys.z then cam.res = (cam.res == 1) and 2 or 1
-      elseif k == keys.l then local c = leaderCam(); c.xray, c.res = cam.xray, cam.res; cam = c end
+      elseif cam.mode == "orbit" then
+        if k == keys.left then R3.orbit(cam, -math.pi / 12, 0)
+        elseif k == keys.right then R3.orbit(cam, math.pi / 12, 0)
+        elseif k == keys.up then R3.orbit(cam, 0, -0.15)
+        elseif k == keys.down then R3.orbit(cam, 0, 0.15)
+        elseif k == keys.w then R3.zoom(cam, 0.8)
+        elseif k == keys.s then R3.zoom(cam, 1.25)
+        elseif k == keys.a then R3.pan(cam, -st, 0)
+        elseif k == keys.d then R3.pan(cam, st, 0)
+        elseif k == keys.r then R3.pan(cam, 0, st)
+        elseif k == keys.f then R3.pan(cam, 0, -st) end
+      else
+        if k == keys.w then R3.move(cam, 1, 0, 0)
+        elseif k == keys.s then R3.move(cam, -1, 0, 0)
+        elseif k == keys.a then R3.move(cam, 0, -1, 0)
+        elseif k == keys.d then R3.move(cam, 0, 1, 0)
+        elseif k == keys.r then R3.move(cam, 0, 0, 1)
+        elseif k == keys.f then R3.move(cam, 0, 0, -1)
+        elseif k == keys.left then R3.turn(cam, -math.pi / 12, 0)
+        elseif k == keys.right then R3.turn(cam, math.pi / 12, 0)
+        elseif k == keys.up then R3.turn(cam, 0, 0.15)
+        elseif k == keys.down then R3.turn(cam, 0, -0.15) end
+      end
     end
   end
   os.pullEvent("char")  -- 'q' karakterinin komut satirina dusmesini engelle

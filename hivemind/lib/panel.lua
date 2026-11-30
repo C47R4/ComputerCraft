@@ -438,45 +438,74 @@ function P.oresPage()
 end
 
 ---------------------------------------------------------------- 3B goruntuleyici
-local function leaderCamera()
+local function leaderPos()
   local f = P.focus
   local L = f and f:member("leader")
-  if L and L.pos then return R3.cameraBehind(L.pos, f.heading or L.dir, 4) end
-  for _, m in pairs(P.ctl.members) do if m.pos then return R3.cameraBehind(m.pos, m.dir, 4) end end
-  return R3.newCamera({ x = 0, y = 64, z = 0 }, 0)
+  if L and L.pos then return L.pos, f.heading or L.dir end
+  for _, m in pairs(P.ctl.members) do if m.pos then return m.pos, m.dir end end
+  return nil
 end
 
 function P.view3d()
-  local cam = leaderCamera()
+  local lp, lh = leaderPos()
+  local cam = R3.defaultCamera(lp, lh)
   local m = { title = "3D", dirty = true, at = 0 }
   local function cmd(fn) return function() fn(); m.dirty = true end end
   m.draw = function(_, W, H)
-    if cam.res == nil then cam.res = (W * H > 1800) and 2 or 1 end
+    if cam.res == nil or cam.resAuto == nil then cam.res = (W * H > 1800) and 2 or 1; cam.resAuto = true end
     local vh = H - 3
     if m.dirty or U.now() - m.at > 3 or m.w ~= W or m.h ~= vh then
       m.frame = R3.render(cam, W, vh, R3.occupancy(P.ctl.members, SLOT_CHAR), true)
       m.dirty, m.at, m.w, m.h = false, U.now(), W, vh
     end
     R3.blit(P.mon, m.frame, 2)
-    text(1, 1, pad((" 3D  x=%d y=%d z=%d  %s  bakis:%d  %s%s"):format(floor(cam.x), floor(cam.y), floor(cam.z),
-      R3.headingName(cam), math.floor(math.deg(cam.pitch)), cam.xray and "XRAY " or "", cam.res > 1 and "(hizli)" or ""), W),
-      colors.yellow, W, colors.gray)
-    local x = 1
-    local y1, y2 = H - 1, H
-    x = btn(x, y1, " << ", colors.lightGray, cmd(function() R3.turn(cam, -math.pi / 8, 0) end))
-    x = btn(x, y1, " ILERI ", colors.lime, cmd(function() R3.move(cam, 2, 0, 0) end))
-    x = btn(x, y1, " >> ", colors.lightGray, cmd(function() R3.turn(cam, math.pi / 8, 0) end))
-    x = btn(x, y1, " SOL ", colors.lightGray, cmd(function() R3.move(cam, 0, -2, 0) end))
-    x = btn(x, y1, " SAG ", colors.lightGray, cmd(function() R3.move(cam, 0, 2, 0) end))
-    x = btn(x, y1, " YUKARI ", colors.lightGray, cmd(function() R3.move(cam, 0, 0, 1) end))
-    btn(x, y1, " ASAGI ", colors.lightGray, cmd(function() R3.move(cam, 0, 0, -1) end))
+    local info
+    if cam.mode == "orbit" then
+      info = (" 3D ORBIT  hedef %d,%d,%d  uzaklik %d  %s"):format(floor(cam.target.x), floor(cam.target.y), floor(cam.target.z),
+        floor(cam.dist), R3.headingName(cam))
+    else
+      info = (" 3D YURU  %d,%d,%d  %s  bakis:%d"):format(floor(cam.x), floor(cam.y), floor(cam.z), R3.headingName(cam),
+        math.floor(math.deg(cam.pitch)))
+    end
+    info = info .. (cam.xray and "  XRAY" or "") .. (cam.res > 1 and "  (hizli)" or "")
+    text(1, 1, pad(info, W), colors.yellow, W, colors.gray)
+
+    local x, y1, y2 = 1, H - 1, H
+    if cam.mode == "orbit" then
+      local st = math.max(1, floor(cam.dist / 6))
+      x = btn(x, y1, " << ", colors.lightGray, cmd(function() R3.orbit(cam, -math.pi / 8, 0) end))
+      x = btn(x, y1, " >> ", colors.lightGray, cmd(function() R3.orbit(cam, math.pi / 8, 0) end))
+      x = btn(x, y1, " UST ", colors.lightGray, cmd(function() R3.orbit(cam, 0, -0.2) end))
+      x = btn(x, y1, " ALT ", colors.lightGray, cmd(function() R3.orbit(cam, 0, 0.2) end))
+      x = btn(x, y1, " YAKIN ", colors.lime, cmd(function() R3.zoom(cam, 0.75) end))
+      x = btn(x, y1, " UZAK ", colors.lime, cmd(function() R3.zoom(cam, 1.33) end))
+      x = btn(x, y1, " < ", colors.gray, cmd(function() R3.pan(cam, -st, 0) end))
+      x = btn(x, y1, " ^ ", colors.gray, cmd(function() R3.pan(cam, 0, st) end))
+      x = btn(x, y1, " v ", colors.gray, cmd(function() R3.pan(cam, 0, -st) end))
+      btn(x, y1, " > ", colors.gray, cmd(function() R3.pan(cam, st, 0) end))
+    else
+      x = btn(x, y1, " << ", colors.lightGray, cmd(function() R3.turn(cam, -math.pi / 8, 0) end))
+      x = btn(x, y1, " ILERI ", colors.lime, cmd(function() R3.move(cam, 2, 0, 0) end))
+      x = btn(x, y1, " GERI ", colors.orange, cmd(function() R3.move(cam, -2, 0, 0) end))
+      x = btn(x, y1, " >> ", colors.lightGray, cmd(function() R3.turn(cam, math.pi / 8, 0) end))
+      x = btn(x, y1, " SOL ", colors.lightGray, cmd(function() R3.move(cam, 0, -2, 0) end))
+      x = btn(x, y1, " SAG ", colors.lightGray, cmd(function() R3.move(cam, 0, 2, 0) end))
+      x = btn(x, y1, " YUKARI ", colors.lightGray, cmd(function() R3.move(cam, 0, 0, 1) end))
+      x = btn(x, y1, " ASAGI ", colors.lightGray, cmd(function() R3.move(cam, 0, 0, -1) end))
+      x = btn(x, y1, " BAK^ ", colors.lightGray, cmd(function() R3.turn(cam, 0, 0.2) end))
+      btn(x, y1, " BAKv ", colors.lightGray, cmd(function() R3.turn(cam, 0, -0.2) end))
+    end
     x = 1
-    x = btn(x, y2, " GERI ", colors.orange, cmd(function() R3.move(cam, -2, 0, 0) end))
-    x = btn(x, y2, " BAK^ ", colors.lightGray, cmd(function() R3.turn(cam, 0, 0.2) end))
-    x = btn(x, y2, " BAKv ", colors.lightGray, cmd(function() R3.turn(cam, 0, -0.2) end))
+    x = btn(x, y2, " MERKEZ ", colors.cyan, cmd(function()
+      if not R3.focusMap(cam) then P.flash("Harita henuz bos") end
+    end))
+    x = btn(x, y2, " LIDER ", colors.cyan, cmd(function()
+      local p = leaderPos()
+      if p then R3.focusPoint(cam, p, 12) else P.flash("Lider konumu yok") end
+    end))
+    x = btn(x, y2, cam.mode == "orbit" and " MOD:ORBIT " or " MOD:YURU ", colors.yellow, cmd(function() R3.toggleMode(cam) end))
     x = btn(x, y2, " XRAY ", cam.xray and colors.lime or colors.gray, cmd(function() cam.xray = not cam.xray end))
     x = btn(x, y2, " DETAY ", cam.res == 1 and colors.lime or colors.gray, cmd(function() cam.res = (cam.res == 1) and 2 or 1 end))
-    x = btn(x, y2, " LIDER ", colors.cyan, cmd(function() local c = leaderCamera(); c.xray, c.res = cam.xray, cam.res; cam = c end))
     btn(x, y2, " KAPAT ", colors.red, P.pop)
   end
   P.push(m)

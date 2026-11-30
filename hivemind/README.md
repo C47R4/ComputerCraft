@@ -170,10 +170,22 @@ haritada blok blok ilerlenir (3D DDA). Işın ilk dolu bloğa çarpınca uzaklı
 yanlar koyu); listedeki bloklar kendi renginde, yakındaysa kendi simgesiyle çizilir. Bilinmeyen hücreler ve
 hava saydamdır, yani sadece turtle'ların gördüğü yüzeyler görünür. Turtle'lar slot harfiyle (`@ < > M s`) çizilir.
 
-- **Panel:** üst barda `3D`. `<<` `>>` dön, `ILERI` `GERI` `SOL` `SAG` `YUKARI` `ASAGI` yürü, `BAK^` `BAKv`,
-  `XRAY` (sadece focus/good bloklar ve turtle'lar: damarları taşın arkasından gösterir),
-  `DETAY` (tam / yarım çözünürlük; büyük monitörde yarım daha hızlı), `LIDER` (seçili birimin liderinin arkasına ışınlan), `KAPAT`.
-- **Terminal:** `view [ad]` — `WASD` yürü, oklar bak, `R`/`F` yukarı/aşağı, `X` xray, `Z` detay, `L` lider, `Q` çıkış.
+İki kamera modu var:
+- **ORBIT** (varsayılan): Blender'da bir objeye odaklanmak gibi. Kamera haritanın tam ortasına (bilinen
+  blokların sınır kutusunun merkezine) bakar ve onun etrafında küre yüzeyinde döner, yakınlaşır/uzaklaşır.
+- **YURU**: birinci şahıs; kamera haritanın içinde yürür (tünellerin içini görmek için).
+
+Işınlar haritanın sınır kutusuna kırpılır; uzaktan bakarken boş uzayda boşuna ilerlenmez.
+
+- **Panel:** üst barda `3D`.
+  - Orbit: `<<` `>>` etrafında dön, `UST` `ALT` yukarıdan/aşağıdan bak, `YAKIN` `UZAK` zoom, `< ^ v >` hedefi kaydır.
+  - Yürü: `<<` `>>` dön, `ILERI` `GERI` `SOL` `SAG` `YUKARI` `ASAGI`, `BAK^` `BAKv`.
+  - Ortak: `MERKEZ` (haritanın ortasına odaklan), `LIDER` (seçili birimin liderine odaklan), `MOD` (orbit/yürü),
+    `XRAY` (sadece focus/good bloklar ve turtle'lar), `DETAY` (tam/yarım çözünürlük), `KAPAT`.
+- **Terminal:** `view [ad]` (ad verilirse o birimin liderine odaklanır).
+  - Orbit: oklar dön, `W`/`S` yakın/uzak, `A`/`D`/`R`/`F` kaydır.
+  - Yürü: `WASD` yürü, oklar bak, `R`/`F` yukarı/aşağı.
+  - Ortak: `C` merkez, `L` lider, `M` mod, `X` xray, `Z` detay, `Q` çıkış.
 
 Kare sadece kamera hareket edince ya da 3 saniyede bir (turtle'lar ilerledikçe) yeniden hesaplanır.
 

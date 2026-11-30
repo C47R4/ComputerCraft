@@ -439,7 +439,8 @@ touchSeq(2, { "BLOK", "+ YENI BLOK", "(dokun ve yaz)", "a", "m", "e", "t", "h", 
 -- 2) suru ayari panelden: rota uzunlugu 70
 touchSeq(14, { "#alpha", "AYAR", "Rota uzunlugu", "TEMIZLE", "7", "0", "TAMAM", "GERI" })
 -- 3) 3B goruntuleyici
-touchSeq(150, { "3D", "ILERI", ">>", "XRAY", "DETAY", "LIDER", "KAPAT" })
+touchSeq(150, { "3D", ">>", "UST", "YAKIN", "UZAK", ">", "^", "XRAY", "DETAY", "LIDER", "MERKEZ",
+  "MOD:ORBIT", "ILERI", "BAK^", "MOD:YURU", "KAPAT" })
 local ctl = makeComputer({ program = "controller.lua", label = "ctl", script = script, monitor = true, verbose = true })
 local tlist = {}
 for i = 0, 9 do
@@ -546,6 +547,10 @@ do
     end
     cam = R.newCamera({ x = 6, y = 46, z = 8 }, 0); cam.pitch = -0.35; cam.xray = true
     show("xray (yukaridan, rotaya dogru)", cam)
+    cam = R.defaultCamera(); cam.res = 1
+    show("orbit: harita merkezi", cam)
+    R.orbit(cam, math.pi / 2, -0.3)
+    show("orbit: 90 derece donmus, daha yukaridan", cam)
   end
 end
 

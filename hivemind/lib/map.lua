@@ -10,6 +10,7 @@ local Map = {
   dir = "/hivemap",
   dirtyPal = false,
   known = 0,
+  bounds = nil,   -- bilinen hucrelerin sinir kutusu {x1,y1,z1,x2,y2,z2} (3B goruntuleyici icin)
 }
 
 function Map.init(dir)
@@ -72,6 +73,13 @@ function Map.set(x, y, z, name)
   if old == id then return false end
   if not old then Map.known = Map.known + 1 end
   ch.cells[i] = id
+  local b = Map.bounds
+  if not b then Map.bounds = { x1 = x, y1 = y, z1 = z, x2 = x, y2 = y, z2 = z }
+  else
+    if x < b.x1 then b.x1 = x elseif x > b.x2 then b.x2 = x end
+    if y < b.y1 then b.y1 = y elseif y > b.y2 then b.y2 = y end
+    if z < b.z1 then b.z1 = z elseif z > b.z2 then b.z2 = z end
+  end
   ch.dirty = true
   return true
 end
