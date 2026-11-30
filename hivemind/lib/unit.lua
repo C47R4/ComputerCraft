@@ -275,6 +275,153 @@ function Unit:placeLoader(ls, target, face, st, escHome, avoid)
   return ok
 end
 
+---------------------------------------------------------------- konvoy
+-- Uzun yolculukta birim tek sira halinde (tren gibi) ilerler: lider tuneli kazar, ana loader M hemen
+-- arkasinda, digerleri ayni tunelden izler. Her turtle onundekinin biraktigi hucreye girer ve lider
+-- en arkadakinden birkac bloktan fazla uzaklasmaz; boylece herkes loaderlarin yukledigi chunk'larda kalir.
+local function axisPath(from, to, order)
+  local p, cur = {}, { x = from.x, y = from.y, z = from.z }
+  for c in order:gmatch(".") do
+    while cur[c] ~= to[c] do
+      cur[c] = cur[c] + ((to[c] > cur[c]) and 1 or -1)
+      p[#p + 1] = { x = cur.x, y = cur.y, z = cur.z }
+    end
+  end
+  return p
+end
+
+local TRAIN_PRIORITY = { leader = 0, M = 1, S1 = 2, S2 = 3, L1 = 4, R1 = 5, L2 = 6, R2 = 7, L3 = 8, R3 = 9 }
+
+-- opts.order: eksen sirasi; opts.approach: hedefe bu yonde (U.DIRS) duz bir son bolumle yaklas
+function Unit:convoy(dest, st, opts)
+  opts = opts or {}
+  local leader = self:member("leader")
+  if not (U.online(leader) and leader.pos) then return false, "lider cevrimici degil" end
+  local P0 = U.copyPos(leader.pos)
+  local order = opts.order or ((dest.y < P0.y) and "yxz" or "xzy")
+  local path
+  if opts.approach then
+    -- hedefe arkadan, duz bir hatla yaklas (trendekiler liderin arkasinda kalsin);
+    -- yaklasma noktasi 2 blok yanda, boylece yol son hatla cakismaz
+    local h = U.DIRS[opts.approach]
+    local rx, rz = -h.z, h.x
+    local back = 14
+    local w2 = { x = dest.x - h.x * back, y = dest.y, z = dest.z - h.z * back }
+    local w1 = { x = w2.x + rx * 2, y = w2.y, z = w2.z + rz * 2 }
+    path = axisPath(P0, w1, order)
+    for _, c in ipairs(axisPath(w1, w2, "xzy")) do path[#path + 1] = c end
+    for _, c in ipairs(axisPath(w2, dest, "xzy")) do path[#path + 1] = c end
+  else
+    path = axisPath(P0, dest, order)
+  end
+  -- tekrar eden hucre varsa aradaki donguyu sil (her hucre yolda bir kez)
+  do
+    local clean, at = {}, { [U.key(P0)] = 0 }
+    for _, c in ipairs(path) do
+      local k = U.key(c)
+      if at[k] then
+        for j = #clean, at[k] + 1, -1 do at[U.key(clean[j])] = nil; clean[j] = nil end
+      else
+        clean[#clean + 1] = c
+        at[k] = #clean
+      end
+    end
+    path = clean
+  end
+  if #path == 0 then return true end
+  local train = {}
+  for _, slot in ipairs(self:slotList()) do
+    local m = self:member(slot)
+    if slot ~= "leader" and U.online(m) and m.pos then train[#train + 1] = slot end
+  end
+  -- loaderlar liderin hemen arkasinda (yuklu alani onden tasirlar, yerlerine ilk onlar gecer)
+  table.sort(train, function(a, b) return TRAIN_PRIORITY[a] < TRAIN_PRIORITY[b] end)
+  table.insert(train, 1, "leader")
+  local n, B = #train, 4
+  local idx = { leader = 0 }
+  self:log(("Konvoy: %d turtle, %d blok -> %s"):format(n, #path, U.key(dest)))
+  local stall = 0
+  while true do
+    -- lider, en geride kalandan en fazla n+B blok onde olabilir
+    local minIdx = math.huge
+    for _, slot in ipairs(train) do
+      if U.online(self:member(slot)) then minIdx = math.min(minIdx, idx[slot] or -1) end
+    end
+    local lead = math.min(#path, (idx.leader or 0) + B, minIdx + n + B)
+    local ids, prev = {}, nil
+    for i, slot in ipairs(train) do
+      local m = self:member(slot)
+      local target
+      if i == 1 then target = lead else target = math.min(lead - (i - 1), (idx[prev] or -1) - 1) end
+      prev = slot
+      if U.online(m) and m.pos and target >= 0 then
+        local cur = idx[slot]
+        if cur == nil or target > cur then
+          local seg = {}
+          for j = (cur or 0) + 1, target do seg[#seg + 1] = path[j] end
+          local tpos = (target == 0) and P0 or path[target]
+          if cur == nil then
+            if IS_LOADER[slot] then
+              local pre, reached = self:path(m, P0, 8000, true)
+              if reached then
+                for _, c in ipairs(seg) do pre[#pre + 1] = c end
+                ids[slot] = self.ctl.command(m, "goto", { pos = tpos, path = pre })
+              else
+                -- bilinen yol yok: acik alanda kazmadan dogrudan yuru, sonraki turda katilir
+                ids[slot] = self.ctl.command(m, "goto", { pos = P0 })
+              end
+            else
+              ids[slot] = self.ctl.command(m, "goto", { pos = tpos, via = { P0 }, path = seg })
+            end
+          else
+            ids[slot] = self.ctl.command(m, "goto", { pos = tpos, path = seg })
+          end
+        end
+      end
+    end
+    if next(ids) then
+      local _, _, why = self:waitAll(ids, 180, st)
+      if why == "interrupted" then return nil, "iptal" end
+      if why == "timeout" and DEBUG_CONVOY then
+        for sl, id in pairs(ids) do
+          local mm = self:member(sl)
+          if (mm.lastDone or 0) < id then
+            self:log("DBG konvoy bekleme: " .. sl .. " pos " .. U.key(mm.pos) .. " durum " .. tostring(mm.state))
+          end
+        end
+      end
+    end
+    if DEBUG_CONVOY then
+      local parts = {}
+      for i, sl in ipairs(train) do
+        local mm = self:member(sl)
+        parts[#parts + 1] = sl .. "=" .. tostring(idx[sl]) .. (ids[sl] and ((mm.lastOk == false) and ("!" .. tostring(mm.lastWhy)) or "+") or "")
+      end
+      self:log("DBG tur lead=" .. lead .. " " .. table.concat(parts, " "))
+    end
+    -- konumlari seritte bul
+    local moved = false
+    for _, slot in ipairs(train) do
+      local m = self:member(slot)
+      if m and m.pos then
+        local j
+        if U.eq(m.pos, P0) then j = 0 else
+          for k = #path, 1, -1 do if U.eq(path[k], m.pos) then j = k; break end end
+        end
+        if j and j ~= idx[slot] then idx[slot] = j; moved = true end
+      end
+    end
+    local done = true
+    for i, slot in ipairs(train) do
+      if U.online(self:member(slot)) and (idx[slot] or -1) < #path - (i - 1) then done = false end
+    end
+    if done then return true end
+    if moved then stall = 0 else stall = stall + 1 end
+    if stall >= 4 then return false, "konvoy ilerleyemiyor" end
+    if self.state ~= st then return nil, "iptal" end
+  end
+end
+
 function Unit:deploy()
   local st = "deploying"
   local leader = self:member("leader")
@@ -297,6 +444,13 @@ function Unit:deploy()
 
   local function fail(why)
     if self.state == st then self:setState("paused", "Deploy basarisiz: " .. why) end
+  end
+
+  -- 0) Uzaksa (ornegin karakoldan) once konvoyla formasyonun arkasina gel
+  if self.kind ~= "solo" and U.manhattan(leader.pos, self:slotPos("leader")) > 24 then
+    local okc, whyc = self:convoy(self:worldPos(self.s - 9, self.d), st, { approach = self.heading })
+    if okc == nil then return end
+    if not okc then self:log("Konvoy tamamlanamadi: " .. tostring(whyc) .. "; tek tek yerlesiliyor") end
   end
 
   -- 1) Lider loader seridini (S2..M) kazip baslangica gecer (solo dogrudan baslangica)
@@ -765,6 +919,21 @@ function Unit:returnToOutpost(o, st)
   for _, p in ipairs(Outpost.points(o)) do
     local j = Outpost.laneIndex(o, p.pos)
     if j and j > maxK then maxK = j end
+  end
+  -- uzaktaysak once konvoyla karakolun yakinina gel (loaderlar miner'larla birlikte)
+  do
+    local L = self:member("leader")
+    local near = Outpost.lane(o, maxK + 2)
+    near.y = near.y - 3
+    if self.kind ~= "solo" and U.online(L) and L.pos and U.manhattan(L.pos, near) > 24 then
+      -- once kendi katinda serit ekseni boyunca (gruplar farkli sutunlara), sonra kendi sutunundan
+      -- yukari, en son yatay: ust uste katmanlardaki gruplarin yollari kesismez
+      local a = (o.dir == 1 or o.dir == 3) and "x" or "z"
+      local b = (a == "x") and "z" or "x"
+      local okc, whyc = self:convoy(near, st, { order = a .. "y" .. b })
+      if okc == nil then return end
+      if not okc then self:log("Konvoy tamamlanamadi: " .. tostring(whyc) .. "; tek tek devam") end
+    end
   end
   local leader = self:member("leader")
   local function fail(why)

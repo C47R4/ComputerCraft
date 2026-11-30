@@ -97,6 +97,18 @@ do
     { "minecraft:raw_gold", 24 }, { "minecraft:diamond", 9 }, { "minecraft:redstone", 3 }, { "minecraft:cobblestone", 64 } }
   for _, it in ipairs(seed) do invInsert(st, it[1], it[2]) end
 end
+-- Chunk yukleme: sabit yuklu bolge (us, karakol, solo sahasi) + her loader turtle'in cevresi (yaricap 1)
+function CHUNK_LOADED(x, z)
+  local cx, cz = math.floor(x / 16), math.floor(z / 16)
+  if cx >= -1 and cx <= 3 and cz >= -3 and cz <= 1 then return true end
+  for _, c in pairs(computers) do
+    if c.turtle and c.kind == "loader" and not c.dead then
+      local lx, lz = math.floor(c.pos.x / 16), math.floor(c.pos.z / 16)
+      if math.abs(lx - cx) <= 1 and math.abs(lz - cz) <= 1 then return true end
+    end
+  end
+  return false
+end
 local function occupied(x, y, z)
   for _, c in pairs(computers) do
     if c.turtle and c.pos.x == x and c.pos.y == y and c.pos.z == z then return c end
@@ -398,6 +410,15 @@ local function makeComputer(opts)
       local x, y, z = front(m)
       if not PASS[World.get(x, y, z)] then return false, "Movement obstructed" end
       if occupied(x, y, z) then return false, "Movement obstructed" end
+      if not CHUNK_LOADED(x, z) then
+        World.unloadedHits = (World.unloadedHits or 0) + 1
+        if not c.warnedUnloaded then
+          c.warnedUnloaded = true
+          print(string.format("[%7.2f] #%d YUKLU OLMAYAN CHUNK'A GIREMEDI (%d,%d,%d)", NOW, c.id, x, y, z))
+        end
+        return false, "Cannot leave loaded world"
+      end
+      c.warnedUnloaded = nil
       c.pos = { x = x, y = y, z = z }
       c.fuel = c.fuel - 1
       return true
@@ -835,6 +856,7 @@ local remaining = 0
 for _ in pairs(oreCells) do remaining = remaining + 1 end
 local cr = {}
 for n, k in pairs(World.crafted or {}) do cr[#cr + 1] = n:gsub("minecraft:", ""):gsub("computercraft:", "cc:") .. "=" .. k end
+print("yuklu olmayan chunk'a girme denemesi:", World.unloadedHits or 0)
 print("uretilen:", table.concat(cr, " "), " eritilen:", World.smelted or 0, " dogan turtle:", World.born or 0)
 print("ores mined:", World.oresMined or 0, "remaining in world:", remaining, "lost(overflow):", World.lostItems or 0)
 local dl = {}
