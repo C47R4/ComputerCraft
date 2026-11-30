@@ -135,6 +135,11 @@ function Ctl.handle(id, msg)
       m.lastDone, m.lastOk, m.lastWhy = msg.id, msg.ok, msg.why
     end
     if m.pending == msg.id then m.pending = nil end
+  elseif msg.t == "blocked" and type(msg.target) == "table" then
+    m.lastSeen = U.now()
+    if msg.pos then m.pos = msg.pos end
+    m.blocked = { target = msg.target, at = U.now() }
+    Ctl.resolveBlock(m)
   elseif msg.t == "scan" and type(msg.b) == "table" then
     m.lastSeen = U.now()
     local u = m.unit and Ctl.units[m.unit]
@@ -143,6 +148,37 @@ function Ctl.handle(id, msg)
       if u and Blocks.isFocus(b[4]) then u:onOre({ x = b[1], y = b[2], z = b[3] }, b[4]) end
     end
   end
+end
+
+---------------------------------------------------------------- yol verme
+-- Bir turtle baska bir turtle'a takildiginda: yuz yuze kilitlenmede biri (miner loader'a,
+-- ayni turdeyse numarasi buyuk olan) yana cekilir; onunde bosta duran turtle ise kenara cekilir.
+function Ctl.resolveBlock(a)
+  local now = U.now()
+  local b
+  for _, m in pairs(Ctl.members) do
+    if m ~= a and m.pos and U.eq(m.pos, a.blocked.target) and U.online(m) then b = m end
+  end
+  if not b then return end
+  local headOn = b.blocked and now - b.blocked.at < 10 and U.eq(b.blocked.target, a.pos)
+  local yielder, other
+  if headOn then
+    if a.kind ~= "loader" and b.kind == "loader" then yielder, other = a, b
+    elseif b.kind ~= "loader" and a.kind == "loader" then yielder, other = b, a
+    elseif a.id > b.id then yielder, other = a, b
+    else yielder, other = b, a end
+  else
+    -- b de hareket halindeyse onun bildirimini bekle (yuz yuzeyse kural tek birini secer);
+    -- b bosta duruyor ya da baska birine takili degilse kenara cekilsin
+    if b.blocked and now - b.blocked.at < 10 then return end
+    if b.state and b.state ~= "idle" then return end
+    yielder, other = b, a
+  end
+  if yielder.yieldUntil and now < yielder.yieldUntil then return end
+  yielder.yieldUntil = now + 20
+  net.send(yielder.id, { t = "yield", avoid = other.pos })
+  Ctl.log(("Yol verme: #%d (%s) -> #%d icin kenara cekiliyor%s"):format(yielder.id, tostring(yielder.slot or yielder.kind),
+    other.id, headOn and " (yuz yuze)" or ""))
 end
 
 ---------------------------------------------------------------- birim / suru yonetimi
@@ -535,6 +571,7 @@ outpost add <ad> <x> <y> <z> [yon]  (dock; alti: bosaltma
 outpost move|dir|del <ad> ...
 attach <birim|suru> <karakol|none>
 view [ad]                3B ASCII goruntuleyici
+move <id> <x> <y> <z>    bir turtle'i elle gonder
 log [n]   save   ores   exit]]
 
 local function getEntity(name)
@@ -698,6 +735,16 @@ CMDS.outpost = function(a)
   else error("outpost add|move|dir|del", 0) end
   if not ok then error(err, 0) end
   print("Tamam")
+end
+
+-- Elle yonlendirme: move <id> <x> <y> <z>
+CMDS.move = function(a)
+  local m = Ctl.members[tonumber(a[1] or "")]
+  local x, y, z = tonumber(a[2]), tonumber(a[3]), tonumber(a[4])
+  if not m then error("turtle bulunamadi", 0) end
+  if not (x and y and z) then error("move <id> <x> <y> <z>", 0) end
+  Ctl.command(m, "goto", { pos = { x = x, y = y, z = z } })
+  print("#" .. m.id .. " -> " .. x .. "," .. y .. "," .. z)
 end
 
 CMDS.attach = function(a)

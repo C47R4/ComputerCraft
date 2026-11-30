@@ -19,6 +19,8 @@ Nav.report = function(p, name) end    -- harita bildirimi
 Nav.afterMove = function() end        -- envanter/yakit bakimi
 Nav.beforeDig = function(name) end    -- kazmadan once (bos is slotunu sec)
 Nav.onDig = function(name) end        -- kazdiktan sonra (dusen esyayi siniflandir)
+Nav.onBlocked = function(target) end  -- baska bir turtle yolu kapatiyor (kontrolcuye bildir)
+Nav.pollYield = function() end        -- kontrolcu "yol ver" dediyse burada yapilir
 
 local DIR_FILE = "/hivemind/.dir"
 
@@ -124,6 +126,7 @@ end
 function Nav.step(m)
   local A = API[m]
   local tries = 0
+  local turtleWaits = 0
   while true do
     Nav.check()
     if Nav.fuel() <= 0 then return false, "fuel" end
@@ -139,6 +142,12 @@ function Nav.step(m)
     local has, data = A.inspect()
     if has then
       if isTurtle(data.name) then
+        turtleWaits = turtleWaits + 1
+        -- 3 sn takildiysak ve sonra her 5 sn'de bir kontrolcuye bildir
+        if not Nav.yielding and (turtleWaits == 6 or (turtleWaits > 6 and turtleWaits % 10 == 6)) then
+          Nav.onBlocked(Nav.offset(m))
+        end
+        if not Nav.yielding then Nav.pollYield() end
         os.sleep(0.5)
       elseif Nav.canDig and not isProtected(data.name) then
         Nav.beforeDig(data.name)
@@ -209,6 +218,75 @@ function Nav.followPath(path)
     if not ok then return false, why end
   end
   return true
+end
+
+local function A_dig(m)
+  local has, data = API[m].inspect()
+  if not has then return true end
+  if API[m].dig() then Nav.onDig(data.name); local h2 = API[m].inspect(); return not h2 end
+  return false
+end
+
+-- Yol ver: yan/ust/alt bir cebe cekil, diger turtle eski hucremizden gecince geri don.
+-- avoid: yol istedigimiz turtle'in konumu (o eksene dik bir cep tercih edilir)
+function Nav.yield(avoid)
+  if Nav.yielding then return false end
+  Nav.yielding = true
+  local ok, why = pcall(function()
+    local d0, home = Nav.dir, U.copyPos(Nav.pos)
+    local vertical = avoid and avoid.x == home.x and avoid.z == home.z
+    -- aday cepler: hat yataysa once ust/alt, dikeyse once yanlar
+    local cands = vertical and { "L", "R", "B", "F", "u", "d" } or { "u", "d", "L", "R" }
+    local function dirOf(c)
+      if c == "L" then return (d0 + 3) % 4 elseif c == "R" then return (d0 + 1) % 4
+      elseif c == "B" then return (d0 + 2) % 4 elseif c == "F" then return d0 end
+    end
+    local function cellOf(c)
+      if c == "u" or c == "d" then return Nav.offset(c) end
+      return Nav.offset("f", nil, dirOf(c))
+    end
+    local used
+    for _, c in ipairs(cands) do
+      local p = cellOf(c)
+      if not (avoid and U.eq(p, avoid)) then
+        local m = (c == "u" or c == "d") and c or "f"
+        if m == "f" then Nav.turnTo(dirOf(c)) end
+        local has, data = API[m].inspect()
+        local free = not has
+        if has and Nav.canDig and not isTurtle(data.name) and not isProtected(data.name) then
+          free = A_dig(m)
+        end
+        if free and API[m].move() then
+          Nav.pos = p
+          used = c
+          break
+        end
+      end
+    end
+    if not used then Nav.turnTo(d0); return false, "cekilecek yer yok" end
+    -- eski hucreyi izle: bir turtle girip cikinca ya da 15 sn bos kalinca geri don
+    local backM, backDir
+    if used == "u" then backM = "d" elseif used == "d" then backM = "u" else backM = "f"; backDir = (dirOf(used) + 2) % 4 end
+    if backDir then Nav.turnTo(backDir) end
+    local saw, t0 = false, os.clock()
+    while os.clock() - t0 < 30 do
+      local has, data = API[backM].inspect()
+      local occ = has and isTurtle(data.name)
+      if occ then saw = true end
+      if (saw and not has) or (not saw and os.clock() - t0 > 15) then break end
+      os.sleep(0.5)
+    end
+    -- geri don
+    for _ = 1, 60 do
+      if API[backM].move() then Nav.pos = home; break end
+      os.sleep(0.5)
+    end
+    Nav.turnTo(d0)
+    return U.eq(Nav.pos, home)
+  end)
+  Nav.yielding = false
+  if not ok then error(why, 0) end
+  return why
 end
 
 function Nav.locate(timeout)
