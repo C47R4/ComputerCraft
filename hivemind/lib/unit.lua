@@ -87,10 +87,10 @@ end
 -- Calisabilir mi? (solo: 1 miner; grup: en az 1 miner + 1 loader -> lider ve M dolu)
 function Unit:validate()
   local leader, M = self:member("leader"), self:member("M")
-  if not leader then return false, "lider (miner) atanmamis" end
+  if not leader then return false, "lider (miner) atanmamis: ATA ile bir miner atayin" end
   if leader.kind == "loader" then return false, "lider bir miner olmali" end
   if self.kind == "solo" then return true end
-  if not M then return false, "grup icin en az 1 loader (M) gerekli" end
+  if not M then return false, "grup icin en az 1 loader (M) gerekli: ATA ile M slotuna loader atayin" end
   if M.kind ~= "loader" then return false, "M bir loader olmali" end
   return true
 end
