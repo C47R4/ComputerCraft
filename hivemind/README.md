@@ -4,9 +4,28 @@ Merkezi bir kontrolcünün yönettiği, sürü halinde maden kazan turtle sistem
 
 - **Kontrolcü bilgisayar**: sürülerin beyni. Her adımı hesaplar, damarlara kol gönderir, haritayı tutar.
 - **Kontrol paneli (monitör)**: sürü sekmeleri, komut düğmeleri, üye durumu ve keşfedilen haritanın canlı görünümü.
-- **Sürüler**: her sürüde 7 miner + 3 chunk loader. İstediğin kadar sürü oluşturup ayrı ayrı yapılandırabilirsin.
+- **Kademeli birimler**: turtle → grup → sürü (aşağıda).
 
-## Formasyon
+## Kademeler
+
+| Kademe | İçerik | Kural | Davranış |
+|---|---|---|---|
+| **Solo** | 1 miner | tam 1 miner | Tek başına 1 blok genişliğinde tünel kazar, iki yanını da tarar, gördüğü damarı kendisi kazıp rotasına döner |
+| **Grup** | en fazla 7 miner + 3 loader | en az 1 miner (lider) + 1 loader (M) | Aşağıdaki üçgen formasyon |
+| **Sürü** | birden fazla grup | en az 2 grup | Gruplar aynı rotada **üst üste katmanlar** halinde (`layerGap` blok arayla) birlikte ilerler |
+
+Sürüde hiçbir grup diğerlerinden `maxLag` adımdan fazla öne geçmez. Bir grup eve dönerse (envanter dolu,
+yakıt az, rota bitti) bütün sürü geri çağrılır; bir grup durursa bütün sürü duraklar.
+`layerGap=3` iken her grup kendi y-1..y+1 bandını taradığı için katmanlar boşluksuz birleşir:
+
+```
+ yan görünüm (rota sağa doğru)
+   grup 3  y+6  ==@==>
+   grup 2  y+3  ==@==>
+   grup 1  y    ==@==>
+```
+
+## Grup formasyonu
 
 Rota yönüne göre (yukarısı = ilerleme yönü):
 
@@ -17,8 +36,10 @@ Rota yönüne göre (yukarısı = ilerleme yönü):
  [<]        [s]        [>]  <> = sol (L1-L3) ve sağ (R1-R3) kollar
 ```
 
-Sürü ilerlerken 7 blok genişliğinde kesintisiz bir koridor kazar (`spread=1`). Loaderlar kazamadığı
+Grup ilerlerken 7 blok genişliğinde kesintisiz bir koridor kazar (`spread=1`). Loaderlar kazamadığı
 için bu koridor ve kazılan damar tünelleri üzerinden A* ile hareket eder.
+
+Eksik slotlar boş kalabilir (ör. 2 miner + 1 loader'lık küçük grup); lider ve M zorunludur.
 
 ## Çalışma mantığı
 
@@ -71,22 +92,52 @@ Kurulum `startup.lua` yazar; bilgisayarlar yeniden başlayınca program otomatik
 ## Kullanım
 
 1. Turtle'ları maden girişindeki açık bir alana koyun. Ekranda konum ve "Kontrolcu" görünmeli.
-2. Kontrolcü terminalinde:
+2. Kontrolcü terminalinde, istediğin kademeyi kur:
+
+   **Solo** (tek turtle):
    ```
-   new alpha                     -- sürü oluştur (panelde [+] de olur)
-   fill alpha                    -- boştaki 7 miner + 3 loader'ı ata (panelde FILL)
-   set alpha origin 120 -20 340  -- kazının başlayacağı nokta (verilmezse liderin konumu)
-   set alpha heading north       -- rota yönü (verilmezse liderin baktığı yön)
-   set alpha length 300          -- rotada kaç blok gidilecek
-   start alpha                   -- yerleş ve kazmaya başla (panelde START)
+   solo kazici 12                -- #12 numaralı miner ile solo birim (id verilmezse boştaki ilk miner)
+   set kazici origin 100 -30 200
+   set kazici heading east
+   start kazici
    ```
-3. Panelden: `DEPLOY` (sadece yerleş), `START`, `PAUSE`, `RECALL` (eve dön), `STOP` (acil durdurma),
+   **Grup**:
+   ```
+   group g1                      -- boş grup (panelde [+] de olur)
+   fill g1                       -- boştaki miner/loader'ları ata (veya: assign g1 leader 5, assign g1 M 9 ...)
+   set g1 origin 120 -20 340     -- verilmezse liderin konumu
+   set g1 heading north          -- verilmezse liderin baktığı yön
+   start g1
+   ```
+   **Sürü** (gruplardan):
+   ```
+   swarm alpha g1 g2 g3          -- hazır gruplardan sürü (g1 en alt katman)
+   -- veya tek komutla: autoswarm alpha 3   (boştaki turtle'ları 3 gruba eşit böler)
+   set alpha origin 120 -40 340  -- en alt katmanın başlangıcı
+   set alpha heading north
+   set alpha length 300
+   set alpha layerGap 3          -- katmanlar arası blok
+   start alpha
+   ```
+3. Panelde sekmeler: `#ad` = sürü, `.ad` = solo, `ad` = grup. Sürü seçilince katmanları listelenir,
+   bir katmana dokununca o grubun detayı açılır. Düğmeler: `DEPLOY` (sadece yerleş), `START`, `PAUSE`, `RECALL` (eve dön), `STOP` (acil durdurma),
    `FILL`. Harita için `Y-`/`Y+` (katman), `TAKIP` (lideri takip et), ok tuşları ve `ORTALA`.
 
-Diğer komutlar: `list`, `swarms`, `info <ad>`, `assign <ad> <slot> <id>`, `unassign <id>`,
+Diğer komutlar: `list` (turtle'lar), `units` (sürü/grup/solo), `info <ad>`, `unassign <id>`,
 `del <ad>`, `log [n]`, `ores` (haritadaki kazılmamış cevherler), `save`, `exit`.
 
-### Sürü ayarları (`set <ad> <anahtar> <değer>`)
+### Sürü ayarları
+
+| Anahtar | Varsayılan | Açıklama |
+|---|---|---|
+| `length` | 256 | Rota uzunluğu (tüm gruplara uygulanır) |
+| `layerGap` | 3 | Katmanlar arası dikey mesafe |
+| `maxLag` | 2 | Bir grubun diğerlerinden en fazla kaç adım önde olabileceği |
+
+Sürüdeki bir grubun `origin`/`heading`/`length` ayarı sürüden gelir; diğer grup ayarları (ör. `detourMax`)
+her grupta ayrı yapılabilir.
+
+### Grup / solo ayarları (`set <ad> <anahtar> <değer>`)
 
 | Anahtar | Varsayılan | Açıklama |
 |---|---|---|
@@ -120,13 +171,14 @@ Turtle'lar: `@` lider, `<` `>` kollar, `M` ana loader, `s` yedek loader (sarı =
 |---|---|
 | `controller.lua` | Kontrolcü ana programı, komut satırı |
 | `agent.lua` | Turtle programı (miner/loader) |
-| `lib/swarm.lua` | Sürü beyni: formasyon, damar dağıtımı, loader takibi, eve dönüş |
+| `lib/unit.lua` | Solo/grup beyni: formasyon, damar dağıtımı, loader takibi, eve dönüş |
+| `lib/swarm.lua` | Sürü: grupları katmanlara yerleştirir, birlikte ilerletir |
 | `lib/nav.lua` | Turtle hareket, GPS, tarama |
 | `lib/map.lua` | 3B harita deposu |
 | `lib/astar.lua` | Loaderlar için yol bulma |
 | `lib/panel.lua` | Monitör arayüzü |
 | `lib/sched.lua`, `lib/net.lua`, `lib/util.lua`, `lib/config.lua` | Yardımcılar |
-| `tools/sim.lua` | Oyun dışı test simülatörü (`lua5.4 hivemind/tools/sim.lua`) |
+| `tools/sim.lua` | Oyun dışı test simülatörü: 1 solo + 2 gruplu sürü senaryosu (`lua5.4 hivemind/tools/sim.lua`) |
 
 ## Bilinen sınırlamalar
 

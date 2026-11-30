@@ -1,5 +1,10 @@
 -- Hivemind kontrolcu bilgisayari.
--- * Turtle'lari kaydeder, surulere atar, her surunun beynini calistirir
+--
+-- Kademeler:
+--   turtle -> birim (solo: tek miner | grup: >=1 miner + >=1 loader formasyonu)
+--          -> suru  (>=2 grup, ust uste katmanlar halinde birlikte ilerler)
+--
+-- * Turtle'lari kaydeder, birimlere atar, her birimin/surunun beynini calistirir
 -- * Turtle'larin bildirdigi her blogu 3B haritaya yazar (/hivemap)
 -- * Monitor varsa kontrol panelini, terminalde komut satirini calistirir
 local U = require("lib.util")
@@ -8,10 +13,12 @@ local net = require("lib.net")
 local Map = require("lib.map")
 local AStar = require("lib.astar")
 local Sched = require("lib.sched")
+local Unit = require("lib.unit")
 local Swarm = require("lib.swarm")
 local Panel = require("lib.panel")
 
-local Ctl = { members = {}, swarms = {}, nextCmd = 0, logs = {}, dirty = false }
+local Ctl = { members = {}, units = {}, swarms = {}, nextCmd = 0, logs = {}, dirty = false }
+Ctl.Unit, Ctl.Swarm = Unit, Swarm
 
 ---------------------------------------------------------------- log
 function Ctl.log(msg)
@@ -24,7 +31,8 @@ end
 
 ---------------------------------------------------------------- kalicilik
 function Ctl.save()
-  local data = { swarms = {}, members = {} }
+  local data = { units = {}, swarms = {}, members = {} }
+  for name, u in pairs(Ctl.units) do data.units[name] = u:serialize() end
   for name, sw in pairs(Ctl.swarms) do data.swarms[name] = sw:serialize() end
   for id, m in pairs(Ctl.members) do
     data.members[id] = { id = id, label = m.label, kind = m.kind, pos = m.pos, dir = m.dir }
@@ -45,13 +53,16 @@ function Ctl.load()
   for id, m in pairs(data.members or {}) do
     Ctl.members[id] = { id = id, label = m.label, kind = m.kind, pos = m.pos, dir = m.dir, lastDone = 0 }
   end
-  for name, sd in pairs(data.swarms or {}) do
-    local sw = Swarm.new(Ctl, name, sd)
-    Ctl.swarms[name] = sw
-    for slot, id in pairs(sw.slots) do
+  for name, ud in pairs(data.units or {}) do
+    local u = Unit.new(Ctl, name, ud.kind, ud)
+    Ctl.units[name] = u
+    for slot, id in pairs(u.slots) do
       local m = Ctl.members[id]
-      if m then m.swarm, m.slot = name, slot else sw.slots[slot] = nil end
+      if m then m.unit, m.slot = name, slot else u.slots[slot] = nil end
     end
+  end
+  for name, sd in pairs(data.swarms or {}) do
+    Ctl.swarms[name] = Swarm.new(Ctl, name, sd)
   end
 end
 
@@ -88,7 +99,7 @@ function Ctl.handle(id, msg)
     m.state, m.ores, m.mined = msg.state, msg.ores, msg.mined
     m.lastSeen = U.now()
     if msg.t == "hello" then
-      net.send(id, { t = "role", swarm = m.swarm, slot = m.slot })
+      net.send(id, { t = "role", swarm = m.unit, slot = m.slot })
       if m.pending and m.lastCmd then net.send(id, m.lastCmd) end
     end
   elseif not m then
@@ -103,145 +114,251 @@ function Ctl.handle(id, msg)
     if m.pending == msg.id then m.pending = nil end
   elseif msg.t == "scan" and type(msg.b) == "table" then
     m.lastSeen = U.now()
-    local sw = m.swarm and Ctl.swarms[m.swarm]
+    local u = m.unit and Ctl.units[m.unit]
     for _, b in ipairs(msg.b) do
       Map.set(b[1], b[2], b[3], b[4])
-      if sw and U.isOre(b[4], cfg) then sw:onOre({ x = b[1], y = b[2], z = b[3] }, b[4]) end
+      if u and U.isOre(b[4], cfg) then u:onOre({ x = b[1], y = b[2], z = b[3] }, b[4]) end
     end
   end
 end
 
----------------------------------------------------------------- suru yonetimi
-function Ctl.newSwarm(name)
-  if not name then
-    local i = 1
-    while Ctl.swarms["suru" .. i] do i = i + 1 end
-    name = "suru" .. i
+---------------------------------------------------------------- birim / suru yonetimi
+local function nameFree(name)
+  return name and not Ctl.units[name] and not Ctl.swarms[name]
+end
+
+local function autoName(prefix)
+  local i = 1
+  while not nameFree(prefix .. i) do i = i + 1 end
+  return prefix .. i
+end
+
+function Ctl.entity(name)
+  return Ctl.units[name or ""] or Ctl.swarms[name or ""]
+end
+
+function Ctl.isSwarm(e) return getmetatable(e) == Swarm end
+
+function Ctl.newUnit(name, kind)
+  kind = kind or "group"
+  name = name or autoName(kind == "solo" and "solo" or "grup")
+  if not nameFree(name) then return nil, "bu isim kullaniliyor: " .. name end
+  local u = Unit.new(Ctl, name, kind)
+  Ctl.units[name] = u
+  Sched.spawn(function() u:run() end, "unit:" .. name)
+  Ctl.log((kind == "solo" and "Solo" or "Grup") .. " olusturuldu: " .. name)
+  Ctl.dirty = true
+  return u
+end
+
+function Ctl.newSwarm(name, groupNames)
+  name = name or autoName("suru")
+  if not nameFree(name) then return nil, "bu isim kullaniliyor: " .. name end
+  if #groupNames < Swarm.MIN_GROUPS then return nil, "suru icin en az " .. Swarm.MIN_GROUPS .. " grup gerekli" end
+  for _, gn in ipairs(groupNames) do
+    local g = Ctl.units[gn]
+    if not g then return nil, "grup bulunamadi: " .. gn end
+    if g.kind ~= "group" then return nil, gn .. " bir grup degil (solo suruye katilamaz)" end
+    if g.parent then return nil, gn .. " zaten " .. g.parent .. " surusunde" end
   end
-  if Ctl.swarms[name] then return nil, "bu isimde suru var" end
   local sw = Swarm.new(Ctl, name)
+  for _, gn in ipairs(groupNames) do
+    sw.groups[#sw.groups + 1] = gn
+    Ctl.units[gn].parent = name
+  end
   Ctl.swarms[name] = sw
   Sched.spawn(function() sw:run() end, "swarm:" .. name)
-  Ctl.log("Suru olusturuldu: " .. name)
+  Ctl.log("Suru olusturuldu: " .. name .. " (" .. table.concat(groupNames, ", ") .. ")")
   Ctl.dirty = true
   return sw
 end
 
-function Ctl.deleteSwarm(sw)
-  for slot, id in pairs(sw.slots) do
-    local m = Ctl.members[id]
-    if m then m.swarm, m.slot = nil, nil end
-  end
-  sw.deleted = true
-  sw.state = "deleted"
-  Ctl.swarms[sw.name] = nil
-  Ctl.dirty = true
-end
-
 function Ctl.unassign(m)
-  if m.swarm and Ctl.swarms[m.swarm] then
-    local sw = Ctl.swarms[m.swarm]
-    if sw.slots[m.slot] == m.id then sw.slots[m.slot] = nil end
-  end
-  m.swarm, m.slot = nil, nil
+  local u = m.unit and Ctl.units[m.unit]
+  if u and u.slots[m.slot] == m.id then u.slots[m.slot] = nil end
+  m.unit, m.slot = nil, nil
   net.send(m.id, { t = "role" })
   Ctl.dirty = true
 end
 
-function Ctl.assign(sw, slot, m)
-  local valid = false
-  for _, s in ipairs(Swarm.SLOTS) do if s == slot then valid = true end end
-  if not valid then return false, "gecersiz slot: " .. tostring(slot) end
-  local old = sw.slots[slot] and Ctl.members[sw.slots[slot]]
-  if old then Ctl.unassign(old) end
-  Ctl.unassign(m)
-  sw.slots[slot] = m.id
-  m.swarm, m.slot = sw.name, slot
-  net.send(m.id, { t = "role", swarm = sw.name, slot = slot })
+function Ctl.delete(e)
+  if Ctl.isSwarm(e) then
+    for _, g in ipairs(e:groupList()) do g.parent = nil end
+    e.deleted = true
+    Ctl.swarms[e.name] = nil
+  else
+    if e.parent then return false, "once " .. e.parent .. " surusunu silin" end
+    for _, id in pairs(e.slots) do
+      local m = Ctl.members[id]
+      if m then Ctl.unassign(m) end
+    end
+    e.deleted = true
+    e.state = "deleted"
+    Ctl.units[e.name] = nil
+  end
   Ctl.dirty = true
   return true
 end
 
--- Bos slotlari bosta olan cevrimici turtle'larla doldur
-function Ctl.fill(sw)
+function Ctl.assign(u, slot, m)
+  local valid = false
+  for _, s in ipairs(u:slotList()) do if s == slot then valid = true end end
+  if not valid then return false, "gecersiz slot: " .. tostring(slot) end
+  local wantLoader = Unit.IS_LOADER[slot] == true
+  if (m.kind == "loader") ~= wantLoader then
+    return false, slot .. " slotu icin " .. (wantLoader and "loader" or "miner") .. " gerekli"
+  end
+  local old = u.slots[slot] and Ctl.members[u.slots[slot]]
+  if old then Ctl.unassign(old) end
+  Ctl.unassign(m)
+  u.slots[slot] = m.id
+  m.unit, m.slot = u.name, slot
+  net.send(m.id, { t = "role", swarm = u.name, slot = slot })
+  Ctl.dirty = true
+  return true
+end
+
+function Ctl.freeTurtles(ref)
   local free = { miner = {}, loader = {} }
   for _, m in pairs(Ctl.members) do
-    if not m.swarm and U.online(m) then
+    if not m.unit and U.online(m) then
       local k = (m.kind == "loader") and "loader" or "miner"
       free[k][#free[k] + 1] = m
     end
   end
-  local ref = sw.origin or (sw:member("leader") and sw:member("leader").pos)
   local function byDist(a, b)
     if ref and a.pos and b.pos then return U.manhattan(a.pos, ref) < U.manhattan(b.pos, ref) end
     return a.id < b.id
   end
   table.sort(free.miner, byDist)
   table.sort(free.loader, byDist)
-  local n = 0
-  for _, slot in ipairs(Swarm.MINERS) do
-    if not sw.slots[slot] and #free.miner > 0 then Ctl.assign(sw, slot, table.remove(free.miner, 1)); n = n + 1 end
+  return free
+end
+
+-- Bos slotlari bosta olan cevrimici turtle'larla doldur (limit: en fazla miner/loader)
+function Ctl.fill(u, maxMiners, maxLoaders)
+  if Ctl.isSwarm(u) then
+    local n = 0
+    for _, g in ipairs(u:groupList()) do n = n + Ctl.fill(g) end
+    return n
   end
-  for _, slot in ipairs(Swarm.LOADERS) do
-    if not sw.slots[slot] and #free.loader > 0 then Ctl.assign(sw, slot, table.remove(free.loader, 1)); n = n + 1 end
+  local ref = u.origin or (u:member("leader") and u:member("leader").pos)
+  local free = Ctl.freeTurtles(ref)
+  local n, nm, nl = 0, 0, 0
+  for _, slot in ipairs(u.kind == "solo" and { "leader" } or Unit.MINERS) do
+    if not u.slots[slot] and #free.miner > 0 and nm < (maxMiners or 99) then
+      Ctl.assign(u, slot, table.remove(free.miner, 1)); n = n + 1; nm = nm + 1
+    end
   end
-  Ctl.log("[" .. sw.name .. "] " .. n .. " turtle atandi")
+  if u.kind ~= "solo" then
+    for _, slot in ipairs(Unit.LOADERS) do
+      if not u.slots[slot] and #free.loader > 0 and nl < (maxLoaders or 99) then
+        Ctl.assign(u, slot, table.remove(free.loader, 1)); n = n + 1; nl = nl + 1
+      end
+    end
+  end
+  Ctl.log("[" .. u.name .. "] " .. n .. " turtle atandi")
   return n
 end
 
-function Ctl.action(sw, act)
-  local st = sw.state
+-- Bosta olan turtle'lari n gruba esit bolup bir suru kur
+function Ctl.autoSwarm(name, n)
+  n = n or 2
+  if n < Swarm.MIN_GROUPS then return nil, "en az " .. Swarm.MIN_GROUPS .. " grup" end
+  local free = Ctl.freeTurtles()
+  if #free.miner < n or #free.loader < n then
+    return nil, ("%d grup icin en az %d miner ve %d loader lazim (bosta: %d miner, %d loader)")
+      :format(n, n, n, #free.miner, #free.loader)
+  end
+  name = name or autoName("suru")
+  if not nameFree(name) then return nil, "bu isim kullaniliyor: " .. name end
+  local perM, extraM = math.floor(#free.miner / n), #free.miner % n
+  local perL, extraL = math.floor(#free.loader / n), #free.loader % n
+  local names = {}
+  for i = 1, n do
+    local g, err = Ctl.newUnit(autoName(name .. "-g"), "group")
+    if not g then return nil, err end
+    names[#names + 1] = g.name
+    Ctl.fill(g, math.min(7, perM + (i <= extraM and 1 or 0)), math.min(3, perL + (i <= extraL and 1 or 0)))
+  end
+  return Ctl.newSwarm(name, names)
+end
+
+-- Birim (solo/grup) eylemleri
+function Ctl.unitAction(u, act)
+  local st = u.state
+  if act == "deploy" or act == "start" then
+    local ok, err = u:validate()
+    if not ok then return false, err end
+  end
   if act == "deploy" then
     if st == "mining" or st == "recalling" then return false, "once durdurun" end
-    sw:setState("deploying", "Deploy basliyor")
+    u:setState("deploying", "Deploy basliyor")
   elseif act == "start" then
     if st == "idle" then
-      sw.autoStart = true
-      sw:setState("deploying", "Deploy + kazi basliyor")
+      u.autoStart = true
+      u:setState("deploying", "Deploy + kazi basliyor")
+    elseif st == "parked" and u.parent then
+      u.autoStart = true
+      u:setState("deploying", "Yeniden yerlesip kaziya basliyor")
     elseif st == "ready" or st == "paused" or st == "parked" or st == "error" then
-      if not sw.origin then return false, "once deploy edin" end
-      sw:setState("mining", "Kazi basladi")
+      if not u.origin then return false, "once deploy edin" end
+      u:setState("mining", "Kazi basladi")
+    elseif st == "deploying" then
+      u.autoStart = true
     end
   elseif act == "pause" then
-    sw:setState("paused", "Duraklatildi")
+    u:setState("paused", "Duraklatildi")
   elseif act == "recall" then
-    if not sw.origin then return false, "suru hic yerlesmedi" end
-    sw:setState("recalling", "Geri cagriliyor")
+    if not u.origin then return false, "birim hic yerlesmedi" end
+    u:setState("recalling", "Geri cagriliyor")
   elseif act == "stop" then
-    for _, id in pairs(sw.slots) do
+    for _, id in pairs(u.slots) do
       local m = Ctl.members[id]
       if m then Ctl.command(m, "stop") end
     end
-    sw.ops, sw.busy = {}, {}
-    sw:setState("paused", "Acil durdurma")
+    u.ops, u.busy = {}, {}
+    u:setState("paused", "Acil durdurma")
   else
     return false, "bilinmeyen eylem"
   end
   return true
 end
 
+function Ctl.action(e, act)
+  if Ctl.isSwarm(e) then return e:action(act) end
+  return Ctl.unitAction(e, act)
+end
+
 ---------------------------------------------------------------- komut satiri
 local HELP = [[
-list                     turtle listesi
-swarms                   suru listesi
-new <ad>                 yeni suru
-del <ad>                 suruyu sil
+KADEMELER: solo (1 miner) | grup (>=1 miner +
+>=1 loader) | suru (>=2 grup, ust uste)
+solo <ad> [id]           tek miner birimi
+group <ad>               bos grup olustur
+swarm <ad> <g1> <g2> ..  gruplardan suru kur
+autoswarm <ad> [n]       bostakileri n gruba bol
 fill <ad>                bos turtle'lari ata
 assign <ad> <slot> <id>  slot: leader L1-3 R1-3 M S1 S2
-unassign <id>
+unassign <id>   del <ad>   list   units
 set <ad> <anahtar> <deger>
-   origin <x> <y> <z> | origin clear
-   heading north|east|south|west
-   length spread detourMax loaderRadius veinMax
-   veinRadius veinReach stepTimeout fuelMargin ...
+  origin <x> <y> <z>|clear  heading n|e|s|w
+  grup: length spread detourMax loaderRadius ...
+  suru: length layerGap maxLag
 info <ad>
 deploy|start|pause|recall|stop <ad>
-log [n]    save    ores    exit]]
+log [n]   save   ores   exit]]
 
-local function getSwarm(name)
-  local sw = Ctl.swarms[name or ""]
-  if not sw then error("suru bulunamadi: " .. tostring(name), 0) end
-  return sw
+local function getEntity(name)
+  local e = Ctl.entity(name)
+  if not e then error("bulunamadi: " .. tostring(name), 0) end
+  return e
+end
+
+local function getUnit(name)
+  local u = Ctl.units[name or ""]
+  if not u then error("solo/grup bulunamadi: " .. tostring(name), 0) end
+  return u
 end
 
 local CMDS = {}
@@ -254,36 +371,73 @@ CMDS.list = function()
   table.sort(ids)
   for _, id in ipairs(ids) do
     local m = Ctl.members[id]
-    local on = U.online(m)
-    term.setTextColor(on and colors.lime or colors.red)
-    print(("#%-4d %-6s %-10s F:%-6s %s %s"):format(id, tostring(m.kind), (m.swarm or "-") .. "/" .. (m.slot or "-"),
+    term.setTextColor(U.online(m) and colors.lime or colors.red)
+    print(("#%-4d %-6s %-12s F:%-6s %s %s"):format(id, tostring(m.kind), (m.unit or "-") .. "/" .. (m.slot or "-"),
       tostring(m.fuel), m.pos and U.key(m.pos) or "?", tostring(m.state)))
   end
   term.setTextColor(colors.white)
 end
 
-CMDS.swarms = function()
+CMDS.units = function()
   for name, sw in pairs(Ctl.swarms) do
-    local on, tot = sw:onlineCount()
-    print(("%-10s %-10s uye %d/%d s=%d d=%d"):format(name, sw.state, on, tot, sw.s, sw.d))
+    term.setTextColor(colors.yellow)
+    print(("SURU %-10s %-10s gruplar: %s"):format(name, sw.state, table.concat(sw.groups, ",")))
+  end
+  term.setTextColor(colors.white)
+  for name, u in pairs(Ctl.units) do
+    local on, tot = u:onlineCount()
+    print(("%-5s %-10s %-10s uye %d/%d s=%d d=%d %s"):format(u.kind, name, u.state, on, tot, u.s, u.d,
+      u.parent and ("<" .. u.parent) or ""))
   end
 end
+CMDS.swarms = CMDS.units
 
-CMDS.new = function(a)
-  local sw, err = Ctl.newSwarm(a[1])
-  if not sw then error(err, 0) end
-  print("Olusturuldu: " .. sw.name)
+CMDS.solo = function(a)
+  local u, err = Ctl.newUnit(a[1], "solo")
+  if not u then error(err, 0) end
+  if a[2] then
+    local m = Ctl.members[tonumber(a[2])]
+    if not m then error("turtle bulunamadi", 0) end
+    local ok, e2 = Ctl.assign(u, "leader", m)
+    if not ok then error(e2, 0) end
+  else
+    Ctl.fill(u)
+  end
+  print("Solo olusturuldu: " .. u.name .. " (lider #" .. tostring(u.slots.leader) .. ")")
 end
 
-CMDS.del = function(a) Ctl.deleteSwarm(getSwarm(a[1])); print("Silindi") end
+CMDS.group = function(a)
+  local u, err = Ctl.newUnit(a[1], "group")
+  if not u then error(err, 0) end
+  print("Grup olusturuldu: " .. u.name .. " ('fill " .. u.name .. "' ile doldurun)")
+end
+CMDS.new = CMDS.group
 
-CMDS.fill = function(a) print(Ctl.fill(getSwarm(a[1])) .. " turtle atandi") end
+CMDS.swarm = function(a)
+  local name = table.remove(a, 1)
+  local sw, err = Ctl.newSwarm(name, a)
+  if not sw then error(err, 0) end
+  print("Suru olusturuldu: " .. sw.name)
+end
+
+CMDS.autoswarm = function(a)
+  local sw, err = Ctl.autoSwarm(a[1], tonumber(a[2] or "2"))
+  if not sw then error(err, 0) end
+  print("Suru olusturuldu: " .. sw.name .. " -> " .. table.concat(sw.groups, ", "))
+end
+
+CMDS.del = function(a)
+  local ok, err = Ctl.delete(getEntity(a[1]))
+  print(ok and "Silindi" or ("Hata: " .. err))
+end
+
+CMDS.fill = function(a) print(Ctl.fill(getEntity(a[1])) .. " turtle atandi") end
 
 CMDS.assign = function(a)
-  local sw = getSwarm(a[1])
+  local u = getUnit(a[1])
   local m = Ctl.members[tonumber(a[3] or "")]
   if not m then error("turtle bulunamadi", 0) end
-  local ok, err = Ctl.assign(sw, a[2], m)
+  local ok, err = Ctl.assign(u, a[2], m)
   if not ok then error(err, 0) end
   print("Atandi")
 end
@@ -296,23 +450,26 @@ CMDS.unassign = function(a)
 end
 
 CMDS.set = function(a)
-  local sw = getSwarm(a[1])
+  local e = getEntity(a[1])
   local key = a[2]
+  if not Ctl.isSwarm(e) and e.parent and (key == "origin" or key == "heading" or key == "length") then
+    error(e.name .. " " .. e.parent .. " surusunde; bu ayari suruye yapin", 0)
+  end
   if key == "origin" then
-    if a[3] == "clear" then sw.origin = nil
+    if a[3] == "clear" then e.origin = nil
     else
       local x, y, z = tonumber(a[3]), tonumber(a[4]), tonumber(a[5])
       if not (x and y and z) then error("origin <x> <y> <z>", 0) end
-      sw.origin = { x = x, y = y, z = z }
+      e.origin = { x = x, y = y, z = z }
     end
   elseif key == "heading" then
     local d = U.parseDir(a[3])
     if not d then error("yon: north/east/south/west", 0) end
-    sw.heading = d
-  elseif key and sw.cfg[key] ~= nil then
+    e.heading = d
+  elseif key and e.cfg[key] ~= nil then
     local v = tonumber(a[3])
     if not v then error("sayi bekleniyor", 0) end
-    sw.cfg[key] = v
+    e.cfg[key] = v
   else
     error("bilinmeyen anahtar: " .. tostring(key), 0)
   end
@@ -320,26 +477,41 @@ CMDS.set = function(a)
   print("Tamam")
 end
 
-CMDS.info = function(a)
-  local sw = getSwarm(a[1])
-  print("Durum: " .. sw.state .. " - " .. sw.msg)
-  print("Baslangic: " .. (sw.origin and U.key(sw.origin) or "-") .. " yon " .. U.dirName(sw.heading))
-  print(("s=%d d=%d damar=%d atlanan=%d adim=%d"):format(sw.s, sw.d, sw.stats.veins, sw.stats.skipped, sw.stats.steps))
+local function cfgLine(c)
   local keys = {}
-  for k in pairs(sw.cfg) do keys[#keys + 1] = k end
+  for k in pairs(c) do keys[#keys + 1] = k end
   table.sort(keys)
   local line = ""
-  for _, k in ipairs(keys) do line = line .. k .. "=" .. tostring(sw.cfg[k]) .. " " end
-  print(line)
-  for _, slot in ipairs(Swarm.SLOTS) do
-    local m = sw:member(slot)
+  for _, k in ipairs(keys) do line = line .. k .. "=" .. tostring(c[k]) .. " " end
+  return line
+end
+
+CMDS.info = function(a)
+  local e = getEntity(a[1])
+  if Ctl.isSwarm(e) then
+    print("SURU " .. e.name .. ": " .. e.state .. " - " .. e.msg)
+    print("Baslangic: " .. (e.origin and U.key(e.origin) or "-") .. " yon " .. U.dirName(e.heading))
+    print(cfgLine(e.cfg))
+    for i, g in ipairs(e:groupList()) do
+      local on, tot = g:onlineCount()
+      print(("  katman %d: %-10s %-9s y=%s s=%d uye %d/%d"):format(i, g.name, g.state,
+        g.origin and tostring(g.origin.y) or "?", g.s, on, tot))
+    end
+    return
+  end
+  print(e.kind:upper() .. " " .. e.name .. ": " .. e.state .. " - " .. e.msg .. (e.parent and (" (suru " .. e.parent .. ")") or ""))
+  print("Baslangic: " .. (e.origin and U.key(e.origin) or "-") .. " yon " .. U.dirName(e.heading))
+  print(("s=%d d=%d damar=%d atlanan=%d adim=%d"):format(e.s, e.d, e.stats.veins, e.stats.skipped, e.stats.steps))
+  print(cfgLine(e.cfg))
+  for _, slot in ipairs(e:slotList()) do
+    local m = e:member(slot)
     if m then print(("  %-6s #%d %s"):format(slot, m.id, U.online(m) and "online" or "OFFLINE")) end
   end
 end
 
 for _, act in ipairs({ "deploy", "start", "pause", "recall", "stop" }) do
   CMDS[act] = function(a)
-    local ok, err = Ctl.action(getSwarm(a[1]), act)
+    local ok, err = Ctl.action(getEntity(a[1]), act)
     print(ok and "Tamam" or ("Hata: " .. tostring(err)))
   end
 end
@@ -414,6 +586,9 @@ Sched.spawn(receiverTask, "net")
 Sched.spawn(saverTask, "save")
 Sched.spawn(function() Panel.run(Ctl) end, "panel")
 Sched.spawn(shellTask, "shell")
+for name, u in pairs(Ctl.units) do
+  Sched.spawn(function() u:run() end, "unit:" .. name)
+end
 for name, sw in pairs(Ctl.swarms) do
   Sched.spawn(function() sw:run() end, "swarm:" .. name)
 end

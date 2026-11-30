@@ -28,7 +28,7 @@ function World.get(x, y, z)
 end
 function World.set(x, y, z, n) World.blocks[K(x, y, z)] = n end
 -- base room: x 0..12, y 60..61, z 0..3 air
-for x = -2, 14 do for y = 60, 62 do for z = -1, 4 do World.set(x, y, z, "minecraft:air") end end end
+for x = -6, 26 do for y = 60, 62 do for z = -1, 4 do World.set(x, y, z, "minecraft:air") end end end
 -- ore veins scattered along route north of origin (z negative), y=40
 local ORE = { "minecraft:iron_ore", "minecraft:diamond_ore", "minecraft:coal_ore", "minecraft:deepslate_gold_ore", "minecraft:redstone_ore" }
 for i = 1, 40 do
@@ -38,6 +38,10 @@ for i = 1, 40 do
     local x, y, z = cx + math.random(-1, 1), cy + math.random(-1, 1), cz + math.random(-1, 1)
     World.set(x, y, z, name); oreCells[K(x, y, z)] = name
   end
+end
+-- solo rotasinin yaninda sabit bir test damari
+for _, c in ipairs({ { 15, 43, -12 }, { 16, 43, -12 }, { 16, 44, -12 }, { 16, 44, -13 } }) do
+  World.set(c[1], c[2], c[3], "minecraft:diamond_ore"); oreCells[K(c[1], c[2], c[3])] = "minecraft:diamond_ore"
 end
 local function occupied(x, y, z)
   for _, c in pairs(computers) do
@@ -383,22 +387,28 @@ end
 
 ------------------------------------------------------------ setup
 local script = {
-  { 5, "new alpha" },
-  { 8, "fill alpha" },
-  { 9, "set alpha origin 6 40 -2" },
+  -- solo: tek miner kendi tunelini kazar
+  { 5, "solo kazmaci 2" },
+  { 5.5, "set kazmaci origin 14 43 -2" },
+  { 6, "set kazmaci heading north" },
+  { 6.5, "set kazmaci length 40" },
+  { 7, "start kazmaci" },
+  -- suru: kalan turtle'lar 2 gruba bolunur, ust uste ilerler
+  { 8, "autoswarm alpha 2" },
+  { 9, "set alpha origin 6 39 -2" },
   { 9.5, "set alpha heading north" },
   { 10, "set alpha length 60" },
   { 11, "start alpha" },
-  { 15, "list" },
+  { 15, "units" },
 }
 local ctl = makeComputer({ program = "controller.lua", label = "ctl", script = script, monitor = true, verbose = true })
 local tlist = {}
-for i = 0, 6 do
-  tlist[#tlist + 1] = makeComputer({ program = "agent.lua", turtle = true, kind = "miner", pos = { x = i * 2, y = 60, z = 1 }, dir = 0, fuel = 3000,
+for i = 0, 9 do
+  tlist[#tlist + 1] = makeComputer({ program = "agent.lua", turtle = true, kind = "miner", pos = { x = i * 2 - 4, y = 60, z = 1 }, dir = 0, fuel = 3000,
     items = { [1] = { "minecraft:coal", 32 } } })
 end
-for i = 0, 2 do
-  tlist[#tlist + 1] = makeComputer({ program = "agent.lua", turtle = true, kind = "loader", pos = { x = i * 2 + 1, y = 61, z = 3 }, dir = 2, fuel = 1500 })
+for i = 0, 3 do
+  tlist[#tlist + 1] = makeComputer({ program = "agent.lua", turtle = true, kind = "loader", pos = { x = i * 2 + 1, y = 61, z = 3 }, dir = 2, fuel = 2000 })
 end
 
 ------------------------------------------------------------ kernel
