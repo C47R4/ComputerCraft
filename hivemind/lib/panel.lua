@@ -438,7 +438,13 @@ function P.newMenu()
         P.prompt("Solo adi", ctl.autoName("solo"), "text", function(name)
           local u, err = ctl.newUnit(name, "solo")
           if not try(u, err) then return end
-          if t == "auto" then ctl.fill(u) else try(ctl.assign(u, "leader", t)) end
+          if t == "auto" then
+            if ctl.fill(u) == 0 then
+              P.flash("Bosta cevrimici miner yok; " .. u.name .. " bos olusturuldu. Turtle acilinca ATA ile atayin")
+            end
+          else
+            try(ctl.assign(u, "leader", t))
+          end
           P.selName, P.sub = u.name, nil
         end)
       end)
@@ -891,7 +897,16 @@ local function drawMain(ctl, W, H)
       text(sx, y, logs[i], colors.lightGray, SW); y = y + 1
     end
   end
-  if P.flashMsg and U.now() < P.flashUntil then text(sx, H, pad("! " .. P.flashMsg, SW), colors.white, SW, colors.red) end
+  if P.flashMsg and U.now() < P.flashUntil then
+    -- dar monitorde kesilmesin: kelime kelime satirlara bol, alttan yukari yaz
+    local lines, cur = {}, "!"
+    for w in P.flashMsg:gmatch("%S+") do
+      if #cur + 1 + #w > SW then lines[#lines + 1] = cur; cur = w else cur = cur .. " " .. w end
+    end
+    lines[#lines + 1] = cur
+    local y0 = H - #lines + 1
+    for i, l in ipairs(lines) do text(sx, y0 + i - 1, pad(l, SW), colors.white, SW, colors.red) end
+  end
 end
 
 function P.draw(ctl)
