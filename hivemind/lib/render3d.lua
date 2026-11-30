@@ -19,6 +19,10 @@ local Blocks = require("lib.blocks")
 
 local R = {}
 
+-- Orbit baslangic uzakligi = harita yaricapi x FIT. Dikey gorus acisi (~28 derece yari aci)
+-- yaricapin ~2.1 katini gerektirir; 2.3 ile haritanin tamami kenar payiyla ekrana sigar.
+R.FIT = 2.3
+
 local floor, abs, sqrt, sin, cos, tan, huge = math.floor, math.abs, math.sqrt, math.sin, math.cos, math.tan, math.huge
 local RAMP = "@%#*+=-:."
 local NR = #RAMP
@@ -61,7 +65,7 @@ function R.newOrbit(target, radius, heading)
   cam.mode = "orbit"
   cam.target = { x = target.x, y = target.y, z = target.z }
   cam.radius = radius or 16
-  cam.dist = math.max(8, cam.radius * 1.8)
+  cam.dist = math.max(8, cam.radius * R.FIT)
   cam.yaw = (heading or 0) * math.pi / 2 + math.pi / 6
   cam.pitch = -0.6
   R.updateOrbit(cam)
@@ -74,7 +78,7 @@ function R.focusMap(cam)
   if not c then return false end
   cam.mode = "orbit"
   cam.target, cam.radius = c, r
-  cam.dist = math.max(8, r * 1.8)
+  cam.dist = math.max(8, r * R.FIT)
   R.updateOrbit(cam)
   return true
 end
