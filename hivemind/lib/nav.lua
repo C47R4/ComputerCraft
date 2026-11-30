@@ -222,12 +222,24 @@ function Nav.calibrate()
   local p = Nav.locate(4)
   if not p then return false, "GPS sinyali yok" end
   Nav.pos = p
+  if Nav.fuel() <= 0 then
+    local d = loadDir()
+    if d then Nav.dir = d; return true, "yakit yok, kayitli yon kullanildi" end
+    return false, "yakit yok: envantere komur koyun"
+  end
+  local blockers = {}
   for _ = 1, 4 do
     local moved = turtle.forward()
-    if not moved and Nav.canDig then
+    if not moved then
       local has, data = turtle.inspect()
-      if has and not isTurtle(data.name) and not isProtected(data.name) and turtle.dig() then
-        moved = turtle.forward()
+      if has then
+        if Nav.canDig and not isTurtle(data.name) and not isProtected(data.name) then
+          local dug, why = turtle.dig()
+          if dug then moved = turtle.forward()
+          else blockers[#blockers + 1] = "kazilamadi (" .. tostring(why) .. ")" end
+        else
+          blockers[#blockers + 1] = U.short(data.name)
+        end
       end
     end
     if moved then
@@ -248,7 +260,10 @@ function Nav.calibrate()
   end
   local d = loadDir()
   if d then Nav.dir = d; return true, "kayitli yon kullanildi" end
-  return false, "yon belirlenemedi (etrafi kapali)"
+  if #blockers > 0 then
+    return false, "yon belirlenemedi, dort yan kapali: " .. table.concat(blockers, ", ") .. " (kazma takili mi?)"
+  end
+  return false, "yon belirlenemedi (hareket edemedi)"
 end
 
 return Nav
