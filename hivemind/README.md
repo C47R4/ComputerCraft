@@ -107,6 +107,59 @@ points / point del <id> / status
         [P1][P2][P3]...        <- park yerleri
 ```
 
+### Karakol çoğalması (deneysel)
+
+Sunuculu bir karakol, toplanan malzemelerle **kendi kazıcı turtle'larını üretebilir** ve kendini büyütür.
+
+**Üretim zinciri** (CC:Tweaked tarifleri):
+```
+kazıcı turtle = [elmas kazma][turtle][ender modem]
+  turtle      = 7 demir külçesi + bilgisayar + sandık
+  bilgisayar  = 7 taş + redstone + cam panel        cam panel = 6 cam (16 adet)
+  sandık      = 8 kalas                             kalas = kütük (4 adet)
+  elmas kazma = 3 elmas + 2 çubuk                   çubuk = 2 kalas (4 adet)
+  ender modem = 8 altın külçesi + ender gözü        (kablosuz: 8 taş + ender incisi)
+eritme: ham demir → demir, ham altın → altın, kırık taş → taş, kum → cam
+```
+Madenden gelir: demir, altın, elmas, redstone, taş, kum. **Dışarıdan gelmesi gerekir:** kütük ve ender gözü
+(genel depoya koyun ya da trenle getirin; sunucu genel depoda bulduğu malzemeyi atölyeye çeker).
+
+**Karakola eklenecekler** (hepsi sunucunun kablolu ağında):
+- **Atölye sandığı:** çoğalma malzemesi burada ayrılır, genel depoya/trene gitmez (`role <sandık> workshop`).
+- **Fırın(lar):** otomatik bulunur; sunucu ham maddeyi ve yakıt noktalarından kömürü koyar, ürünü atölyeye alır.
+- **Crafter turtle:** turtle + crafting table + ender modem. Kurulum: `install.lua crafter`, sonra bir kez `crafter.lua <karakol adı>`.
+  - **önü:** üretim giriş sandığı (`crafter in <sandık>`)
+  - **üstü:** üretim çıkış sandığı (`crafter out <sandık>`)
+  - **altı:** boş **doğum hücresi** (`birth x y z`; şeride bitişik olmalı, şeridin sol yanı)
+- **Disket sürücüsü + disket:** doğum hücresine bitişik (`drive <ad>`). Yeni turtle programını buradan yükler.
+
+**Akış:**
+1. Malzeme yetince sunucu üretim planını çıkarır, eksikleri fırınlarda eritir, crafter'a adım adım ürettirir.
+2. Crafter yeni turtle'ı doğum hücresine koyar, 16 kömür verir ve açar. Turtle diskten Hivemind'i kurup kontrolcüye katılır.
+3. Kontrolcü yeni turtle'ı karakolun yedek park yerine alır. Karakola bağlı bir grupta boş miner slotu varsa grup karakola
+   döndüğünde ona katılır. Yoksa (`solo on`) yeni turtle'la bir **solo** kurulur ve karakolun etrafında kazar.
+4. Büyüme solo'ları rotalarını bitirince karakola döner, hizmet alır ve sıradaki rotaya çıkar
+   (batı, kuzey, doğu, güney; sonra 3 blok daha derinde tekrar).
+5. Bir malzeme eksikse (kırık taş, kum, kütük) miner'ların blok listesine kotalı olarak eklenir ve eksik kapanınca kaldırılır.
+
+**Karakol sunucusu komutları:**
+```
+role minecraft:chest_7 workshop
+crafter in minecraft:chest_5
+crafter out minecraft:chest_6
+drive drive_0
+birth 23 60 1
+repl on | off | modem ender|wireless | max 4 | status | reset
+```
+**Kontrolcü:** `grow <karakol> on|off`, `grow <karakol> groups on|off`, `grow <karakol> solo on|off`,
+`grow <karakol> length 48`, `grow <karakol> max 4`, `grow <karakol>` (durum, eksikler).
+Panelde `KARAKOL` → karakola dokun → Çoğalma satırları.
+
+**Sınırlamalar:**
+- Büyüme solo'larının loader'ı yoktur. Karakolun chunk loader'ı, solo rotalarını (dock'tan `length` + 6 blok) kapsamalı.
+- Sadece miner üretilir. Chunk loader (Advanced Peripherals) tarifi moda bağlı olduğundan üretilmez.
+- Disket sürücüsünde bir disket olmalı. Doğum hücresinin en az bir yanı boş olmalı (yeni turtle yönünü bulmak için bir adım atar).
+
 ### Basit karakol (sunucusuz)
 
 **Terminal:**
@@ -340,7 +393,9 @@ Turtle'lar: `@` lider, `<` `>` kollar, `M` ana loader, `s` yedek loader (sarı =
 | `lib/astar.lua` | Loaderlar için yol bulma |
 | `lib/blocks.lua` | Focus / good listeleri, eşya tahmini |
 | `lib/outpost.lua` | Karakol geometrisi (dock, şerit, park yerleri, noktalar) |
-| `station.lua` | Karakol sunucusu: noktalar + yakıt/genel depo taşıma |
+| `station.lua` | Karakol sunucusu: noktalar, yakıt/genel depo taşıma, çoğalma (fırın, üretim, doğum) |
+| `crafter.lua` | Karakolun üretim turtle'ı |
+| `lib/recipes.lua` | Tarifler ve üretim planlayıcı |
 | `lib/panel.lua` | Monitör arayüzü |
 | `lib/render3d.lua` | 3B ASCII görüntüleyici (voxel raycaster) |
 | `lib/sched.lua`, `lib/net.lua`, `lib/util.lua`, `lib/config.lua` | Yardımcılar |

@@ -41,6 +41,7 @@ function Unit.new(ctl, name, kind, data)
   self.parent = data and data.parent or nil   -- bagli oldugu surunun adi
   self.outpost = data and data.outpost or nil -- bagli oldugu karakolun adi
   self.resumeS = data and data.resumeS or nil -- eve donmeden onceki ilerleme (devam icin)
+  self.grown = data and data.grown or nil     -- karakol buyumesiyle kurulan solo
   self.cfg = U.copy(cfg.swarmDefaults)
   self.slots = {}
   self.state = "idle"
@@ -73,7 +74,7 @@ end
 
 function Unit:serialize()
   return {
-    kind = self.kind, parent = self.parent, outpost = self.outpost, resumeS = self.resumeS,
+    kind = self.kind, parent = self.parent, outpost = self.outpost, resumeS = self.resumeS, grown = self.grown,
     cfg = self.cfg, slots = self.slots, origin = self.origin, heading = self.heading,
     s = self.s, d = self.d, state = self.state, stats = self.stats,
   }
@@ -729,11 +730,7 @@ end
 ---------------------------------------------------------------- karakol
 -- Karakolda bu birime ayrilan park sirasi (her birime Outpost.PER_UNIT yer)
 function Unit:outpostBase(o)
-  local names = {}
-  for n, u in pairs(self.ctl.units) do if u.outpost == o.name then names[#names + 1] = n end end
-  table.sort(names)
-  for i, n in ipairs(names) do if n == self.name then return (i - 1) * Outpost.PER_UNIT end end
-  return 0
+  return self.ctl.outpostBase(o, self.name)
 end
 
 -- Karakolun dock'unu kilitle (ayni anda tek turtle hizmet alir)
@@ -930,6 +927,8 @@ function Unit:returnToOutpost(o, st)
   if #tasks > 0 then parallel.waitForAll(table.unpack(tasks)) end
 
   if self.state ~= st then return end
+  -- karakolda bekleyen yeni turtle'lari bos miner slotlarina al
+  if self.ctl.fillFromReserve then self.ctl.fillFromReserve(self, o) end
   if self.autoResume and not self.parent then
     self.autoResume = false
     self.autoStart = true

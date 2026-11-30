@@ -293,7 +293,33 @@ local function outpostEditor(o)
         }
       end
       items[#items + 1] = { label = "Bagli: " .. (#users > 0 and table.concat(users, ", ") or "-"), fg = colors.lightGray }
-      items[#items + 1] = { label = "Ayarlar karakol sunucusunun terminalinden yapilir.", fg = colors.gray }
+      -- cogalma
+      local g = ctl.growthOf(o)
+      local r = o.repl or {}
+      items[#items + 1] = { label = "Cogalma: " .. (g.enabled and "ACIK  (kapatmak icin dokun)" or "KAPALI  (acmak icin dokun)"),
+        bg = g.enabled and colors.lime or colors.gray, fn = function() ctl.setGrowth(o, not g.enabled) end }
+      if g.enabled or r.on then
+        items[#items + 1] = { label = ("  Durum: %s%s"):format(tostring(r.state or "?"), r.step and ("  [" .. r.step .. "]") or ""), fg = colors.white }
+        items[#items + 1] = { label = ("  Uretilen: %s / %s   modem: %s"):format(tostring(r.built or "?"), tostring(r.max or "?"), tostring(r.modem or "?")), fg = colors.white }
+        local miss = {}
+        for k, n in pairs(r.missing or {}) do miss[#miss + 1] = k .. "=" .. n end
+        if #miss > 0 then items[#items + 1] = { label = "  Eksik: " .. table.concat(miss, " "), fg = colors.orange } end
+        local sm = {}
+        for k, n in pairs(r.smelt or {}) do sm[#sm + 1] = k .. "=" .. n end
+        if #sm > 0 then items[#items + 1] = { label = "  Eritiliyor: " .. table.concat(sm, " "), fg = colors.yellow } end
+        if r.err then items[#items + 1] = { label = "  Son hata: " .. r.err, fg = colors.red } end
+        items[#items + 1] = { label = "  Yeni turtle'lar gruplara: " .. (g.groups and "EVET" or "HAYIR"), bg = colors.lightGray,
+          fn = function() g.groups = not g.groups; ctl.dirty = true end }
+        items[#items + 1] = { label = "  Bos slot yoksa solo kur: " .. (g.solo and "EVET" or "HAYIR"), bg = colors.lightGray,
+          fn = function() g.solo = not g.solo; ctl.dirty = true end }
+        items[#items + 1] = { label = "  Solo rota uzunlugu: " .. g.length, bg = colors.lightGray, fn = function()
+          P.prompt("Solo rota uzunlugu", g.length, "number", function(v) g.length = math.floor(v); ctl.dirty = true end)
+        end }
+        items[#items + 1] = { label = "  Uretim limiti: " .. tostring(r.max or "?"), bg = colors.lightGray, fn = function()
+          P.prompt("En fazla kac turtle uretilsin", r.max or 4, "number", function(v) try(ctl.stationCmd(o, { max = v })) end)
+        end }
+      end
+      items[#items + 1] = { label = "Diger ayarlar karakol sunucusunun terminalinden yapilir.", fg = colors.gray }
       return items
     end
     return {

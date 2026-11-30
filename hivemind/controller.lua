@@ -16,6 +16,7 @@ local Sched = require("lib.sched")
 local Unit = require("lib.unit")
 local Swarm = require("lib.swarm")
 local Blocks = require("lib.blocks")
+local Outpost = require("lib.outpost")
 local Panel = require("lib.panel")
 local R3 = require("lib.render3d")
 
@@ -35,7 +36,8 @@ end
 function Ctl.save()
   local data = { units = {}, swarms = {}, members = {}, blocks = Blocks.export(), mapBounds = Map.bounds, outposts = {} }
   for n, o in pairs(Ctl.outposts) do
-    data.outposts[n] = { name = o.name, pos = o.pos, dir = o.dir, server = o.server, points = o.points }
+    data.outposts[n] = { name = o.name, pos = o.pos, dir = o.dir, server = o.server, points = o.points,
+      growth = o.growth, birth = o.birth, alloc = o.alloc }
   end
   for name, u in pairs(Ctl.units) do data.units[name] = u:serialize() end
   for name, sw in pairs(Ctl.swarms) do data.swarms[name] = sw:serialize() end
@@ -58,7 +60,8 @@ function Ctl.load()
   if data.blocks then Blocks.import(data.blocks) end
   if data.mapBounds then Map.bounds = data.mapBounds end
   for n, o in pairs(data.outposts or {}) do
-    Ctl.outposts[n] = { name = n, pos = o.pos, dir = o.dir or 0, server = o.server, points = o.points }
+    Ctl.outposts[n] = { name = n, pos = o.pos, dir = o.dir or 0, server = o.server, points = o.points,
+      growth = o.growth, birth = o.birth, alloc = o.alloc }
   end
   for id, m in pairs(data.members or {}) do
     Ctl.members[id] = { id = id, label = m.label, kind = m.kind, pos = m.pos, dir = m.dir, lastDone = 0 }
@@ -119,6 +122,10 @@ function Ctl.handle(id, msg)
     m.fuel, m.fuelItems, m.free, m.full = msg.fuel, msg.fuelItems, msg.free, msg.full
     m.state, m.ores, m.mined = msg.state, msg.ores, msg.mined
     m.lastSeen = U.now()
+    if not m.unit and type(m.label) == "string" and m.label:sub(1, 8) == "hm-born-" and not m.bornAt then
+      m.bornAt = m.label:sub(9)
+      Ctl.log("Yeni dogan turtle #" .. id .. " (karakol " .. m.bornAt .. ")")
+    end
     if msg.t == "hello" then
       net.send(id, { t = "role", swarm = m.unit, slot = m.slot })
       net.send(id, { t = "lists", entries = Blocks.export() })
@@ -438,6 +445,17 @@ function Ctl.onStation(id, msg)
   o.pos, o.dir, o.server = msg.dock, msg.dir or 0, id
   o.points = msg.points or {}
   o.status = msg.status
+  o.birth = msg.birth
+  if msg.repl then
+    local prev = o.repl and o.repl.built
+    o.repl = msg.repl
+    if prev and msg.repl.built and msg.repl.built > prev then
+      Ctl.log("Karakol " .. o.name .. " yeni bir turtle uretti (" .. msg.repl.built .. "/" .. tostring(msg.repl.max) .. ")")
+    end
+    if o.repl.err and o.repl.err ~= o.lastReplErr then Ctl.log("Karakol " .. o.name .. " cogalma hatasi: " .. o.repl.err) end
+    o.lastReplErr = o.repl.err
+    Ctl.syncGrowBlocks()
+  end
   o.lastSeen = U.now()
   if o.status and o.status.warn and o.status.warn ~= o.lastWarn then
     Ctl.log("Karakol " .. o.name .. " uyari: " .. o.status.warn)
@@ -454,6 +472,227 @@ function Ctl.attach(e, name)
   if Ctl.isSwarm(e) then for _, g in ipairs(e:groupList()) do g.outpost = name end end
   Ctl.dirty = true
   return true
+end
+
+---------------------------------------------------------------- cogalma / buyume
+local GROWTH_DEFAULTS = { enabled = false, groups = true, solo = true, length = 48, seq = 0 }
+
+function Ctl.growthOf(o)
+  o.growth = o.growth or {}
+  for k, v in pairs(GROWTH_DEFAULTS) do if o.growth[k] == nil then o.growth[k] = v end end
+  return o.growth
+end
+
+-- Cogalma icin miner'larin getirmesi gereken yigin malzemeler (kotali).
+-- Sadece bir karakol o malzemenin eksik oldugunu bildirince listeye eklenir, eksik kapaninca kalkar;
+-- boylece miner'lar gereksiz kirik tas tasimaz.
+local GROW_BLOCKS = {
+  cobblestone = { name = "cobblestone", keep = 32 },
+  sand = { name = "sand", keep = 32 },
+  ["#log"] = { name = "*_log", keep = 32 },
+}
+
+function Ctl.syncGrowBlocks()
+  local want = {}
+  for _, o in pairs(Ctl.outposts) do
+    if o.growth and o.growth.enabled and o.repl and o.repl.missing then
+      for k in pairs(o.repl.missing) do
+        local b = GROW_BLOCKS[k]
+        if b then want[b.name] = b end
+      end
+    end
+  end
+  local changed = false
+  for i = #Blocks.entries, 1, -1 do
+    local e = Blocks.entries[i]
+    if e.auto and not want[e.name] then table.remove(Blocks.entries, i); changed = true end
+  end
+  for name, b in pairs(want) do
+    if not Blocks.get(name) then Blocks.add(name, "good", nil, nil, b.keep, true); changed = true end
+  end
+  if changed then
+    Blocks.rebuild()
+    Ctl.pushLists()
+    local names = {}
+    for n in pairs(want) do names[#names + 1] = n end
+    Ctl.log("Cogalma malzeme listesi: " .. (#names > 0 and table.concat(names, ", ") or "(bos)"))
+  end
+end
+
+function Ctl.setGrowth(o, on)
+  local g = Ctl.growthOf(o)
+  g.enabled = on and true or false
+  Ctl.syncGrowBlocks()
+  if o.server then net.send(o.server, { t = "station_cmd", name = o.name, repl = g.enabled }) end
+  Ctl.log("Karakol " .. o.name .. " cogalma " .. (g.enabled and "ACIK" or "KAPALI"))
+  Ctl.dirty = true
+  return true
+end
+
+function Ctl.stationCmd(o, fields)
+  if not o.server then return false, "bu karakolun sunucusu yok" end
+  fields.t, fields.name = "station_cmd", o.name
+  net.send(o.server, fields)
+  return true
+end
+
+-- Karakolda bir birime (ya da yedek bloguna) kalici park blogu ayir: 0, 10, 20, ...
+function Ctl.outpostBase(o, name)
+  o.alloc = o.alloc or {}
+  if o.alloc[name] then return o.alloc[name] end
+  local used = {}
+  for n, b in pairs(o.alloc) do
+    if Ctl.units[n] or n:sub(1, 2) == "__" then used[b] = true else o.alloc[n] = nil end
+  end
+  local b = 0
+  while used[b] do b = b + Outpost.PER_UNIT end
+  o.alloc[name] = b
+  Ctl.dirty = true
+  return b
+end
+
+local function attachedUnits(o)
+  local r = {}
+  for _, u in pairs(Ctl.units) do
+    local sw = u.parent and Ctl.swarms[u.parent]
+    if u.outpost == o.name or (sw and sw.outpost == o.name) then r[#r + 1] = u end
+  end
+  return r
+end
+
+local function reserveOf(o)
+  local r = {}
+  for _, m in pairs(Ctl.members) do
+    if m.bornAt == o.name and not m.unit and m.reserveIdx and U.online(m) then r[#r + 1] = m end
+  end
+  table.sort(r, function(a, b) return a.id < b.id end)
+  return r
+end
+
+-- Birim karakola dondugunde bos miner slotlarini yedekteki yeni turtle'larla doldur
+function Ctl.fillFromReserve(u, o)
+  if u.kind ~= "group" then return 0 end
+  local res = reserveOf(o)
+  local n = 0
+  for _, slot in ipairs(Unit.MINERS) do
+    if not u.slots[slot] and #res > 0 then
+      local m = table.remove(res, 1)
+      Ctl.assign(u, slot, m)
+      m.bornAt, m.reserveIdx = nil, nil
+      n = n + 1
+    end
+  end
+  if n > 0 then Ctl.log("[" .. u.name .. "] karakoldaki " .. n .. " yeni turtle gruba katildi") end
+  return n
+end
+
+local function waitCmd(m, id, timeout)
+  local deadline = U.now() + timeout
+  while U.now() < deadline do
+    if (m.lastDone or 0) >= id then return m.lastOk ~= false end
+    os.sleep(0.2)
+  end
+  return false
+end
+
+-- Yeni dogani dogum hucresinden karakolun yedek park yerine gotur
+local function parkNewborn(o, m)
+  local used = {}
+  for _, r in pairs(Ctl.members) do if r.bornAt == o.name and r.reserveIdx then used[r.reserveIdx] = true end end
+  local i = 1
+  while used[i] do i = i + 1 end
+  local k = Ctl.outpostBase(o, "__yedek" .. math.ceil(i / Outpost.PER_UNIT)) + ((i - 1) % Outpost.PER_UNIT) + 1
+  local j = Outpost.laneIndex(o, m.pos)
+  if not j then
+    Ctl.log("Yeni turtle #" .. m.id .. " seride bitisik degil, yerinde bekliyor")
+    m.reserveIdx = -1
+    return
+  end
+  local owner = "dogum:" .. m.id
+  local t0 = U.now()
+  while o.lockedBy and o.lockedBy ~= owner and U.now() - (o.lockedAt or 0) < 600 do
+    if U.now() - t0 > 600 then return end
+    os.sleep(0.5)
+  end
+  o.lockedBy, o.lockedAt = owner, U.now()
+  local target = Outpost.park(o, k)
+  local id = Ctl.command(m, "goto", { pos = target, path = Outpost.route(o, { pos = m.pos, j = j }, { pos = target, j = k }), face = o.dir })
+  local ok = waitCmd(m, id, 300)
+  if o.lockedBy == owner then o.lockedBy = nil end
+  if ok and U.eq(m.pos, target) then
+    m.reserveIdx = i
+    Ctl.log("Yeni turtle #" .. m.id .. " karakol " .. o.name .. " yedeginde (park " .. k .. ")")
+  else
+    Ctl.log("Yeni turtle #" .. m.id .. " yedek park yerine gidemedi: " .. tostring(m.lastWhy))
+  end
+end
+
+local function nextSoloRoute(o)
+  local g = Ctl.growthOf(o)
+  g.seq = (g.seq or 0) + 1
+  local k = g.seq - 1
+  local dir = (o.dir + 2 + k) % 4                 -- park sirasinin tersinden baslayip doner
+  local level = math.floor(k / 4)
+  local h = U.DIRS[dir]
+  Ctl.dirty = true
+  return { x = o.pos.x + h.x * 6, y = o.pos.y - 6 - 3 * level, z = o.pos.z + h.z * 6 }, dir
+end
+
+local function launchSolo(o, u)
+  local origin, dir = nextSoloRoute(o)
+  u.origin, u.heading = origin, dir
+  u.cfg.length = Ctl.growthOf(o).length
+  u.resumeS = nil
+  u.autoStart = true
+  u:setState("deploying", "Karakol buyumesi: yeni rota " .. U.key(origin) .. " " .. U.dirName(dir))
+end
+
+local function growTick()
+  -- 1) yeni doganlari yedege park et
+  for _, m in pairs(Ctl.members) do
+    if m.bornAt and not m.unit and not m.reserveIdx and U.online(m) and m.pos then
+      local o = Ctl.outposts[m.bornAt]
+      if o then parkNewborn(o, m) end
+    end
+  end
+  -- 2) karakol bazinda dagit
+  for _, o in pairs(Ctl.outposts) do
+    local g = o.growth
+    if g and g.enabled then
+      local needGroups = false
+      if g.groups then
+        for _, u in ipairs(attachedUnits(o)) do
+          if u.kind == "group" then
+            for _, slot in ipairs(Unit.MINERS) do if not u.slots[slot] then needGroups = true end end
+          end
+        end
+      end
+      if not needGroups and g.solo then
+        for _, m in ipairs(reserveOf(o)) do
+          local u = Ctl.newUnit(autoName(o.name .. "-solo"), "solo")
+          if u then
+            Ctl.assign(u, "leader", m)
+            m.bornAt, m.reserveIdx = nil, nil
+            u.outpost, u.grown = o.name, true
+            Ctl.log("Karakol " .. o.name .. ": yeni turtle #" .. m.id .. " ile solo " .. u.name .. " kuruldu")
+            launchSolo(o, u)
+          end
+        end
+      end
+      -- 3) isini bitirip park eden buyume solo'larini yeni rotaya gonder
+      for _, u in pairs(Ctl.units) do
+        if u.grown and u.outpost == o.name and u.state == "parked" then launchSolo(o, u) end
+      end
+    end
+  end
+end
+
+function Ctl.growTask()
+  while true do
+    local ok, err = pcall(growTick)
+    if not ok then Ctl.log("Buyume hatasi: " .. tostring(err)) end
+    os.sleep(3)
+  end
 end
 
 ---------------------------------------------------------------- blok listeleri
@@ -530,6 +769,8 @@ block add <ad> [focus|good] [simge] [renk]
 block del|move|sym|color <ad> [deger]
   (* joker: "*iron_ore", modlu: "create:zinc_ore")
 outposts                 karakollari listele
+grow <karakol> on|off    kendi kendine cogalma
+  grow <k> groups|solo on|off, length <n>, max <n>
 outpost add <ad> <x> <y> <z> [yon]  (dock; alti: bosaltma
   sandigi, ustu: yakit sandigi; yon: park sirasi)
 outpost move|dir|del <ad> ...
@@ -698,6 +939,46 @@ CMDS.outpost = function(a)
   else error("outpost add|move|dir|del", 0) end
   if not ok then error(err, 0) end
   print("Tamam")
+end
+
+CMDS.grow = function(a)
+  local o = Ctl.outposts[a[1] or ""]
+  if not o then error("karakol yok: " .. tostring(a[1]), 0) end
+  local g = Ctl.growthOf(o)
+  local sub, v = a[2], a[3]
+  if sub == "on" or sub == "off" then
+    Ctl.setGrowth(o, sub == "on")
+  elseif sub == "groups" or sub == "solo" then
+    if v ~= "on" and v ~= "off" then error("grow <karakol> " .. sub .. " on|off", 0) end
+    g[sub] = (v == "on")
+    Ctl.dirty = true
+  elseif sub == "length" then
+    if not tonumber(v) then error("grow <karakol> length <n>", 0) end
+    g.length = math.floor(tonumber(v))
+    Ctl.dirty = true
+  elseif sub == "max" or sub == "modem" then
+    local ok, err = Ctl.stationCmd(o, { [sub] = v })
+    if not ok then error(err, 0) end
+  elseif sub == "reset" then
+    local ok, err = Ctl.stationCmd(o, { resetBuilt = true })
+    if not ok then error(err, 0) end
+  elseif sub ~= nil then
+    error("grow <karakol> [on|off | groups on|off | solo on|off | length <n> | max <n> | modem ender|wireless | reset]", 0)
+  end
+  local r = o.repl or {}
+  print(("Cogalma: %s  gruplara: %s  solo: %s  solo rota: %d"):format(g.enabled and "ACIK" or "KAPALI",
+    g.groups and "evet" or "hayir", g.solo and "evet" or "hayir", g.length))
+  if o.server then
+    print(("Sunucu: %s  uretilen %s/%s  modem %s"):format(tostring(r.state), tostring(r.built), tostring(r.max), tostring(r.modem)))
+    local m = {}
+    for k, n in pairs(r.missing or {}) do m[#m + 1] = k .. "=" .. n end
+    if #m > 0 then print("Eksik: " .. table.concat(m, " ")) end
+    if r.err then printError("Son hata: " .. r.err) end
+  else
+    print("Bu karakolun sunucusu yok; uretim icin station.lua gerekli.")
+  end
+  local res = reserveOf(o)
+  if #res > 0 then print("Yedekte bekleyen yeni turtle: " .. #res) end
 end
 
 CMDS.attach = function(a)
@@ -928,6 +1209,7 @@ Sched.spawn(receiverTask, "net")
 Sched.spawn(saverTask, "save")
 Sched.spawn(function() Panel.run(Ctl) end, "panel")
 Sched.spawn(shellTask, "shell")
+Sched.spawn(Ctl.growTask, "grow")
 for name, u in pairs(Ctl.units) do
   Sched.spawn(function() u:run() end, "unit:" .. name)
 end

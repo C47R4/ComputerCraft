@@ -186,6 +186,15 @@ local function afterDig(block)
   elseif bc == "good" or ic == "good" then cls = "good"
   elseif ic == "fuel" or ic == "keep" then cls = ic
   else cls = "junk" end
+  -- kotali esya (ornegin kirik tas en fazla 64): fazlasi atilir
+  if cls == "good" then
+    local keep = Blocks.keepOf(d.name)
+    if keep then
+      local total = 0
+      for i = 1, 16 do if Inv.name[i] == d.name then total = total + (Inv.count[i] or 0) end end
+      if total > keep then cls = "junk" end
+    end
+  end
   if cls == "junk" then
     dropSlot(w)
     A.dropped = A.dropped + d.count
@@ -206,10 +215,20 @@ end
 -- Periyodik envanter kontrolu
 local function inventoryCheck()
   Inv.scan()
+  local kept = {}
   for i = 1, 16 do
-    if Inv.name[i] and classify(Inv.name[i]) == "junk" then
-      A.dropped = A.dropped + Inv.count[i]
-      dropSlot(i)
+    local n = Inv.name[i]
+    if n then
+      local c = classify(n)
+      local keep = (c == "good") and Blocks.keepOf(n) or nil
+      if keep then
+        kept[n] = (kept[n] or 0) + Inv.count[i]
+        if kept[n] > keep then c = "junk" end
+      end
+      if c == "junk" then
+        A.dropped = A.dropped + Inv.count[i]
+        dropSlot(i)
+      end
     end
   end
   if Inv.empties() == 0 then
@@ -567,7 +586,7 @@ local function receiver()
   while true do
     local id, msg = net.receive()
     if type(msg) == "table" then
-      if msg.t == "hello_req" then
+      if msg.t == "hello_req" and not msg.station then
         A.controller = id
         send(status("hello"))
       elseif id == A.controller then

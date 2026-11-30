@@ -78,6 +78,12 @@ end
 
 function B.isFocus(name) return name ~= nil and B.classOf(name) == "focus" end
 
+-- Esyanin tasima kotasi (good listesindeki girdinin `keep` alani). Yoksa nil = sinirsiz.
+function B.keepOf(item)
+  local e = B.find(item)
+  return e and e.list == "good" and e.keep or nil
+end
+
 function B.dropOf(block)
   block = B.norm(block)
   return B.learned[block] or BUILTIN[block] or block
@@ -118,7 +124,7 @@ function B.get(name)
   return nil
 end
 
-function B.add(name, list, sym, color)
+function B.add(name, list, sym, color, keep, auto)
   name = B.norm(name)
   if name == "" then return nil, "blok adi bos" end
   if list ~= "focus" and list ~= "good" then return nil, "liste: focus veya good" end
@@ -127,8 +133,9 @@ function B.add(name, list, sym, color)
     e.list = list
     if sym then e.sym = sym end
     if color then e.color = color end
+    if keep ~= nil then e.keep = keep end
   else
-    e = { name = name, list = list, sym = sym or B.DEFAULT_SYM, color = color or B.DEFAULT_COLOR }
+    e = { name = name, list = list, sym = sym or B.DEFAULT_SYM, color = color or B.DEFAULT_COLOR, keep = keep, auto = auto }
     B.entries[#B.entries + 1] = e
   end
   B.rebuild()
@@ -161,7 +168,7 @@ end
 
 function B.export()
   local r = {}
-  for i, e in ipairs(B.entries) do r[i] = { name = e.name, list = e.list, sym = e.sym, color = e.color } end
+  for i, e in ipairs(B.entries) do r[i] = { name = e.name, list = e.list, sym = e.sym, color = e.color, keep = e.keep, auto = e.auto } end
   return r
 end
 
@@ -170,7 +177,8 @@ function B.import(list)
   B.entries = {}
   for _, e in ipairs(list) do
     if e.name and (e.list == "focus" or e.list == "good") then
-      B.entries[#B.entries + 1] = { name = B.norm(e.name), list = e.list, sym = e.sym or B.DEFAULT_SYM, color = e.color or B.DEFAULT_COLOR }
+      B.entries[#B.entries + 1] = { name = B.norm(e.name), list = e.list, sym = e.sym or B.DEFAULT_SYM,
+        color = e.color or B.DEFAULT_COLOR, keep = e.keep, auto = e.auto }
     end
   end
   B.rebuild()

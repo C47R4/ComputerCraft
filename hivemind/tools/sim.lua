@@ -6,6 +6,7 @@ local MAXTIME = tonumber(arg[3] or "1500")
 os.execute("rm -rf " .. SIMDIR .. " && mkdir -p " .. SIMDIR)
 
 local NOW = 0          -- virtual seconds
+local Recipes = dofile(SRC .. "/lib/recipes.lua")
 local computers = {}
 local delayed = {}     -- {t=, cid=, ev={}}
 local function later(dt, cid, ev) delayed[#delayed + 1] = { t = NOW + dt, cid = cid, ev = ev } end
@@ -58,21 +59,43 @@ local WIRED = {
   ["minecraft:chest_4"] = chestAt(31, 50, -8),
 }
 for i = 1, 20 do World.inv[WIRED["minecraft:chest_2"]][i] = { name = "minecraft:coal", count = 64 } end
--- sandiga esya ekle (birlestir, 27 slot); eklenen miktari dondur
-local function invInsert(chest, name, n)
-  local moved = 0
-  for i = 1, 27 do
+-- sandiga esya ekle (birlestir); eklenen miktari dondur
+local function maxStack(name) if name:find("turtle_normal") or name:find("_pickaxe") then return 1 end return 64 end
+World.invSize = {}
+local function invInsert(chest, name, n, toSlot, nbt, size)
+  size = size or 27
+  local ms, moved = maxStack(name), 0
+  local function put(i)
     local st = chest[i]
-    if st and st.name == name and st.count < 64 then
-      local a = math.min(64 - st.count, n - moved); st.count = st.count + a; moved = moved + a
-    end
-    if moved >= n then return moved end
+    local a
+    if not st then a = math.min(ms, n - moved); chest[i] = { name = name, count = a, nbt = nbt }
+    elseif st.name == name and st.nbt == nbt and st.count < ms then a = math.min(ms - st.count, n - moved); st.count = st.count + a
+    else return end
+    moved = moved + a
   end
-  for i = 1, 27 do
-    if not chest[i] then local a = math.min(64, n - moved); chest[i] = { name = name, count = a }; moved = moved + a end
-    if moved >= n then return moved end
-  end
+  if toSlot then if toSlot <= size then put(toSlot) end return moved end
+  for i = 1, size do if chest[i] then put(i) end if moved >= n then return moved end end
+  for i = 1, size do if not chest[i] then put(i) end if moved >= n then return moved end end
   return moved
+end
+-- uretim/cogalma icin ek envanterler
+WIRED["minecraft:chest_5"] = chestAt(23, 61, 0)   -- uretim giris (crafter'in onu)
+WIRED["minecraft:chest_6"] = chestAt(23, 62, 1)   -- uretim cikis (crafter'in ustu)
+WIRED["minecraft:chest_7"] = chestAt(32, 50, -8)  -- atolye
+WIRED["minecraft:furnace_0"] = chestAt(33, 50, -8); World.invSize[WIRED["minecraft:furnace_0"]] = 3
+WIRED["minecraft:furnace_1"] = chestAt(34, 50, -8); World.invSize[WIRED["minecraft:furnace_1"]] = 3
+World.furnaces = { WIRED["minecraft:furnace_0"], WIRED["minecraft:furnace_1"] }
+-- disket surucusu: dogum hucresinin (23,60,1) kuzeyinde
+World.drives = {}
+World.set(23, 60, 0, "computercraft:disk_drive")
+World.drives[K(23, 60, 0)] = { dir = SIMDIR .. "/disk0" }
+os.execute("mkdir -p " .. SIMDIR .. "/disk0")
+-- genel depoda dis dunyadan gelen ve onceden toplanmis malzemeler
+do
+  local st = World.inv[WIRED["minecraft:chest_3"]]
+  local seed = { { "minecraft:ender_eye", 3 }, { "minecraft:oak_log", 9 }, { "minecraft:sand", 12 }, { "minecraft:raw_iron", 21 },
+    { "minecraft:raw_gold", 24 }, { "minecraft:diamond", 9 }, { "minecraft:redstone", 3 }, { "minecraft:cobblestone", 64 } }
+  for _, it in ipairs(seed) do invInsert(st, it[1], it[2]) end
 end
 local function occupied(x, y, z)
   for _, c in pairs(computers) do
@@ -179,12 +202,30 @@ local function makeComputer(opts)
   env.sleep = cos.sleep
 
   -- fs (real dir)
-  local function rp(p) return c.files .. "/" .. p:gsub("^/", "") end
+  c.mounts = opts.mounts or {}
+  local function rp(p)
+    p = p:gsub("^/", "")
+    local top, rest = p:match("^([^/]+)/?(.*)$")
+    if top and c.mounts[top] then return c.mounts[top] .. "/" .. rest end
+    return c.files .. "/" .. p
+  end
+  c.rp = rp
   local fsapi = {}
   fsapi.exists = function(p) local f = io.open(rp(p), "r"); if f then f:close(); return true end; return os.execute("test -e '" .. rp(p) .. "'") == true end
   fsapi.makeDir = function(p) os.execute("mkdir -p '" .. rp(p) .. "'") end
   fsapi.delete = function(p) os.execute("rm -rf '" .. rp(p) .. "'") end
-  fsapi.combine = function(a, b) return (a .. "/" .. b):gsub("//", "/") end
+  fsapi.combine = function(a, b) local r = (a .. "/" .. b):gsub("//", "/"):gsub("^/", ""); return r end
+  fsapi.isDir = function(p) return os.execute("test -d '" .. rp(p) .. "'") == true end
+  fsapi.list = function(p)
+    local h = io.popen("ls -A '" .. rp(p) .. "' 2>/dev/null")
+    local r = {}
+    for l in h:lines() do r[#r + 1] = l end
+    h:close()
+    return r
+  end
+  fsapi.copy = function(a, b)
+    os.execute("mkdir -p \"$(dirname '" .. rp(b) .. "')\" && cp -r '" .. rp(a) .. "' '" .. rp(b) .. "'")
+  end
   fsapi.getDir = function(p) return p:match("^(.*)/[^/]*$") or "" end
   fsapi.open = function(p, mode)
     if mode == "w" or mode == "a" then os.execute("mkdir -p '" .. rp(fsapi.getDir(p)) .. "'") end
@@ -220,23 +261,26 @@ local function makeComputer(opts)
     if opts.monitor then sides.left = "monitor" end
   end
   local wired = opts.wired or {}
+  local drives = opts.drives or {}
   local function invObj(key)
     local chest = World.inv[key]
+    local size = World.invSize[key] or 27
     return {
-      size = function() return 27 end,
-      list = function() local r = {} for i = 1, 27 do if chest[i] then r[i] = { name = chest[i].name, count = chest[i].count } end end return r end,
+      size = function() return size end,
+      list = function() local r = {} for i = 1, size do if chest[i] then r[i] = { name = chest[i].name, count = chest[i].count, nbt = chest[i].nbt } end end return r end,
       getItemDetail = function(i) local st = chest[i]; return st and { name = st.name, count = st.count } end,
-      pushItems = function(to, slot, limit)
+      pushItems = function(to, slot, limit, toSlot)
         local st = chest[slot]
         if not st or not wired[to] then return 0 end
-        local n = invInsert(World.inv[wired[to]], st.name, math.min(limit or st.count, st.count))
+        local tk = wired[to]
+        local n = invInsert(World.inv[tk], st.name, math.min(limit or st.count, st.count), toSlot, st.nbt, World.invSize[tk])
         st.count = st.count - n
         if st.count == 0 then chest[slot] = nil end
         return n
       end,
     }
   end
-  periph.getNames = function() local r = {} for s in pairs(sides) do r[#r + 1] = s end for n in pairs(wired) do r[#r + 1] = n end return r end
+  periph.getNames = function() local r = {} for s in pairs(sides) do r[#r + 1] = s end for n in pairs(wired) do r[#r + 1] = n end for n in pairs(drives) do r[#r + 1] = n end return r end
   periph.getType = function(s)
     if c.turtle and (s == "top" or s == "bottom" or s == "front") then
       local x, y, z = c.pos.x, c.pos.y, c.pos.z
@@ -244,12 +288,17 @@ local function makeComputer(opts)
       else local v = ({ [0] = { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } })[c.dir]; x, z = x + v[1], z + v[2] end
       if World.inv[K(x, y, z)] then return "minecraft:chest", "inventory" end
     end
-    if wired[s] then return "minecraft:chest", "inventory" end
+    if wired[s] then
+      if World.invSize[wired[s]] == 3 then return "minecraft:furnace", "inventory" end
+      return "minecraft:chest", "inventory"
+    end
+    if drives[s] then return "drive" end
     return sides[s]
   end
-  periph.hasType = function(s, t) return periph.getType(s) == t end
+  periph.hasType = function(s, t) local a, b = periph.getType(s); return a == t or b == t end
   periph.wrap = function(s)
     if wired[s] then return invObj(wired[s]) end
+    if drives[s] then return { getMountPath = function() return "disk" end, isDiskPresent = function() return true end } end
     if sides[s] == "modem" then return { isWireless = function() return true end } end
     if sides[s] == "monitor" then return monitor end
   end
@@ -257,6 +306,18 @@ local function makeComputer(opts)
   periph.find = function(t, filt)
     for s, tt in pairs(sides) do if tt == t then local p = periph.wrap(s); if not filt or filt(s, p) then return p end end end
     return nil
+  end
+  periph.call = function(side, method, ...)
+    if c.turtle and (side == "bottom" or side == "top" or side == "front") and method == "turnOn" then
+      local x, y, z = c.pos.x, c.pos.y + (side == "top" and 1 or side == "bottom" and -1 or 0), c.pos.z
+      local o = occupied(x, y, z)
+      if not o then error("No peripheral attached", 0) end
+      if o.off then BOOT(o) end
+      return true
+    end
+    local p = periph.wrap(side)
+    if not p or not p[method] then error("No such method " .. tostring(method), 0) end
+    return p[method](...)
   end
   env.peripheral = periph
 
@@ -342,12 +403,13 @@ local function makeComputer(opts)
       return true
     end
     -- CC:Tweaked gibi: secili slottan baslayip sarmal sekilde yerlestir
-    local function addItem(name, n)
+    local function addItem(name, n, nbt)
+      local ms = maxStack(name)
       for k = 0, 15 do
         local i = (c.sel - 1 + k) % 16 + 1
         local it = c.inv[i]
-        if not it then c.inv[i] = { name = name, count = math.min(n, 64) }; n = n - math.min(n, 64)
-        elseif it.name == name and it.count < 64 then local add = math.min(n, 64 - it.count); it.count = it.count + add; n = n - add end
+        if not it then c.inv[i] = { name = name, count = math.min(n, ms), nbt = nbt }; n = n - math.min(n, ms)
+        elseif it.name == name and it.nbt == nbt and it.count < ms then local add = math.min(n, ms - it.count); it.count = it.count + add; n = n - add end
         if n == 0 then return true end
       end
       World.lostItems = (World.lostItems or 0) + n
@@ -419,9 +481,9 @@ local function makeComputer(opts)
       local x, y, z = front(m)
       local o = occupied(x, y, z)
       local chest = World.inv[K(x, y, z)]
-      if o then o.addItem(it.name, n)
+      if o then o.addItem(it.name, n, it.nbt)
       elseif chest then
-        n = invInsert(chest, it.name, n)
+        n = invInsert(chest, it.name, n, nil, it.nbt, World.invSize[K(x, y, z)])
         World.deposited = World.deposited or {}
         World.deposited[it.name] = (World.deposited[it.name] or 0) + n
         it.count = it.count - n
@@ -441,7 +503,7 @@ local function makeComputer(opts)
       for i, st in pairs(chest) do
         if st and st.count > 0 then
           local take = math.min(n or 64, st.count)
-          if not addItem(st.name, take) then return false end
+          if not addItem(st.name, take, st.nbt) then return false end
           st.count = st.count - take
           if st.count == 0 then chest[i] = nil end
           return true
@@ -456,6 +518,55 @@ local function makeComputer(opts)
     T.dropUp = function(n) return drop("u", n) end
     T.dropDown = function(n) return drop("d", n) end
     T.placeUp = function() return false end
+    T.place = function() return false end
+    T.placeDown = function()
+      wait()
+      local it = c.inv[c.sel]
+      if not it or it.name ~= "computercraft:turtle_normal" then return false, "Cannot place" end
+      local x, y, z = c.pos.x, c.pos.y - 1, c.pos.z
+      if not PASS[World.get(x, y, z)] or occupied(x, y, z) then return false, "Cannot place" end
+      it.count = it.count - 1
+      if it.count == 0 then c.inv[c.sel] = nil end
+      local nb = makeComputer({ turtle = true, kind = "miner", pos = { x = x, y = y, z = z }, dir = c.dir, fuel = 0, off = true, verbose = true })
+      World.born = (World.born or 0) + 1
+      print(string.format("[%7.2f] DOGUM: yeni turtle #%d (%d,%d,%d), upgrade=%s", NOW, nb.id, x, y, z, tostring(it.nbt)))
+      table.insert(tlist, nb)
+      return true
+    end
+    T.craft = function(limit)
+      wait()
+      if c.kind ~= "crafter" then return false, "No crafting table" end
+      for _, i in ipairs({ 4, 8, 12, 13, 14, 15, 16 }) do if c.inv[i] then return false, "Non-grid item" end end
+      local cells = {}
+      for k = 1, 9 do cells[k] = c.inv[Recipes.GRID_SLOT[k]] end
+      local cands = {}
+      for name, r in pairs(Recipes.RECIPES) do cands[#cands + 1] = { out = name, r = r } end
+      cands[#cands + 1] = { out = "computercraft:turtle_normal", r = Recipes.finalRecipe("ender"), nbt = "pickaxe+ender" }
+      cands[#cands + 1] = { out = "computercraft:turtle_normal", r = Recipes.finalRecipe("wireless"), nbt = "pickaxe+wireless" }
+      for _, cd in ipairs(cands) do
+        local ok = true
+        for k = 1, 9 do
+          local g, it = cd.r.grid[k], cells[k]
+          if (g == nil) ~= (it == nil) or (g and not Recipes.matches(g, it.name)) then ok = false; break end
+          if g and maxStack(it.name) == 1 and it.nbt then ok = false; break end
+        end
+        if ok then
+          local times = limit or 64
+          for k = 1, 9 do if cells[k] then times = math.min(times, cells[k].count) end end
+          local out = cd.out
+          if out == "#planks" then out = cells[1].name:gsub("_log$", "_planks") end
+          for k = 1, 9 do
+            local it = cells[k]
+            if it then it.count = it.count - times; if it.count == 0 then c.inv[Recipes.GRID_SLOT[k]] = nil end end
+          end
+          addItem(out, cd.r.n * times, cd.nbt)
+          World.crafted = World.crafted or {}
+          World.crafted[out] = (World.crafted[out] or 0) + cd.r.n * times
+          return true
+        end
+      end
+      return false, "No matching recipes"
+    end
     T.transferTo = function(slot, n)
       local it = c.inv[c.sel]
       if not it or slot == c.sel then return false end
@@ -485,12 +596,51 @@ local function makeComputer(opts)
   end
   env.dofile = function(p) local f = assert(loadfile(rp(p), "t", env)); return f() end
 
-  local mainF = assert(loadfile(SRC .. "/" .. opts.program, "t", env))
-  c.co = coroutine.create(function() return mainF() end)
-  c.filter = nil
-  table.insert(c.events, { n = 0 })
+  local running = {}
+  env.shell = {
+    run = function(path, ...)
+      local f = assert(loadfile(rp(path), "t", env))
+      running[#running + 1] = path:gsub("^/", "")
+      local r = table.pack(pcall(f, ...))
+      running[#running] = nil
+      if not r[1] then error(r[2], 0) end
+      return true
+    end,
+    getRunningProgram = function() return running[#running] or "" end,
+  }
   c.env = env
+  c.boot = function(realPath, args, relName)
+    local mainF = assert(loadfile(realPath, "t", env))
+    running[1] = relName or "startup.lua"
+    c.co = coroutine.create(function() return mainF(table.unpack(args or {})) end)
+    c.filter = nil
+    c.off = false
+    table.insert(c.events, { n = 0 })
+  end
+  if opts.off then
+    c.off = true
+  else
+    c.boot(SRC .. "/" .. opts.program, opts.args, opts.program)
+  end
   return c
+end
+
+-- kapali bir turtle'i ac: bitisik disket surucusunde startup.lua varsa onu, yoksa kendi startup'ini calistir
+function BOOT(c)
+  local nb = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } }
+  for _, d in ipairs(nb) do
+    local dr = World.drives[K(c.pos.x + d[1], c.pos.y + d[2], c.pos.z + d[3])]
+    if dr then
+      local f = io.open(dr.dir .. "/startup.lua", "r")
+      if f then
+        f:close()
+        c.mounts.disk = dr.dir
+        print(string.format("[%7.2f] #%d diskten aciliyor", NOW, c.id))
+        return c.boot(dr.dir .. "/startup.lua", {}, "disk/startup.lua")
+      end
+    end
+  end
+  return c.boot(c.rp("startup.lua"), {}, "startup.lua")
 end
 
 ------------------------------------------------------------ setup
@@ -498,7 +648,7 @@ local script = {
   { 1, "block add *granite good" },
   { 4, "outposts" },
   -- solo: tek miner kendi tunelini kazar
-  { 5, "solo kazmaci 3" },
+  { 5, "solo kazmaci 4" },
   { 5.5, "set kazmaci origin 14 43 -2" },
   { 6, "set kazmaci heading north" },
   { 6.5, "set kazmaci length 40" },
@@ -508,6 +658,7 @@ local script = {
   -- suru: kalan turtle'lar 2 gruba bolunur, ust uste ilerler
   { 8, "autoswarm alpha 2" },
   { 8.5, "attach alpha base" },
+  { 12, "grow base on" },
   { 9, "set alpha origin 6 39 -2" },
   { 9.5, "set alpha heading north" },
   { 10, "set alpha length 60" },
@@ -528,15 +679,27 @@ touchSeq(14, { "#alpha", "AYAR", "Rota uzunlugu", "TEMIZLE", "7", "0", "TAMAM", 
 touchSeq(150, { "3D", ">>", "UST", "YAKIN", "UZAK", ">", "^", "XRAY", "DETAY", "LIDER", "MERKEZ",
   "MOD:ORBIT", "ILERI", "BAK^", "MOD:YURU", "KAPAT" })
 local ctl = makeComputer({ program = "controller.lua", label = "ctl", script = script, monitor = true, verbose = true })
-local station = makeComputer({ program = "station.lua", label = "karakol", wired = WIRED, verbose = true, script = {
+local station = makeComputer({ program = "station.lua", label = "karakol", wired = WIRED, verbose = true,
+  drives = { drive_0 = K(23, 60, 0) }, mounts = { disk = SIMDIR .. "/disk0" }, script = {
   { 0.5, "name base" }, { 0.7, "dock 20 60 2" }, { 0.9, "dir east" },
   { 1.1, "point add deposit 21 60 1 down minecraft:chest_1" },
   { 1.3, "point add fuel 22 60 1 up minecraft:chest_2" },
   { 1.5, "point add fuel 20 61 2 up minecraft:chest_3" },  -- dock bitisigi: reddedilmeli
-  { 1.7, "chests" },
+  { 1.7, "role minecraft:chest_7 workshop" },
+  { 1.8, "crafter in minecraft:chest_5" }, { 1.9, "crafter out minecraft:chest_6" },
+  { 2.0, "drive drive_0" }, { 2.1, "birth 23 60 1" },
+  { 2.2, "repl max 3" },
+  { 2.4, "chests" },
+  { 300, "repl status" },
   { 600, "status" },
 } })
-local tlist = {}
+-- karakol bilgisayarina turtle dosyalari (install.lua station bunu yapar)
+for _, f in ipairs({ "agent.lua", "lib/util.lua", "lib/config.lua", "lib/net.lua", "lib/blocks.lua", "lib/nav.lua" }) do
+  os.execute("mkdir -p '" .. station.files .. "/hivemind/lib' && cp '" .. SRC .. "/" .. f .. "' '" .. station.files .. "/hivemind/" .. f .. "'")
+end
+tlist = {}
+local crafterC = makeComputer({ program = "crafter.lua", args = { "base" }, turtle = true, kind = "crafter",
+  pos = { x = 23, y = 61, z = 1 }, dir = 0, fuel = 100, label = "crafter", verbose = true })
 for i = 0, 9 do
   tlist[#tlist + 1] = makeComputer({ program = "agent.lua", turtle = true, kind = "miner", pos = { x = i * 2 - 4, y = 60, z = 1 }, dir = 0, fuel = 3000,
     items = { [1] = { "minecraft:coal", 32 } } })
@@ -586,7 +749,26 @@ local function doTouch(label)
 end
 local lastReport = 0
 while NOW < MAXTIME do
-  for _, c in pairs(computers) do runComputer(c) end
+  local snap = {}
+  for _, c in pairs(computers) do snap[#snap + 1] = c end
+  for _, c in ipairs(snap) do if not c.off then runComputer(c) end end
+  -- firinlar: 2 saniyede bir esya, 8 esyada bir komur
+  if NOW - (World.lastFurnace or 0) >= 2 then
+    World.lastFurnace = NOW
+    for _, fk in ipairs(World.furnaces or {}) do
+      local f = World.inv[fk]
+      local inp, fuel = f[1], f[2]
+      local out = inp and Recipes.SMELT_INPUT[inp.name]
+      if out and (fuel and fuel.count > 0 or (World.burn or {})[fk]) and (not f[3] or (f[3].name == out and f[3].count < 64)) then
+        World.burn = World.burn or {}
+        if not World.burn[fk] or World.burn[fk] <= 0 then fuel.count = fuel.count - 1; if fuel.count == 0 then f[2] = nil end; World.burn[fk] = 8 end
+        World.burn[fk] = World.burn[fk] - 1
+        inp.count = inp.count - 1; if inp.count == 0 then f[1] = nil end
+        if f[3] then f[3].count = f[3].count + 1 else f[3] = { name = out, count = 1 } end
+        World.smelted = (World.smelted or 0) + 1
+      end
+    end
+  end
   while TOUCHES[1] and TOUCHES[1][1] <= NOW do
     doTouch(table.remove(TOUCHES, 1)[2])
     runComputer(ctl)
@@ -651,6 +833,9 @@ end
 -- summary
 local remaining = 0
 for _ in pairs(oreCells) do remaining = remaining + 1 end
+local cr = {}
+for n, k in pairs(World.crafted or {}) do cr[#cr + 1] = n:gsub("minecraft:", ""):gsub("computercraft:", "cc:") .. "=" .. k end
+print("uretilen:", table.concat(cr, " "), " eritilen:", World.smelted or 0, " dogan turtle:", World.born or 0)
 print("ores mined:", World.oresMined or 0, "remaining in world:", remaining, "lost(overflow):", World.lostItems or 0)
 local dl = {}
 for n, c in pairs(World.dropped or {}) do dl[#dl + 1] = n:gsub("minecraft:", "") .. "=" .. c end
