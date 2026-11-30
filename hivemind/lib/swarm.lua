@@ -1,0 +1,645 @@
+-- Suru mantigi (kontrolcuda calisir).
+--
+-- Formasyon (rota yonune gore; f = ileri, r = saga):
+--
+--            [leader]            f= 0
+--     [L1]    [M]    [R1]        f=-1   (M = ana loader, liderden asla ayrilmaz)
+--  [L2]       [S1]      [R2]     f=-2   (S1, S2 = yedek loaderlar)
+-- [L3]        [S2]         [R3]  f=-3
+--
+-- Yan kollar r = +-i*spread konumunda. spread=1 iken suru 7 blok genisliginde
+-- kesintisiz bir koridor kazar; loaderlar (kazamaz) bu koridorda serbestce gezer.
+local U = require("lib.util")
+local cfg = require("lib.config")
+local Map = require("lib.map")
+
+local Swarm = {}
+Swarm.__index = Swarm
+
+Swarm.SLOTS = { "leader", "L1", "L2", "L3", "R1", "R2", "R3", "M", "S1", "S2" }
+Swarm.MINERS = { "leader", "L1", "L2", "L3", "R1", "R2", "R3" }
+Swarm.WINGS = { "L1", "L2", "L3", "R1", "R2", "R3" }
+Swarm.LOADERS = { "M", "S1", "S2" }
+Swarm.SPARES = { "S1", "S2" }
+local IS_LOADER = { M = true, S1 = true, S2 = true }
+Swarm.IS_LOADER = IS_LOADER
+
+local function inBox(p, b)
+  return p.x >= b.x1 and p.x <= b.x2 and p.z >= b.z1 and p.z <= b.z2
+end
+
+function Swarm.new(ctl, name, data)
+  local self = setmetatable({}, Swarm)
+  self.ctl = ctl
+  self.name = name
+  self.cfg = U.copy(cfg.swarmDefaults)
+  self.slots = {}
+  self.state = "idle"
+  self.origin = nil
+  self.heading = nil
+  self.s, self.d = 0, 0
+  self.ops = {}
+  self.busy = {}
+  self.queue = {}
+  self.queued = {}
+  self.stats = { veins = 0, skipped = 0, steps = 0 }
+  self.msg = ""
+  self.autoStart = false
+  self.lastFeed = 0
+  self.offlineSince = nil
+  if data then
+    U.merge(self.cfg, data.cfg)
+    self.slots = data.slots or {}
+    self.origin = data.origin
+    self.heading = data.heading
+    self.s, self.d = data.s or 0, data.d or 0
+    self.stats = data.stats or self.stats
+    local st = data.state or "idle"
+    if st == "mining" or st == "deploying" or st == "recalling" or st == "error" then st = "paused" end
+    self.state = st
+    self.msg = "Kontrolcu yeniden basladi"
+  end
+  return self
+end
+
+function Swarm:serialize()
+  return {
+    cfg = self.cfg, slots = self.slots, origin = self.origin, heading = self.heading,
+    s = self.s, d = self.d, state = self.state, stats = self.stats,
+  }
+end
+
+---------------------------------------------------------------- geometri
+function Swarm:offset(slot)
+  local sp = self.cfg.spread or 1
+  if slot == "leader" then return 0, 0 end
+  if slot == "M" then return -1, 0 end
+  if slot == "S1" then return -2, 0 end
+  if slot == "S2" then return -3, 0 end
+  local side, i = slot:sub(1, 1), tonumber(slot:sub(2))
+  return -i, (side == "L" and -1 or 1) * i * sp
+end
+
+function Swarm:basis()
+  local h = U.DIRS[self.heading]
+  return h.x, h.z, -h.z, h.x   -- ileri(x,z), sag(x,z)
+end
+
+function Swarm:worldPos(fwd, lat)
+  local hx, hz, rx, rz = self:basis()
+  return {
+    x = self.origin.x + hx * fwd + rx * lat,
+    y = self.origin.y,
+    z = self.origin.z + hz * fwd + rz * lat,
+  }
+end
+
+function Swarm:slotPos(slot, s, d)
+  local f, r = self:offset(slot)
+  return self:worldPos((s or self.s) + f, (d or self.d) + r)
+end
+
+-- dunya -> rota koordinati (s = rota boyunca, d = yanal, dy = yukseklik)
+function Swarm:toLocal(p)
+  local hx, hz, rx, rz = self:basis()
+  local dx, dz = p.x - self.origin.x, p.z - self.origin.z
+  return dx * hx + dz * hz, dx * rx + dz * rz, p.y - self.origin.y
+end
+
+function Swarm:sideScan(slot)
+  if (self.cfg.spread or 1) > 1 and slot ~= "leader" and not IS_LOADER[slot] then return "both" end
+  if slot == "L3" then return "left" end
+  if slot == "R3" then return "right" end
+  return nil
+end
+
+---------------------------------------------------------------- yardimcilar
+function Swarm:member(slot)
+  local id = self.slots[slot]
+  return id and self.ctl.members[id] or nil
+end
+
+function Swarm:log(msg) self.ctl.log("[" .. self.name .. "] " .. msg) end
+
+function Swarm:setState(st, msg)
+  self.state = st
+  if msg then self.msg = msg; self:log(msg) end
+  self.ctl.dirty = true
+end
+
+function Swarm:issue(slot, op, params)
+  local m = self:member(slot)
+  if not m then return nil end
+  return self.ctl.command(m, op, params)
+end
+
+function Swarm:path(m, target, max)
+  return self.ctl.path(m.pos, target, max)
+end
+
+-- ids: slot -> komut id. Hepsi bitene kadar bekle.
+function Swarm:waitAll(ids, timeout, st)
+  st = st or self.state
+  local deadline = U.now() + (timeout or self.cfg.stepTimeout)
+  while true do
+    local done, failed = true, {}
+    for slot, id in pairs(ids) do
+      local m = self:member(slot)
+      if m then
+        if (m.lastDone or 0) < id then done = false
+        elseif m.lastDone == id and m.lastOk == false then failed[#failed + 1] = slot end
+      end
+    end
+    if done then return true, failed end
+    if self.state ~= st then return false, failed, "interrupted" end
+    if U.now() > deadline then return false, failed, "timeout" end
+    os.sleep(0.1)
+  end
+end
+
+function Swarm:onlineCount()
+  local n, total = 0, 0
+  for _, s in ipairs(Swarm.SLOTS) do
+    if self.slots[s] then
+      total = total + 1
+      if U.online(self:member(s)) then n = n + 1 end
+    end
+  end
+  return n, total
+end
+
+---------------------------------------------------------------- calisma dongusu
+function Swarm:run()
+  while not self.deleted do
+    local st = self.state
+    local ok, err = pcall(function()
+      if st == "deploying" then self:deploy()
+      elseif st == "mining" then self:mineTick()
+      elseif st == "recalling" then self:recall()
+      else os.sleep(0.5) end
+    end)
+    if not ok then
+      self:setState("error", "Hata: " .. tostring(err))
+      os.sleep(1)
+    end
+  end
+end
+
+---------------------------------------------------------------- deploy
+function Swarm:pickEscort(p)
+  local best, bd
+  for _, s in ipairs(Swarm.WINGS) do
+    local m = self:member(s)
+    if U.online(m) and m.pos then
+      local d = U.manhattan(m.pos, p)
+      if not bd or d < bd then best, bd = s, d end
+    end
+  end
+  return best
+end
+
+function Swarm:deploy()
+  local st = "deploying"
+  local leader, mm = self:member("leader"), self:member("M")
+  if not U.online(leader) or not leader.pos then
+    self:setState("idle", "Deploy icin lider cevrimici olmali")
+    return
+  end
+  if not self.origin then self.origin = U.copyPos(leader.pos) end
+  if self.heading == nil then self.heading = leader.dir or 0 end
+  self.s, self.d = 0, 0
+  self.ops, self.busy, self.queue, self.queued = {}, {}, {}, {}
+  self:log("Deploy: baslangic " .. U.key(self.origin) .. " yon " .. U.dirName(self.heading))
+
+  local function fail(why)
+    if self.state == st then self:setState("paused", "Deploy basarisiz: " .. why) end
+  end
+
+  -- 1) Lider loader seridini (S2..M) kazip baslangica gecer
+  local id = self:issue("leader", "goto", { pos = self:slotPos("S2") })
+  if not self:waitAll({ leader = id }, 900, st) or leader.lastOk == false then return fail("lider S2 noktasina gidemedi") end
+  id = self:issue("leader", "goto", { pos = self:slotPos("leader"), face = self.heading })
+  if not self:waitAll({ leader = id }, 120, st) or leader.lastOk == false then return fail("lider baslangica gidemedi") end
+
+  -- 2) Loaderlari yerlestir. Yol yoksa bir kol onlara tunel acar (eskort).
+  for _, ls in ipairs(Swarm.LOADERS) do
+    local L = self:member(ls)
+    if U.online(L) and L.pos then
+      local target = self:slotPos(ls)
+      local path, reached = self.ctl.path(L.pos, target)
+      if not reached then
+        local esc = self:pickEscort(L.pos)
+        if esc then
+          self:log(esc .. " -> " .. ls .. " icin tunel aciyor")
+          local e = self:member(esc)
+          local i1 = self:issue(esc, "approach", { pos = L.pos })
+          if not self:waitAll({ [esc] = i1 }, 900, st) then return fail("eskort iptal") end
+          local i2 = self:issue(esc, "goto", { pos = target })
+          if not self:waitAll({ [esc] = i2 }, 900, st) then return fail("eskort iptal") end
+          if e.lastOk == false then self:log("eskort hedefe ulasamadi: " .. tostring(e.lastWhy)) end
+          local i3 = self:issue(esc, "goto", { pos = self:slotPos(esc), face = self.heading })
+          if not self:waitAll({ [esc] = i3 }, 300, st) then return fail("eskort iptal") end
+          path, reached = self.ctl.path(L.pos, target)
+        end
+      end
+      local lid = self:issue(ls, "goto", { pos = target, path = path, face = self.heading })
+      if not self:waitAll({ [ls] = lid }, 900, st) then return fail("loader iptal") end
+      if L.lastOk == false then self:log(ls .. " yerine ulasamadi: " .. tostring(L.lastWhy)) end
+    elseif self.slots[ls] then
+      self:log(ls .. " cevrimdisi, atlandi")
+    end
+  end
+
+  -- 3) Kollar yerlerine
+  local ids = {}
+  for _, s in ipairs(Swarm.WINGS) do
+    if U.online(self:member(s)) then
+      ids[s] = self:issue(s, "goto", { pos = self:slotPos(s), face = self.heading, side = self:sideScan(s) })
+    end
+  end
+  if not self:waitAll(ids, 900, st) then return fail("kollar yerlesemedi") end
+
+  if self.autoStart then
+    self.autoStart = false
+    self:setState("mining", "Suru yerlesti, kazi basladi")
+  else
+    self:setState("ready", "Suru hazir. START ile kazi baslar.")
+  end
+end
+
+---------------------------------------------------------------- cevher / damar
+function Swarm:onOre(p, name)
+  if self.state ~= "mining" or not self.origin then return end
+  local k = U.key(p)
+  if self.queued[k] then return end
+  self.queued[k] = true
+  self.queue[#self.queue + 1] = { pos = p, name = name }
+end
+
+-- Suru zaten bu hucreyi kazacak mi? (rota uzerindeki kolonlar, ileride)
+function Swarm:inPath(p)
+  local s2, d2, dy = self:toLocal(p)
+  if dy ~= 0 then return false end
+  for _, slot in ipairs(Swarm.MINERS) do
+    local f, r = self:offset(slot)
+    if d2 == r and s2 > self.s + f then return true end
+  end
+  return false
+end
+
+function Swarm:nearOp(p)
+  for _, op in pairs(self.ops) do
+    if op.phase == "mining" and U.manhattan(op.ore, p) <= self.cfg.veinRadius then return true end
+  end
+  return false
+end
+
+function Swarm:nearestFreeWing(p)
+  local best, bd
+  for _, s in ipairs(Swarm.WINGS) do
+    local m = self:member(s)
+    if U.online(m) and m.pos and not self.busy[s] and not m.full then
+      local d = U.manhattan(m.pos, p)
+      if not bd or d < bd then best, bd = s, d end
+    end
+  end
+  return best, bd
+end
+
+function Swarm:freeSpare()
+  for _, s in ipairs(Swarm.SPARES) do
+    local m = self:member(s)
+    if U.online(m) and m.pos and not self.busy[s] then return s end
+  end
+  return nil
+end
+
+function Swarm:coverBox(pos)
+  local cx, cz = U.chunk(pos)
+  local R = self.cfg.loaderRadius or 0
+  return { x1 = (cx - R) * 16, x2 = (cx + R) * 16 + 15, z1 = (cz - R) * 16, z2 = (cz + R) * 16 + 15 }
+end
+
+function Swarm:startOp(wing, o)
+  local R = self.cfg.veinRadius
+  local bounds = {
+    x1 = o.pos.x - R, x2 = o.pos.x + R, z1 = o.pos.z - R, z2 = o.pos.z + R,
+    y1 = o.pos.y - R, y2 = o.pos.y + R,
+  }
+  local helper
+  local M = self:member("M")
+  if U.online(M) and M.pos then
+    local cov = self:coverBox(M.pos)
+    if inBox(o.pos, cov) then
+      -- ana loader alaninda kal
+      bounds.x1 = math.max(bounds.x1, cov.x1); bounds.x2 = math.min(bounds.x2, cov.x2)
+      bounds.z1 = math.max(bounds.z1, cov.z1); bounds.z2 = math.min(bounds.z2, cov.z2)
+    else
+      helper = self:freeSpare()
+      if not helper then
+        self.stats.skipped = self.stats.skipped + 1
+        self:log("Damar atlandi (bos loader yok) " .. U.key(o.pos))
+        return false
+      end
+    end
+  end
+  local id = self:issue(wing, "vein", { ore = o.pos, bounds = bounds, max = self.cfg.veinMax })
+  self.busy[wing] = true
+  local op = { wing = wing, ore = o.pos, name = o.name, cmd = id, phase = "mining", helper = helper, hcmd = 0, started = U.now() }
+  if helper then self.busy[helper] = true end
+  self.ops[wing] = op
+  self.stats.veins = self.stats.veins + 1
+  self:log(wing .. " damara gitti: " .. U.short(o.name) .. " @" .. U.key(o.pos) .. (helper and (" (+" .. helper .. ")") or ""))
+  return true
+end
+
+function Swarm:dispatch()
+  local i = 1
+  while i <= #self.queue do
+    local o = self.queue[i]
+    local cur = Map.get(o.pos)
+    local remove = false
+    if not cur or not U.isOre(cur, cfg) then
+      remove = true                       -- zaten kazilmis
+    elseif self:inPath(o.pos) then
+      remove = true                       -- suru zaten kazacak
+    elseif not self:nearOp(o.pos) then
+      local wing, dist = self:nearestFreeWing(o.pos)
+      if wing then
+        remove = true
+        if dist > self.cfg.veinReach then
+          self.stats.skipped = self.stats.skipped + 1
+        else
+          self:startOp(wing, o)
+        end
+      end
+    end
+    if remove then table.remove(self.queue, i) else i = i + 1 end
+  end
+end
+
+function Swarm:endOp(op, why)
+  self.ops[op.wing] = nil
+  self.busy[op.wing] = nil
+  if op.helper then self.busy[op.helper] = nil end
+  if why then self:log(op.wing .. " damar islemi bitti: " .. why) end
+end
+
+function Swarm:sendBack(op)
+  local m = self:member(op.wing)
+  op.phase = "return"
+  op.cmd = self.ctl.command(m, "goto", { pos = self:slotPos(op.wing), face = self.heading, side = self:sideScan(op.wing) })
+  if op.helper then
+    local h = self:member(op.helper)
+    if h and h.pos then
+      local target = self:slotPos(op.helper)
+      op.hcmd = self.ctl.command(h, "goto", { pos = target, path = self:path(h, target), face = self.heading })
+    end
+  end
+end
+
+function Swarm:updateOps()
+  for _, op in pairs(self.ops) do
+    local m = self:member(op.wing)
+    if not m then
+      self:endOp(op, "uye yok")
+    elseif not U.online(m) then
+      if U.now() - (m.lastSeen or 0) > self.cfg.offlineGrace * 2 then self:endOp(op, "cevrimdisi") end
+    elseif op.phase == "mining" then
+      if (m.lastDone or 0) >= op.cmd then
+        self:sendBack(op)
+      elseif U.now() - op.started > self.cfg.veinTimeout then
+        self:log(op.wing .. " damar zaman asimi, geri cagriliyor")
+        self:sendBack(op)
+      end
+    elseif op.phase == "return" and (m.lastDone or 0) >= op.cmd then
+      local h = op.helper and self:member(op.helper)
+      if not h or (h.lastDone or 0) >= op.hcmd or not U.online(h) then
+        self:endOp(op)
+      end
+    end
+  end
+end
+
+-- Yardimci loaderlar damar kazan kolu takip eder (kazilmis tuneller uzerinden)
+function Swarm:followHelpers()
+  for _, op in pairs(self.ops) do
+    if op.helper and op.phase == "mining" then
+      local h, w = self:member(op.helper), self:member(op.wing)
+      if U.online(h) and w and h.pos and w.pos and (h.lastDone or 0) >= op.hcmd then
+        if U.manhattan(h.pos, w.pos) > self.cfg.helperDist then
+          local path = self:path(h, w.pos)
+          while #path > 0 and U.manhattan(path[#path], w.pos) < 2 do path[#path] = nil end
+          if #path > 0 then
+            op.hcmd = self.ctl.command(h, "goto", { pos = path[#path], path = path })
+          end
+        end
+      end
+    end
+  end
+end
+
+---------------------------------------------------------------- yakit
+local FEED_CHAIN = { "leader", "M", "S1", "S2" }
+
+function Swarm:feederFor(i)
+  for j = i - 1, 1, -1 do
+    local g = self:member(FEED_CHAIN[j])
+    if U.online(g) and (g.fuelItems or 0) > 0 and not self.busy[FEED_CHAIN[j]] then return j end
+  end
+  return nil
+end
+
+function Swarm:feedLoaders()
+  if U.now() - self.lastFeed < 20 then return false end
+  for i = #FEED_CHAIN, 2, -1 do
+    local slot = FEED_CHAIN[i]
+    local t = self:member(slot)
+    if U.online(t) and not self.busy[slot] and (t.fuel or 0) < self.cfg.loaderFuelMin then
+      local j = self:feederFor(i)
+      if j then
+        local giver, taker = FEED_CHAIN[j], FEED_CHAIN[j + 1]
+        local gm, tm = self:member(giver), self:member(taker)
+        if tm and U.eq(gm.pos, self:slotPos(giver)) and U.eq(tm.pos, self:slotPos(taker)) then
+          self.lastFeed = U.now()
+          self:log(giver .. " -> " .. taker .. " yakit aktariyor")
+          local id = self:issue(giver, "feed", { count = self.cfg.feedCount })
+          self:waitAll({ [giver] = id }, 30)
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+
+function Swarm:recallReason()
+  local home = math.abs(self.s) + math.abs(self.d) + 4
+  for i, slot in ipairs(Swarm.SLOTS) do
+    local m = self:member(slot)
+    if U.online(m) then
+      if m.full then return slot .. " envanteri dolu" end
+      local extra = m.pos and U.manhattan(m.pos, self:slotPos(slot)) or 0
+      if (m.fuel or 0) < home + extra + self.cfg.fuelMargin then
+        local canFeed = false
+        if IS_LOADER[slot] then
+          for ci, cs in ipairs(FEED_CHAIN) do
+            if cs == slot then canFeed = self:feederFor(ci) ~= nil end
+          end
+        elseif (m.fuelItems or 0) > 0 then
+          canFeed = true
+        end
+        if not canFeed then return slot .. " yakiti az (" .. tostring(m.fuel) .. ")" end
+      end
+    end
+  end
+  return nil
+end
+
+---------------------------------------------------------------- kazi
+function Swarm:detourTarget()
+  local sum, n = 0, 0
+  for _, op in pairs(self.ops) do
+    if op.phase == "mining" then
+      local _, d2 = self:toLocal(op.ore)
+      sum = sum + d2; n = n + 1
+    end
+  end
+  if n == 0 then return self.d end
+  local m = self.cfg.detourMax or 0
+  return U.clamp(math.floor(sum / n + 0.5), -m, m)
+end
+
+-- Yanal kayma, damar kazan bir kolun ustune binecekse bekle
+function Swarm:clashesWithBusy(ns, nd)
+  for slot in pairs(self.busy) do
+    local b = self:member(slot)
+    if b and b.pos then
+      for _, s in ipairs(Swarm.SLOTS) do
+        if self:member(s) and not self.busy[s] then
+          if U.manhattan(self:slotPos(s, ns, nd), b.pos) <= 1 then return true end
+        end
+      end
+    end
+  end
+  return false
+end
+
+function Swarm:checkOffline()
+  for _, slot in ipairs(Swarm.SLOTS) do
+    local m = self:member(slot)
+    if m and not self.busy[slot] and not U.online(m) then
+      self.offlineSince = self.offlineSince or U.now()
+      if U.now() - self.offlineSince > self.cfg.offlineGrace then
+        self.offlineSince = nil
+        self:setState("paused", slot .. " cevrimdisi, suru durduruldu")
+      end
+      return true
+    end
+  end
+  self.offlineSince = nil
+  return false
+end
+
+function Swarm:formationStep(ns, nd, st)
+  for attempt = 1, 3 do
+    local ids = {}
+    for _, slot in ipairs(Swarm.SLOTS) do
+      local m = self:member(slot)
+      if m and not self.busy[slot] and U.online(m) then
+        local target = self:slotPos(slot, ns, nd)
+        if IS_LOADER[slot] then
+          if not U.eq(m.pos, target) then
+            ids[slot] = self.ctl.command(m, "goto", { pos = target, path = self:path(m, target), face = self.heading })
+          end
+        else
+          ids[slot] = self.ctl.command(m, "goto", { pos = target, face = self.heading, side = self:sideScan(slot) })
+        end
+      end
+    end
+    local ok, failed, why = self:waitAll(ids, self.cfg.stepTimeout, st)
+    if why == "interrupted" then return false end
+    local minerFail = {}
+    for _, s in ipairs(failed or {}) do
+      if not IS_LOADER[s] then minerFail[#minerFail + 1] = s
+      else self:log(s .. " slotuna ulasamadi: " .. tostring(self:member(s).lastWhy)) end
+    end
+    if ok and #minerFail == 0 then
+      self.s, self.d = ns, nd
+      self.stats.steps = self.stats.steps + 1
+      return true
+    end
+    self:log("Adim tekrarlaniyor (" .. attempt .. "): " .. (why or table.concat(minerFail, ",")))
+  end
+  self:setState("paused", "Formasyon adimi basarisiz, suru durduruldu")
+  return false
+end
+
+function Swarm:mineTick()
+  local st = "mining"
+  local reason = self:recallReason()
+  if reason then
+    self:setState("recalling", "Eve donus: " .. reason)
+    return
+  end
+  if self:checkOffline() then os.sleep(1); return end
+
+  self:updateOps()
+  self:dispatch()
+  self:followHelpers()
+
+  if next(self.ops) == nil and self:feedLoaders() then return end
+
+  local ns, nd = self.s, self.d
+  if next(self.ops) then
+    -- damar var: lider o yone dogru ilerler (yanal sapma)
+    local td = self:detourTarget()
+    if td == self.d then os.sleep(0.3); return end
+    nd = self.d + U.sign(td - self.d)
+    if self:clashesWithBusy(ns, nd) then os.sleep(0.3); return end
+  elseif self.d ~= 0 then
+    -- damar bitti: eski rotaya geri don
+    nd = self.d - U.sign(self.d)
+  else
+    if self.s >= self.cfg.length then
+      self:setState("recalling", "Rota tamamlandi, eve donuluyor")
+      return
+    end
+    ns = self.s + 1
+  end
+  self:formationStep(ns, nd, st)
+end
+
+---------------------------------------------------------------- eve donus
+function Swarm:recall()
+  local st = "recalling"
+  self.ops, self.busy, self.queue = {}, {}, {}
+  local ids = {}
+  for _, slot in ipairs(Swarm.SLOTS) do
+    local m = self:member(slot)
+    if U.online(m) and m.pos then
+      local target = self:slotPos(slot, 0, 0)
+      if IS_LOADER[slot] then
+        ids[slot] = self.ctl.command(m, "goto", { pos = target, path = self:path(m, target, 30000), face = self.heading })
+      else
+        ids[slot] = self.ctl.command(m, "goto", { pos = target, face = self.heading })
+      end
+    end
+  end
+  local ok, _, why = self:waitAll(ids, 120 + 3 * (math.abs(self.s) + math.abs(self.d) + 10), st)
+  if why == "interrupted" then return end
+  self.s, self.d = 0, 0
+  ids = {}
+  for _, slot in ipairs(Swarm.SLOTS) do
+    local m = self:member(slot)
+    if U.online(m) then
+      ids[slot] = self.ctl.command(m, "park", { pos = self:slotPos(slot, 0, 0), face = self.heading })
+    end
+  end
+  self:waitAll(ids, 120, st)
+  if self.state == st then
+    self:setState("parked", "Suru eve dondu" .. (ok and "" or " (bazi uyeler ulasamadi)"))
+  end
+end
+
+return Swarm

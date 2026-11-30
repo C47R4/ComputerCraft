@@ -1,0 +1,122 @@
+-- 3 boyutlu harita deposu (kontrolcu).
+-- Chunk bazli seyrek tablo; her chunk /hivemap/<cx>_<cz>.dat dosyasina yazilir.
+-- Blok adlari palete (palette.txt) kaydedilir, hucrelerde sadece numara tutulur.
+local U = require("lib.util")
+
+local Map = {
+  chunks = {},
+  pal = {},
+  palIdx = {},
+  dir = "/hivemap",
+  dirtyPal = false,
+  known = 0,
+}
+
+function Map.init(dir)
+  Map.dir = dir or Map.dir
+  if not fs.exists(Map.dir) then fs.makeDir(Map.dir) end
+  local pf = fs.combine(Map.dir, "palette.txt")
+  if fs.exists(pf) then
+    local f = fs.open(pf, "r")
+    local line = f.readLine()
+    while line do
+      Map.pal[#Map.pal + 1] = line
+      Map.palIdx[line] = #Map.pal
+      line = f.readLine()
+    end
+    f.close()
+  end
+end
+
+local function palId(name)
+  local id = Map.palIdx[name]
+  if not id then
+    id = #Map.pal + 1
+    Map.pal[id] = name
+    Map.palIdx[name] = id
+    Map.dirtyPal = true
+  end
+  return id
+end
+
+local function ckey(cx, cz) return cx .. "_" .. cz end
+
+local function lidx(x, y, z)
+  return ((y + 64) * 16 + (z % 16)) * 16 + (x % 16)
+end
+
+local function getChunk(cx, cz)
+  local k = ckey(cx, cz)
+  local ch = Map.chunks[k]
+  if ch then return ch end
+  ch = { cells = {}, dirty = false }
+  local path = fs.combine(Map.dir, k .. ".dat")
+  if fs.exists(path) then
+    local f = fs.open(path, "r")
+    local data = f.readAll() or ""
+    f.close()
+    for i, id in data:gmatch("(%d+)=(%d+)") do
+      ch.cells[tonumber(i)] = tonumber(id)
+      Map.known = Map.known + 1
+    end
+  end
+  Map.chunks[k] = ch
+  return ch
+end
+
+function Map.set(x, y, z, name)
+  local ch = getChunk(math.floor(x / 16), math.floor(z / 16))
+  local i = lidx(x, y, z)
+  local id = palId(name)
+  local old = ch.cells[i]
+  if old == id then return false end
+  if not old then Map.known = Map.known + 1 end
+  ch.cells[i] = id
+  ch.dirty = true
+  return true
+end
+
+function Map.get(x, y, z)
+  if type(x) == "table" then x, y, z = x.x, x.y, x.z end
+  local ch = getChunk(math.floor(x / 16), math.floor(z / 16))
+  local id = ch.cells[lidx(x, y, z)]
+  return id and Map.pal[id] or nil
+end
+
+function Map.passable(x, y, z)
+  local n = Map.get(x, y, z)
+  return n ~= nil and U.PASSABLE[n] == true
+end
+
+function Map.save()
+  if Map.dirtyPal then
+    local f = fs.open(fs.combine(Map.dir, "palette.txt"), "w")
+    for _, n in ipairs(Map.pal) do f.writeLine(n) end
+    f.close()
+    Map.dirtyPal = false
+  end
+  for k, ch in pairs(Map.chunks) do
+    if ch.dirty then
+      local parts = {}
+      for i, id in pairs(ch.cells) do parts[#parts + 1] = i .. "=" .. id end
+      local f = fs.open(fs.combine(Map.dir, k .. ".dat"), "w")
+      f.write(table.concat(parts, " "))
+      f.close()
+      ch.dirty = false
+    end
+  end
+end
+
+-- Haritadaki cevherleri say (yuklu chunklar icin)
+function Map.oreStats(isOre)
+  local stats = {}
+  for _, ch in pairs(Map.chunks) do
+    for _, id in pairs(ch.cells) do
+      local n = Map.pal[id]
+      if isOre(n) then stats[n] = (stats[n] or 0) + 1 end
+    end
+  end
+  return stats
+end
+
+return Map

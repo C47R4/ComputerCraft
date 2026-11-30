@@ -1,0 +1,454 @@
+-- Minimal CC:Tweaked simulator for hivemind testing
+-- Kullanim (bilgisayarda, oyun disinda): lua5.4 hivemind/tools/sim.lua [kaynak_dizin] [sim_dizin] [sure_sn]
+local SRC = arg[1] or "hivemind"
+local SIMDIR = arg[2] or "/tmp/hmsim"
+local MAXTIME = tonumber(arg[3] or "1500")
+os.execute("rm -rf " .. SIMDIR .. " && mkdir -p " .. SIMDIR)
+
+local NOW = 0          -- virtual seconds
+local computers = {}
+local delayed = {}     -- {t=, cid=, ev={}}
+local function later(dt, cid, ev) delayed[#delayed + 1] = { t = NOW + dt, cid = cid, ev = ev } end
+
+------------------------------------------------------------ world
+local World = { blocks = {}, turtles = {} }
+local function K(x, y, z) return x .. "," .. y .. "," .. z end
+math.randomseed(42)
+local oreCells = {}
+local function gen(x, y, z)
+  if y <= -60 then return "minecraft:bedrock" end
+  if y >= 70 then return "minecraft:air" end
+  return "minecraft:stone"
+end
+function World.get(x, y, z)
+  local k = K(x, y, z)
+  local b = World.blocks[k]
+  if b == nil then b = gen(x, y, z); World.blocks[k] = b end
+  return b
+end
+function World.set(x, y, z, n) World.blocks[K(x, y, z)] = n end
+-- base room: x 0..12, y 60..61, z 0..3 air
+for x = -2, 14 do for y = 60, 62 do for z = -1, 4 do World.set(x, y, z, "minecraft:air") end end end
+-- ore veins scattered along route north of origin (z negative), y=40
+local ORE = { "minecraft:iron_ore", "minecraft:diamond_ore", "minecraft:coal_ore", "minecraft:deepslate_gold_ore", "minecraft:redstone_ore" }
+for i = 1, 40 do
+  local cx, cy, cz = math.random(-4, 16), math.random(37, 43), -math.random(5, 70)
+  local name = ORE[math.random(#ORE)]
+  for j = 1, math.random(2, 7) do
+    local x, y, z = cx + math.random(-1, 1), cy + math.random(-1, 1), cz + math.random(-1, 1)
+    World.set(x, y, z, name); oreCells[K(x, y, z)] = name
+  end
+end
+local function occupied(x, y, z)
+  for _, c in pairs(computers) do
+    if c.turtle and c.pos.x == x and c.pos.y == y and c.pos.z == z then return c end
+  end
+end
+local PASS = { ["minecraft:air"] = true, ["minecraft:water"] = true, ["minecraft:lava"] = true }
+
+------------------------------------------------------------ helpers
+local function deepcopy(t)
+  if type(t) ~= "table" then return t end
+  local r = {}
+  for k, v in pairs(t) do r[k] = deepcopy(v) end
+  return r
+end
+
+local function serialize(v, indent)
+  local t = type(v)
+  if t == "table" then
+    local parts = {}
+    for k, val in pairs(v) do
+      local ks = type(k) == "string" and string.format("[%q]", k) or "[" .. tostring(k) .. "]"
+      parts[#parts + 1] = ks .. "=" .. serialize(val)
+    end
+    return "{" .. table.concat(parts, ",") .. "}"
+  elseif t == "string" then return string.format("%q", v)
+  elseif t == "number" then
+    if v == math.huge then return "math.huge" end
+    if math.type and math.type(v) == "integer" then return tostring(v) end
+    return string.format("%.17g", v)
+  else return tostring(v) end
+end
+local function unserialize(s)
+  local f = load("return " .. s, "unser", "t", { math = math })
+  if not f then return nil end
+  local ok, r = pcall(f)
+  return ok and r or nil
+end
+
+local colors = {}
+do
+  local names = { "white", "orange", "magenta", "lightBlue", "yellow", "lime", "pink", "gray", "lightGray", "cyan", "purple", "blue", "brown", "green", "red", "black" }
+  for i, n in ipairs(names) do colors[n] = 2 ^ (i - 1) end
+  colors.toBlit = function(c) return string.format("%x", math.floor(math.log(c, 2))) end
+end
+
+------------------------------------------------------------ computer
+local nextId = 1
+local QUIET = { }
+local function makeComputer(opts)
+  local c = { id = nextId, label = opts.label, events = {}, files = SIMDIR .. "/c" .. nextId, turtle = opts.turtle,
+    pos = opts.pos, dir = opts.dir or 0, fuel = opts.fuel or 5000, inv = {}, sel = 1, kind = opts.kind,
+    modemOpen = false, script = opts.script or {}, log = {} }
+  nextId = nextId + 1
+  os.execute("mkdir -p " .. c.files)
+  for i = 1, 16 do c.inv[i] = nil end
+  if opts.items then for i, it in pairs(opts.items) do c.inv[i] = { name = it[1], count = it[2] } end end
+  computers[c.id] = c
+
+  local env = {}
+  for _, k in ipairs({ "pairs", "ipairs", "type", "tostring", "tonumber", "pcall", "error", "select", "next",
+    "setmetatable", "getmetatable", "rawget", "rawset", "assert", "unpack", "xpcall", "load" }) do env[k] = _G[k] end
+  env.math, env.string, env.table, env.coroutine = math, string, table, coroutine
+  env.colors, env.colours = colors, colors
+  env._G = env
+
+  local function out(...)
+    local t = {}
+    for i = 1, select("#", ...) do t[#t + 1] = tostring(select(i, ...)) end
+    local line = string.format("[%7.2f] #%d %s", NOW, c.id, table.concat(t, " "))
+    c.log[#c.log + 1] = line
+    if opts.verbose then print(line) end
+  end
+  env.print = out
+  env.printError = function(...) out("ERR", ...); print(string.format("[%7.2f] #%d ERROR:", NOW, c.id), ...) end
+  env.write = function(s) end
+  env.term = setmetatable({}, { __index = function() return function() return 1, 1 end end })
+  env.term.getSize = function() return 51, 19 end
+
+  -- os
+  local timerId = 0
+  local cos = {}
+  cos.pullEventRaw = function(f) return coroutine.yield(f) end
+  cos.pullEvent = function(f)
+    local ev = table.pack(coroutine.yield(f))
+    if ev[1] == "terminate" then error("Terminated", 0) end
+    return table.unpack(ev, 1, ev.n)
+  end
+  cos.queueEvent = function(...) table.insert(c.events, table.pack(...)) end
+  cos.startTimer = function(t) timerId = timerId + 1; later(math.max(t, 0.05), c.id, { "timer", timerId, n = 2 }); return timerId end
+  cos.sleep = function(t)
+    local id = cos.startTimer(t)
+    repeat local _, i = cos.pullEvent("timer") until i == id
+  end
+  cos.epoch = function() return math.floor(NOW * 1000) end
+  cos.clock = function() return NOW end
+  cos.time = function() return 0 end
+  cos.date = function() return string.format("%07.2f", NOW) end
+  cos.getComputerID = function() return c.id end
+  cos.getComputerLabel = function() return c.label end
+  cos.setComputerLabel = function(l) c.label = l end
+  cos.reboot = function() error("reboot", 0) end
+  env.os = cos
+  env.sleep = cos.sleep
+
+  -- fs (real dir)
+  local function rp(p) return c.files .. "/" .. p:gsub("^/", "") end
+  local fsapi = {}
+  fsapi.exists = function(p) local f = io.open(rp(p), "r"); if f then f:close(); return true end; return os.execute("test -e '" .. rp(p) .. "'") == true end
+  fsapi.makeDir = function(p) os.execute("mkdir -p '" .. rp(p) .. "'") end
+  fsapi.delete = function(p) os.execute("rm -rf '" .. rp(p) .. "'") end
+  fsapi.combine = function(a, b) return (a .. "/" .. b):gsub("//", "/") end
+  fsapi.getDir = function(p) return p:match("^(.*)/[^/]*$") or "" end
+  fsapi.open = function(p, mode)
+    if mode == "w" or mode == "a" then os.execute("mkdir -p '" .. rp(fsapi.getDir(p)) .. "'") end
+    local f = io.open(rp(p), mode)
+    if not f then return nil end
+    return {
+      write = function(s) f:write(s) end,
+      writeLine = function(s) f:write(s, "\n") end,
+      readAll = function() return f:read("a") end,
+      readLine = function() return f:read("l") end,
+      close = function() f:close() end,
+    }
+  end
+  env.fs = fsapi
+
+  env.textutils = { serialize = serialize, unserialize = unserialize, formatTime = function() return "" end }
+
+  -- peripherals
+  local monitor = {
+    getSize = function() return 100, 50 end,
+    setTextScale = function() end, clear = function() end, clearLine = function() end,
+    setCursorPos = function() end, setBackgroundColor = function(col) assert(type(col) == "number") end,
+    setTextColor = function(col) assert(type(col) == "number", "bad color") end, write = function(s) assert(type(s) == "string") end,
+    blit = function(a, b, cc) assert(#a == #b and #b == #cc, "blit len mismatch " .. #a .. " " .. #b .. " " .. #cc) assert(not b:find("[^0-9a-f]") and not cc:find("[^0-9a-f]"), "bad blit chars") end,
+  }
+  local periph = {}
+  local sides = {}
+  if c.turtle then
+    sides.right = "modem"
+    if c.kind == "loader" then sides.left = "chunky" end
+  else
+    sides.top = "modem"
+    if opts.monitor then sides.left = "monitor" end
+  end
+  periph.getNames = function() local r = {} for s in pairs(sides) do r[#r + 1] = s end return r end
+  periph.getType = function(s) if s == "bottom" and opts.chestBelow then return "minecraft:chest", "inventory" end return sides[s] end
+  periph.hasType = function(s, t) return periph.getType(s) == t end
+  periph.wrap = function(s)
+    if sides[s] == "modem" then return { isWireless = function() return true end } end
+    if sides[s] == "monitor" then return monitor end
+  end
+  periph.getName = function(p) for s, t in pairs(sides) do if p == periph.wrap(s) or (t == "modem") then return s end end end
+  periph.find = function(t, filt)
+    for s, tt in pairs(sides) do if tt == t then local p = periph.wrap(s); if not filt or filt(s, p) then return p end end end
+    return nil
+  end
+  env.peripheral = periph
+
+  -- rednet
+  local rednet = {}
+  rednet.open = function() c.modemOpen = true end
+  rednet.send = function(id, msg, proto)
+    local t = computers[id]
+    if t and t.modemOpen then later(0.01, id, { "rednet_message", c.id, deepcopy(msg), proto, n = 4 }) end
+    return true
+  end
+  rednet.broadcast = function(msg, proto)
+    for id, t in pairs(computers) do if id ~= c.id and t.modemOpen then later(0.01, id, { "rednet_message", c.id, deepcopy(msg), proto, n = 4 }) end end
+  end
+  rednet.receive = function(proto, timeout)
+    local tid = timeout and cos.startTimer(timeout)
+    while true do
+      local ev = table.pack(cos.pullEvent())
+      if ev[1] == "rednet_message" and (proto == nil or ev[4] == proto) then return ev[2], ev[3], ev[4] end
+      if ev[1] == "timer" and ev[2] == tid then return nil end
+    end
+  end
+  rednet.host = function(proto, name) c.host = { proto, name } end
+  rednet.unhost = function() c.host = nil end
+  rednet.lookup = function(proto, name)
+    cos.sleep(0.1)
+    for id, t in pairs(computers) do if t.host and t.host[1] == proto and t.host[2] == name then return id end end
+  end
+  env.rednet = rednet
+
+  env.gps = { locate = function() cos.sleep(0.05); if c.turtle then return c.pos.x, c.pos.y, c.pos.z end return 0, 70, 0 end }
+
+  -- parallel
+  local function runParallel(any, ...)
+    local fns = { ... }
+    local cs = {}
+    for i, f in ipairs(fns) do cs[i] = { co = coroutine.create(f) } end
+    local ev = { n = 0 }
+    while true do
+      for _, t in ipairs(cs) do
+        if not t.dead and (t.filter == nil or t.filter == ev[1] or ev[1] == "terminate") then
+          local ok, f = coroutine.resume(t.co, table.unpack(ev, 1, ev.n))
+          if not ok then error(f, 0) end
+          if coroutine.status(t.co) == "dead" then t.dead = true; if any then return end else t.filter = f end
+        end
+      end
+      local alive = false
+      for _, t in ipairs(cs) do if not t.dead then alive = true end end
+      if not alive then return end
+      ev = table.pack(coroutine.yield())
+    end
+  end
+  env.parallel = { waitForAny = function(...) return runParallel(true, ...) end, waitForAll = function(...) return runParallel(false, ...) end }
+
+  -- read() for controller shell
+  env.read = function()
+    while true do
+      local s = c.script[1]
+      if s and s[1] <= NOW then table.remove(c.script, 1); out("> " .. s[2]); return s[2] end
+      cos.sleep(0.5)
+    end
+  end
+
+  -- turtle api
+  if c.turtle then
+    local T = {}
+    local function wait() cos.sleep(0.05) end
+    local function front(m)
+      if m == "u" then return c.pos.x, c.pos.y + 1, c.pos.z end
+      if m == "d" then return c.pos.x, c.pos.y - 1, c.pos.z end
+      if m == "b" then local v = ({ [0] = { 0, 1 }, { -1, 0 }, { 0, -1 }, { 1, 0 } })[c.dir]; return c.pos.x + v[1], c.pos.y, c.pos.z + v[2] end
+      local v = ({ [0] = { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } })[c.dir]
+      return c.pos.x + v[1], c.pos.y, c.pos.z + v[2]
+    end
+    local function move(m)
+      wait()
+      if c.fuel <= 0 then return false, "Out of fuel" end
+      local x, y, z = front(m)
+      if not PASS[World.get(x, y, z)] then return false, "Movement obstructed" end
+      if occupied(x, y, z) then return false, "Movement obstructed" end
+      c.pos = { x = x, y = y, z = z }
+      c.fuel = c.fuel - 1
+      return true
+    end
+    local function addItem(name, n)
+      for i = 1, 16 do local it = c.inv[i]; if it and it.name == name and it.count < 64 then local add = math.min(n, 64 - it.count); it.count = it.count + add; n = n - add; if n == 0 then return true end end end
+      for i = 1, 16 do if not c.inv[i] then c.inv[i] = { name = name, count = math.min(n, 64) }; n = n - math.min(n, 64); if n == 0 then return true end end end
+      return n == 0
+    end
+    c.addItem = addItem
+    local DROPS = { ["minecraft:stone"] = "minecraft:cobblestone", ["minecraft:coal_ore"] = "minecraft:coal", ["minecraft:iron_ore"] = "minecraft:raw_iron",
+      ["minecraft:diamond_ore"] = "minecraft:diamond", ["minecraft:deepslate_gold_ore"] = "minecraft:raw_gold", ["minecraft:redstone_ore"] = "minecraft:redstone" }
+    local function dig(m)
+      wait()
+      if c.kind == "loader" then return false, "No tool" end
+      local x, y, z = front(m)
+      local b = World.get(x, y, z)
+      if PASS[b] then return false, "Nothing to dig here" end
+      if b == "minecraft:bedrock" or occupied(x, y, z) then return false, "Unbreakable" end
+      World.set(x, y, z, "minecraft:air")
+      if oreCells[K(x, y, z)] then oreCells[K(x, y, z)] = nil; World.oresMined = (World.oresMined or 0) + 1 end
+      addItem(DROPS[b] or b, 1)
+      return true
+    end
+    local function inspect(m)
+      wait()
+      local x, y, z = front(m)
+      if occupied(x, y, z) then return true, { name = "computercraft:turtle_normal" } end
+      local b = World.get(x, y, z)
+      if b == "minecraft:air" then return false, "No block to inspect" end
+      return true, { name = b }
+    end
+    local function detect(m) local x, y, z = front(m); return not PASS[World.get(x, y, z)] or occupied(x, y, z) ~= nil end
+    T.forward = function() return move("f") end
+    T.back = function() return move("b") end
+    T.up = function() return move("u") end
+    T.down = function() return move("d") end
+    T.dig = function() return dig("f") end
+    T.digUp = function() return dig("u") end
+    T.digDown = function() return dig("d") end
+    T.inspect = function() return inspect("f") end
+    T.inspectUp = function() return inspect("u") end
+    T.inspectDown = function() return inspect("d") end
+    T.detect = function() return detect("f") end
+    T.detectUp = function() return detect("u") end
+    T.detectDown = function() return detect("d") end
+    T.attack = function() wait(); return false end
+    T.attackUp, T.attackDown = T.attack, T.attack
+    T.turnLeft = function() wait(); c.dir = (c.dir + 3) % 4; return true end
+    T.turnRight = function() wait(); c.dir = (c.dir + 1) % 4; return true end
+    T.select = function(i) c.sel = i; return true end
+    T.getSelectedSlot = function() return c.sel end
+    T.getItemCount = function(i) local it = c.inv[i or c.sel]; return it and it.count or 0 end
+    T.getItemDetail = function(i) local it = c.inv[i or c.sel]; return it and { name = it.name, count = it.count } or nil end
+    T.getFuelLevel = function() return c.fuel end
+    T.getFuelLimit = function() return 20000 end
+    T.refuel = function(n)
+      local it = c.inv[c.sel]
+      if not it or (it.name ~= "minecraft:coal" and it.name ~= "minecraft:coal_block") then return false end
+      n = n or it.count
+      if n == 0 then return true end
+      n = math.min(n, it.count)
+      c.fuel = c.fuel + n * 80
+      it.count = it.count - n
+      if it.count == 0 then c.inv[c.sel] = nil end
+      return true
+    end
+    local function drop(m, n)
+      wait()
+      local it = c.inv[c.sel]
+      if not it then return false end
+      n = math.min(n or it.count, it.count)
+      local x, y, z = front(m)
+      local o = occupied(x, y, z)
+      if o then o.addItem(it.name, n) end
+      it.count = it.count - n
+      if it.count == 0 then c.inv[c.sel] = nil end
+      return true
+    end
+    T.drop = function(n) return drop("f", n) end
+    T.dropUp = function(n) return drop("u", n) end
+    T.dropDown = function(n) return drop("d", n) end
+    T.placeUp = function() return false end
+    env.turtle = T
+  end
+
+  -- require
+  local cache = {}
+  env.require = function(name)
+    if cache[name] ~= nil then return cache[name] end
+    local path = SRC .. "/" .. name:gsub("%.", "/") .. ".lua"
+    local f = assert(loadfile(path, "t", env))
+    local r = f()
+    cache[name] = r == nil and true or r
+    return cache[name]
+  end
+  env.dofile = function(p) local f = assert(loadfile(rp(p), "t", env)); return f() end
+
+  local mainF = assert(loadfile(SRC .. "/" .. opts.program, "t", env))
+  c.co = coroutine.create(function() return mainF() end)
+  c.filter = nil
+  table.insert(c.events, { n = 0 })
+  c.env = env
+  return c
+end
+
+------------------------------------------------------------ setup
+local script = {
+  { 5, "new alpha" },
+  { 8, "fill alpha" },
+  { 9, "set alpha origin 6 40 -2" },
+  { 9.5, "set alpha heading north" },
+  { 10, "set alpha length 60" },
+  { 11, "start alpha" },
+  { 15, "list" },
+}
+local ctl = makeComputer({ program = "controller.lua", label = "ctl", script = script, monitor = true, verbose = true })
+local tlist = {}
+for i = 0, 6 do
+  tlist[#tlist + 1] = makeComputer({ program = "agent.lua", turtle = true, kind = "miner", pos = { x = i * 2, y = 60, z = 1 }, dir = 0, fuel = 3000,
+    items = { [1] = { "minecraft:coal", 32 } } })
+end
+for i = 0, 2 do
+  tlist[#tlist + 1] = makeComputer({ program = "agent.lua", turtle = true, kind = "loader", pos = { x = i * 2 + 1, y = 61, z = 3 }, dir = 2, fuel = 1500 })
+end
+
+------------------------------------------------------------ kernel
+local function runComputer(c)
+  local guard = 0
+  while #c.events > 0 and not c.dead do
+    guard = guard + 1
+    if guard > 10000 then error("event storm on #" .. c.id) end
+    local ev = table.remove(c.events, 1)
+    if c.filter == nil or c.filter == ev[1] or ev[1] == "terminate" then
+      local ok, f = coroutine.resume(c.co, table.unpack(ev, 1, ev.n))
+      if not ok then
+        print(string.format("[%7.2f] #%d CRASH: %s", NOW, c.id, tostring(f)))
+        print(debug.traceback(c.co))
+        c.dead = true
+      elseif coroutine.status(c.co) == "dead" then
+        print(string.format("[%7.2f] #%d exited", NOW, c.id)); c.dead = true
+      else c.filter = f end
+    end
+  end
+end
+
+local lastReport = 0
+while NOW < MAXTIME do
+  for _, c in pairs(computers) do runComputer(c) end
+  -- advance time
+  local tmin
+  for _, d in ipairs(delayed) do if not tmin or d.t < tmin then tmin = d.t end end
+  if not tmin then print("nothing scheduled"); break end
+  NOW = tmin
+  local keep = {}
+  for _, d in ipairs(delayed) do
+    if d.t <= NOW then local c = computers[d.cid]; if c and not c.dead then table.insert(c.events, d.ev) end
+    else keep[#keep + 1] = d end
+  end
+  delayed = keep
+  if NOW - lastReport >= 50 then
+    lastReport = NOW
+    local line = {}
+    for _, t in ipairs(tlist) do line[#line + 1] = string.format("#%d%s(%d,%d,%d)f%d", t.id, t.kind == "loader" and "L" or "", t.pos.x, t.pos.y, t.pos.z, t.fuel) end
+    print(string.format("== t=%.0f oresMined=%d %s", NOW, World.oresMined or 0, table.concat(line, " ")))
+  end
+end
+
+-- summary
+local remaining = 0
+for _ in pairs(oreCells) do remaining = remaining + 1 end
+print("ores mined:", World.oresMined or 0, "remaining in world:", remaining)
+for _, t in ipairs(tlist) do
+  local inv = {}
+  for i = 1, 16 do local it = t.inv[i]; if it then inv[#inv + 1] = it.name:gsub("minecraft:", "") .. "x" .. it.count end end
+  print(string.format("#%d %s %s pos=%d,%d,%d fuel=%d dead=%s inv=%s", t.id, t.kind, t.label or "", t.pos.x, t.pos.y, t.pos.z, t.fuel, tostring(t.dead), table.concat(inv, ",")))
+end
