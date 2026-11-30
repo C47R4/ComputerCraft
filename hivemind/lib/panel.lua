@@ -173,6 +173,8 @@ local function turtleLabel(m)
   return ("#%-4d %-6s F:%-6s %s"):format(m.id, tostring(m.kind), tostring(m.fuel or "?"), m.pos and U.key(m.pos) or "?")
 end
 
+local attachMenu   -- asagida tanimlanir (ayarlar menusu kullanir)
+
 ---------------------------------------------------------------- ayarlar menusu
 local CFG_LABEL = {
   length = "Rota uzunlugu", spread = "Kol araligi", detourMax = "Damar sapmasi",
@@ -370,7 +372,7 @@ function P.outpostsPage()
   end } } })
 end
 
-local function attachMenu(e)
+attachMenu = function(e)
   local ctl = P.ctl
   local opts = { { label = "(karakol yok - eski davranis: rota basina don)", value = false, bg = colors.gray } }
   local names = {}
