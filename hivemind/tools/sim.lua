@@ -47,11 +47,33 @@ for _, c in ipairs({ { 2, 39, -30 }, { 2, 40, -30 }, { 1, 40, -30 } }) do World.
 for _, c in ipairs({ { 15, 43, -12 }, { 16, 43, -12 }, { 16, 44, -12 }, { 16, 44, -13 } }) do
   World.set(c[1], c[2], c[3], "minecraft:diamond_ore"); oreCells[K(c[1], c[2], c[3])] = "minecraft:diamond_ore"
 end
--- karakol: dock (20,60,2), altinda bosaltma sandigi, ustunde 10 stak komurlu yakit sandigi
+-- karakol sunucusu: dock (20,60,2) dogu; bosaltma noktasi (21,60,1) altinda chest_1,
+-- yakit noktasi (22,60,1) ustunde chest_2 (6 stak komur); chest_3, chest_4 genel depo
 World.inv = {}
-World.set(20, 59, 2, "minecraft:chest"); World.inv[K(20, 59, 2)] = {}
-World.set(20, 61, 2, "minecraft:chest"); World.inv[K(20, 61, 2)] = {}
-for i = 1, 10 do World.inv[K(20, 61, 2)][i] = { name = "minecraft:coal", count = 64 } end
+local function chestAt(x, y, z) World.set(x, y, z, "minecraft:chest"); World.inv[K(x, y, z)] = {}; return K(x, y, z) end
+local WIRED = {
+  ["minecraft:chest_1"] = chestAt(21, 59, 1),
+  ["minecraft:chest_2"] = chestAt(22, 61, 1),
+  ["minecraft:chest_3"] = chestAt(30, 50, -8),
+  ["minecraft:chest_4"] = chestAt(31, 50, -8),
+}
+for i = 1, 20 do World.inv[WIRED["minecraft:chest_2"]][i] = { name = "minecraft:coal", count = 64 } end
+-- sandiga esya ekle (birlestir, 27 slot); eklenen miktari dondur
+local function invInsert(chest, name, n)
+  local moved = 0
+  for i = 1, 27 do
+    local st = chest[i]
+    if st and st.name == name and st.count < 64 then
+      local a = math.min(64 - st.count, n - moved); st.count = st.count + a; moved = moved + a
+    end
+    if moved >= n then return moved end
+  end
+  for i = 1, 27 do
+    if not chest[i] then local a = math.min(64, n - moved); chest[i] = { name = name, count = a }; moved = moved + a end
+    if moved >= n then return moved end
+  end
+  return moved
+end
 local function occupied(x, y, z)
   for _, c in pairs(computers) do
     if c.turtle and c.pos.x == x and c.pos.y == y and c.pos.z == z then return c end
@@ -197,7 +219,24 @@ local function makeComputer(opts)
     sides.top = "modem"
     if opts.monitor then sides.left = "monitor" end
   end
-  periph.getNames = function() local r = {} for s in pairs(sides) do r[#r + 1] = s end return r end
+  local wired = opts.wired or {}
+  local function invObj(key)
+    local chest = World.inv[key]
+    return {
+      size = function() return 27 end,
+      list = function() local r = {} for i = 1, 27 do if chest[i] then r[i] = { name = chest[i].name, count = chest[i].count } end end return r end,
+      getItemDetail = function(i) local st = chest[i]; return st and { name = st.name, count = st.count } end,
+      pushItems = function(to, slot, limit)
+        local st = chest[slot]
+        if not st or not wired[to] then return 0 end
+        local n = invInsert(World.inv[wired[to]], st.name, math.min(limit or st.count, st.count))
+        st.count = st.count - n
+        if st.count == 0 then chest[slot] = nil end
+        return n
+      end,
+    }
+  end
+  periph.getNames = function() local r = {} for s in pairs(sides) do r[#r + 1] = s end for n in pairs(wired) do r[#r + 1] = n end return r end
   periph.getType = function(s)
     if c.turtle and (s == "top" or s == "bottom" or s == "front") then
       local x, y, z = c.pos.x, c.pos.y, c.pos.z
@@ -205,10 +244,12 @@ local function makeComputer(opts)
       else local v = ({ [0] = { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } })[c.dir]; x, z = x + v[1], z + v[2] end
       if World.inv[K(x, y, z)] then return "minecraft:chest", "inventory" end
     end
+    if wired[s] then return "minecraft:chest", "inventory" end
     return sides[s]
   end
   periph.hasType = function(s, t) return periph.getType(s) == t end
   periph.wrap = function(s)
+    if wired[s] then return invObj(wired[s]) end
     if sides[s] == "modem" then return { isWireless = function() return true end } end
     if sides[s] == "monitor" then return monitor end
   end
@@ -380,7 +421,7 @@ local function makeComputer(opts)
       local chest = World.inv[K(x, y, z)]
       if o then o.addItem(it.name, n)
       elseif chest then
-        chest[#chest + 1] = { name = it.name, count = n }
+        n = invInsert(chest, it.name, n)
         World.deposited = World.deposited or {}
         World.deposited[it.name] = (World.deposited[it.name] or 0) + n
         it.count = it.count - n
@@ -455,9 +496,9 @@ end
 ------------------------------------------------------------ setup
 local script = {
   { 1, "block add *granite good" },
-  { 1.2, "outpost add base 20 60 2 east" },
+  { 4, "outposts" },
   -- solo: tek miner kendi tunelini kazar
-  { 5, "solo kazmaci 2" },
+  { 5, "solo kazmaci 3" },
   { 5.5, "set kazmaci origin 14 43 -2" },
   { 6, "set kazmaci heading north" },
   { 6.5, "set kazmaci length 40" },
@@ -487,6 +528,14 @@ touchSeq(14, { "#alpha", "AYAR", "Rota uzunlugu", "TEMIZLE", "7", "0", "TAMAM", 
 touchSeq(150, { "3D", ">>", "UST", "YAKIN", "UZAK", ">", "^", "XRAY", "DETAY", "LIDER", "MERKEZ",
   "MOD:ORBIT", "ILERI", "BAK^", "MOD:YURU", "KAPAT" })
 local ctl = makeComputer({ program = "controller.lua", label = "ctl", script = script, monitor = true, verbose = true })
+local station = makeComputer({ program = "station.lua", label = "karakol", wired = WIRED, verbose = true, script = {
+  { 0.5, "name base" }, { 0.7, "dock 20 60 2" }, { 0.9, "dir east" },
+  { 1.1, "point add deposit 21 60 1 down minecraft:chest_1" },
+  { 1.3, "point add fuel 22 60 1 up minecraft:chest_2" },
+  { 1.5, "point add fuel 20 61 2 up minecraft:chest_3" },  -- dock bitisigi: reddedilmeli
+  { 1.7, "chests" },
+  { 600, "status" },
+} })
 local tlist = {}
 for i = 0, 9 do
   tlist[#tlist + 1] = makeComputer({ program = "agent.lua", turtle = true, kind = "miner", pos = { x = i * 2 - 4, y = 60, z = 1 }, dir = 0, fuel = 3000,
@@ -609,9 +658,12 @@ print("yere atilan:", table.concat(dl, " "))
 local dp = {}
 for n, c in pairs(World.deposited or {}) do dp[#dp + 1] = n:gsub("minecraft:", "") .. "=" .. c end
 print("karakola birakilan:", table.concat(dp, " "))
-local coal = 0
-for _, st in pairs(World.inv[K(20, 61, 2)]) do coal = coal + st.count end
-print("yakit sandiginda kalan komur:", coal)
+local function dump(name)
+  local t = {}
+  for _, st in pairs(World.inv[WIRED[name]]) do t[#t + 1] = st.name:gsub("minecraft:", "") .. "x" .. st.count end
+  print(name, table.concat(t, ","))
+end
+for _, n in ipairs({ "minecraft:chest_1", "minecraft:chest_2", "minecraft:chest_3", "minecraft:chest_4" }) do dump(n) end
 for _, t in ipairs(tlist) do
   local inv = {}
   for i = 1, 16 do local it = t.inv[i]; if it then inv[#inv + 1] = it.name:gsub("minecraft:", "") .. "x" .. it.count end end

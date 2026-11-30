@@ -1,5 +1,14 @@
 -- Karakol (outpost) geometrisi.
 --
+-- Iki tur karakol vardir:
+--   * Basit karakol (kontrolcuden "outpost add"): tek nokta = dock; alti bosaltma, ustu yakit sandigi.
+--   * Sunuculu karakol (karakolda station.lua calisan bilgisayar): sunucu kendi noktalarini
+--     (yakit / bosaltma) bildirir; turtle'lar ayni anda farkli noktalarda hizmet alabilir.
+--     Sunucu bosaltma sandiklarindaki yakiti yakit sandiklarina, geri kalan her seyi genel depoya tasir.
+--
+-- Noktalar seride bitisik olmalidir (seridin sol yani, alti veya ustu; sag taraf park sirasidir).
+-- Dock'un kendisi de nokta olabilir.
+--
 -- Karakol = koordinatla verilen bir yanasma hucresi (dock, D). Kurulum:
 --   D'nin ALTINA bir sandik  -> turtle'lar malzemeyi buraya birakir
 --   D'nin USTUNE bir sandik  -> yakit (komur) buraya konur, turtle'lar buradan alir
@@ -48,6 +57,42 @@ function O.pathFromDock(o, k)
   local p = {}
   for i = 1, k do p[#p + 1] = O.lane(o, i) end
   p[#p + 1] = O.park(o, k)
+  return p
+end
+
+-- Karakolun noktalari (sunucusuz karakol icin tek birlesik nokta: dock)
+function O.points(o)
+  if o.points and #o.points > 0 then return o.points end
+  return { { id = 1, type = "both", pos = o.pos, depositSide = "down", fuelSide = "up" } }
+end
+
+-- Bir noktanin bagli oldugu serit indeksi; gecersizse nil, sebep
+function O.laneIndex(o, p)
+  local hx, hz, rx, rz = vec(o)
+  local dx, dy, dz = p.x - o.pos.x, p.y - o.pos.y, p.z - o.pos.z
+  local j = dx * hx + dz * hz
+  local lat = dx * rx + dz * rz
+  if j < 0 then return nil, "nokta dock'un arkasinda kaliyor" end
+  if lat == 0 and dy == 0 then
+    if j == 0 then return 0 end
+    return nil, "nokta seridin icinde olamaz (dock haric)"
+  end
+  if math.abs(lat) + math.abs(dy) ~= 1 then return nil, "nokta seride bitisik olmali (sol, ust veya alt)" end
+  if lat == 1 then return nil, "seridin sag tarafi park sirasi; noktayi sol tarafa koyun" end
+  if j == 0 then return nil, "dock'a bitisik nokta olamaz; en az 1 blok ileri koyun" end
+  return j
+end
+
+-- Seritte bir yerden digerine yol (baslangic haric).
+-- from/to: { pos=, j= } ; pos serit hucresi degilse once/sonra seride girilir
+function O.route(o, from, to)
+  local p = {}
+  local fromLane = U.eq(from.pos, O.lane(o, from.j))
+  if not fromLane then p[#p + 1] = O.lane(o, from.j) end
+  local step = (to.j >= from.j) and 1 or -1
+  for j = from.j + step, to.j, step do p[#p + 1] = O.lane(o, j) end
+  if from.j == to.j and fromLane and U.eq(from.pos, to.pos) then return p end
+  if not U.eq(to.pos, O.lane(o, to.j)) then p[#p + 1] = to.pos end
   return p
 end
 

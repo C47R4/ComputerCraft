@@ -63,10 +63,51 @@ Karakol, koordinatla tanımlanan bir yanaşma noktasıdır (dock). Birimler (sol
 - Park sırası ve şerit `D`'den seçilen yöne uzanır; miner'lar gerekirse kendileri kazar (her birime 10 park yeri).
 - Turtle'lar karakola dönerken her biri **kendi yükseklik katında** gelir (dock'un altından), yolları kesişmez;
   loader'lar miner'ların açtığı tünellerden, diğer turtle'ların durduğu hücrelerden kaçınarak gelir.
-- Hizmet sırayla yapılır (dock aynı anda tek turtle'a hizmet verir): park → şerit → dock → bırak + yakıt al → park.
+- Hizmet: park → boşaltma noktası → yakıt noktası → park. Noktalar ayrı ayrı, şerit sadece yürürken kilitlenir;
+  basit karakolda tek nokta dock'tur (bırak + yakıt al birlikte).
   - Miner'lar `outpostMinerFuel` (5000) yakıta kadar yakar, yanında 16 kömür taşır.
   - Loader'lar `outpostLoaderFuel` (5000) yakıta kadar yakar, yanında 64 kömür taşır (zincirdeki aktarım için).
   - Yakıt sandığı boşsa log'a uyarı düşer.
+
+### Karakol sunucusu (önerilen)
+
+Karakola bir bilgisayar koyup `station.lua` çalıştırırsan karakol bir sunucu olur:
+- Noktaları sen atarsın: **yakıt noktası** (turtle üstündeki/altındaki sandıktan kömür çeker) ve
+  **boşaltma noktası** (turtle sandığa bırakır). Birden fazla olabilir; turtle'lar farklı noktalarda **aynı anda** hizmet alır.
+- Sunucunun tek işi: boşaltma sandıklarındaki her eşyaya bakar; **yakıtsa yakıt noktalarının sandığına**,
+  değilse **genel depoya** taşır. Temizlik/ayıklama yapmaz (genel depoyu sonradan kendi sistemin, ör. trenle toplar).
+- Bir noktaya atanmamış her sandık **genel depodur**.
+- Yakıt stoğu ve depo doluluğu kontrolcüye bildirilir (panel `KARAKOL` sayfası, terminal `outposts`).
+  Yakıt noktası boşsa ya da genel depo doluysa uyarı düşer; turtle'lar stoğu olan yakıt noktasını tercih eder.
+
+**Donanım:** bilgisayar + kablosuz/ender modem (kontrolcü için) + kablolu modem ağı (tüm sandıklar bu ağa bağlı).
+Karakolun chunk'ı yüklü olmalı.
+
+**Kurulum** (karakol bilgisayarında):
+```
+wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hivemind/install.lua station
+```
+```
+name base                                        -- karakol adı (kontrolcüde bu adla görünür)
+dock 20 60 2                                     -- şeridin başı
+dir east                                         -- şerit ve park sırası yönü
+chests                                           -- kablolu ağdaki sandıklar ve rolleri
+point add deposit 21 60 1 down minecraft:chest_1 -- turtle (21,60,1)'de durur, altındaki sandığa bırakır
+point add fuel    22 60 1 up   minecraft:chest_2 -- turtle (22,60,1)'de durur, üstündeki sandıktan yakıt çeker
+points / point del <id> / status
+```
+- Turtle'ın durduğu nokta hücresi **şeride bitişik** olmalı (şeridin sol yanı, üstü ya da altı; sağ taraf park sırası)
+  ve dock'tan en az 1 blok ileride. Sunucu geçersiz noktayı reddeder.
+- Sonra kontrolcüde birimi bağla: `attach alpha base`. Karakolun ayarları sunucudan yönetilir.
+
+```
+ üstten görünüm (dir east)
+        [B1][Y2][  ]...        <- noktalar (şeridin solu): B = boşaltma, Y = yakıt
+   [D]  [L1][L2][L3]...        <- şerit (sadece yürürken kilitlenir)
+        [P1][P2][P3]...        <- park yerleri
+```
+
+### Basit karakol (sunucusuz)
 
 **Terminal:**
 ```
@@ -298,7 +339,8 @@ Turtle'lar: `@` lider, `<` `>` kollar, `M` ana loader, `s` yedek loader (sarı =
 | `lib/map.lua` | 3B harita deposu |
 | `lib/astar.lua` | Loaderlar için yol bulma |
 | `lib/blocks.lua` | Focus / good listeleri, eşya tahmini |
-| `lib/outpost.lua` | Karakol geometrisi (dock, şerit, park yerleri) |
+| `lib/outpost.lua` | Karakol geometrisi (dock, şerit, park yerleri, noktalar) |
+| `station.lua` | Karakol sunucusu: noktalar + yakıt/genel depo taşıma |
 | `lib/panel.lua` | Monitör arayüzü |
 | `lib/render3d.lua` | 3B ASCII görüntüleyici (voxel raycaster) |
 | `lib/sched.lua`, `lib/net.lua`, `lib/util.lua`, `lib/config.lua` | Yardımcılar |

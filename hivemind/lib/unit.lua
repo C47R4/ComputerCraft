@@ -765,6 +765,10 @@ function Unit:returnToOutpost(o, st)
     if U.online(m) and m.pos then order[#order + 1] = slot; idx[slot] = base + #order end
   end
   local maxK = base + #order
+  for _, p in ipairs(Outpost.points(o)) do
+    local j = Outpost.laneIndex(o, p.pos)
+    if j and j > maxK then maxK = j end
+  end
   local leader = self:member("leader")
   local function fail(why)
     if o.lockedBy == self.name then o.lockedBy = nil end
@@ -826,37 +830,104 @@ function Unit:returnToOutpost(o, st)
   end
   if o.lockedBy == self.name then o.lockedBy = nil end
 
-  -- 4) Sirayla hizmet: park -> dock (bosalt + yakit al) -> park
-  for _, slot in ipairs(order) do
-    local m = self:member(slot)
-    if U.online(m) and U.eq(m.pos, Outpost.park(o, idx[slot])) then
-      if not self:lockDock(o, st) then return end
-      local id = self.ctl.command(m, "goto", { pos = Outpost.lane(o, 0), path = Outpost.pathToDock(o, idx[slot]) })
-      self:waitAll({ [slot] = id }, 300, st)
-      if U.eq(m.pos, Outpost.lane(o, 0)) then
-        local loader = IS_LOADER[slot]
-        id = self.ctl.command(m, "service", {
-          fuelTarget = loader and cfg.outpostLoaderFuel or cfg.outpostMinerFuel,
-          keepFuel = loader and cfg.outpostLoaderKeep or cfg.outpostMinerKeep,
-        })
-        self:waitAll({ [slot] = id }, 120, st)
-        local want = loader and cfg.outpostLoaderFuel or cfg.outpostMinerFuel
-        if (m.fuel or 0) < want * 0.9 then
-          self:log("UYARI: " .. o.name .. " yakit sandigi bos olabilir! " .. slot .. " yakiti " .. tostring(m.fuel))
-        else
-          self:log(slot .. " karakolda hizmet aldi (yakit " .. tostring(m.fuel) .. ")")
+  -- 4) Hizmet: her turtle kendi basina park -> bosaltma noktasi -> yakit noktasi -> park.
+  --    Noktalar ayri ayri kilitlenir (farkli noktalarda ayni anda hizmet), serit sadece
+  --    yururken kilitlenir. Sunucusuz karakolda tek nokta dock'tur (bosalt + yakit birlikte).
+  local points = {}
+  for _, p in ipairs(Outpost.points(o)) do
+    local j = (U.eq(p.pos, o.pos)) and 0 or Outpost.laneIndex(o, p.pos)
+    if j then points[#points + 1] = { p = p, j = j } else self:log("Gecersiz nokta atlandi: " .. U.key(p.pos)) end
+  end
+  o.pointBusy = o.pointBusy or {}
+
+  local function acquireLane(owner)
+    while o.lockedBy and o.lockedBy ~= owner and U.now() - (o.lockedAt or 0) < 600 do
+      if self.state ~= st then return false end
+      os.sleep(0.3)
+    end
+    o.lockedBy, o.lockedAt = owner, U.now()
+    return true
+  end
+  local function releaseLane(owner) if o.lockedBy == owner then o.lockedBy = nil end end
+
+  local function acquirePoint(kind, owner)
+    local any = false
+    for _, pt in ipairs(points) do if pt.p.type == kind or pt.p.type == "both" then any = true end end
+    if not any then return nil end
+    while true do
+      if self.state ~= st then return nil end
+      local best
+      for _, pt in ipairs(points) do
+        local p = pt.p
+        if (p.type == kind or p.type == "both") and not o.pointBusy[p.id] then
+          -- yakit noktasinda stok bilgisi varsa dolu olani tercih et
+          if not best or (kind == "fuel" and (best.p.stock or 1) <= 0 and (p.stock or 1) > 0) then best = pt end
         end
-      else
-        self:log(slot .. " dock'a ulasamadi: " .. tostring(m.lastWhy))
       end
-      id = self.ctl.command(m, "goto", { pos = Outpost.park(o, idx[slot]), path = Outpost.pathFromDock(o, idx[slot]), face = o.dir })
-      self:waitAll({ [slot] = id }, 300, st)
-      o.lockedBy = nil
-      if self.state ~= st then return end
-    else
-      self:log(slot .. " park yerinde degil, hizmet atlandi")
+      if best then
+        o.pointBusy[best.p.id] = owner
+        if kind == "fuel" and best.p.stock and best.p.stock <= 0 then
+          self:log("UYARI: " .. o.name .. " yakit noktasi #" .. best.p.id .. " bos gorunuyor")
+        end
+        return best
+      end
+      os.sleep(0.3)
     end
   end
+
+  local function serviceOne(slot)
+    local m = self:member(slot)
+    local k = idx[slot]
+    if not (U.online(m) and U.eq(m.pos, Outpost.park(o, k))) then
+      self:log(slot .. " park yerinde degil, hizmet atlandi")
+      return
+    end
+    local owner = self.name .. ":" .. slot
+    local loader = IS_LOADER[slot]
+    local cur = { pos = Outpost.park(o, k), j = k }
+    local held
+    local function travel(dest)
+      if not acquireLane(owner) then return false end
+      local id = self.ctl.command(m, "goto", { pos = dest.pos, path = Outpost.route(o, cur, dest) })
+      self:waitAll({ [slot] = id }, 300, st)
+      releaseLane(owner)
+      if U.eq(m.pos, dest.pos) then cur = dest; return true end
+      self:log(slot .. " karakolda hedefe ulasamadi: " .. tostring(m.lastWhy))
+      return false
+    end
+    local function visit(kind)
+      local pt = acquirePoint(kind, owner)
+      if not pt then return false end
+      if not travel({ pos = pt.p.pos, j = pt.j }) then o.pointBusy[pt.p.id] = nil; return false end
+      if held then o.pointBusy[held.p.id] = nil end
+      held = pt
+      local both = pt.p.type == "both"
+      local id = self.ctl.command(m, "service", {
+        deposit = (kind == "deposit") or both,
+        fuel = (kind == "fuel") or both,
+        depositSide = pt.p.depositSide or pt.p.side or "down",
+        fuelSide = pt.p.fuelSide or pt.p.side or "up",
+        fuelTarget = loader and cfg.outpostLoaderFuel or cfg.outpostMinerFuel,
+        keepFuel = loader and cfg.outpostLoaderKeep or cfg.outpostMinerKeep,
+      })
+      self:waitAll({ [slot] = id }, 120, st)
+      return both
+    end
+    local both = visit("deposit")
+    if not both and self.state == st then visit("fuel") end
+    if self.state == st then travel({ pos = Outpost.park(o, k), j = k }) end
+    if held then o.pointBusy[held.p.id] = nil end
+    local want = loader and cfg.outpostLoaderFuel or cfg.outpostMinerFuel
+    if (m.fuel or 0) < want * 0.9 then
+      self:log("UYARI: " .. slot .. " yeterli yakit alamadi (" .. tostring(m.fuel) .. "), yakit sandigi bos olabilir")
+    else
+      self:log(slot .. " karakolda hizmet aldi (yakit " .. tostring(m.fuel) .. ")")
+    end
+  end
+
+  local tasks = {}
+  for _, slot in ipairs(order) do tasks[#tasks + 1] = function() serviceOne(slot) end end
+  if #tasks > 0 then parallel.waitForAll(table.unpack(tasks)) end
 
   if self.state ~= st then return end
   if self.autoResume and not self.parent then

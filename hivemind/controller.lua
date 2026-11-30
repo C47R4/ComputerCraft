@@ -34,7 +34,9 @@ end
 ---------------------------------------------------------------- kalicilik
 function Ctl.save()
   local data = { units = {}, swarms = {}, members = {}, blocks = Blocks.export(), mapBounds = Map.bounds, outposts = {} }
-  for n, o in pairs(Ctl.outposts) do data.outposts[n] = { name = o.name, pos = o.pos, dir = o.dir } end
+  for n, o in pairs(Ctl.outposts) do
+    data.outposts[n] = { name = o.name, pos = o.pos, dir = o.dir, server = o.server, points = o.points }
+  end
   for name, u in pairs(Ctl.units) do data.units[name] = u:serialize() end
   for name, sw in pairs(Ctl.swarms) do data.swarms[name] = sw:serialize() end
   for id, m in pairs(Ctl.members) do
@@ -55,7 +57,9 @@ function Ctl.load()
   if type(data) ~= "table" then return end
   if data.blocks then Blocks.import(data.blocks) end
   if data.mapBounds then Map.bounds = data.mapBounds end
-  for n, o in pairs(data.outposts or {}) do Ctl.outposts[n] = { name = n, pos = o.pos, dir = o.dir or 0 } end
+  for n, o in pairs(data.outposts or {}) do
+    Ctl.outposts[n] = { name = n, pos = o.pos, dir = o.dir or 0, server = o.server, points = o.points }
+  end
   for id, m in pairs(data.members or {}) do
     Ctl.members[id] = { id = id, label = m.label, kind = m.kind, pos = m.pos, dir = m.dir, lastDone = 0 }
   end
@@ -102,6 +106,7 @@ end
 ---------------------------------------------------------------- mesajlar
 function Ctl.handle(id, msg)
   if type(msg) ~= "table" then return end
+  if msg.t == "station" then return Ctl.onStation(id, msg) end
   local m = Ctl.members[id]
   if msg.t == "hello" or msg.t == "hb" then
     if not m then
@@ -397,6 +402,8 @@ end
 function Ctl.outpostSet(name, pos, dir)
   name = name and tostring(name)
   if not name or name == "" then return false, "karakol adi bos" end
+  local ex = Ctl.outposts[name]
+  if ex and ex.server then return false, name .. " bir sunucu tarafindan yonetiliyor; ayarlari sunucudan yapin" end
   if not pos or not (pos.x and pos.y and pos.z) then return false, "koordinat eksik" end
   local o = Ctl.outposts[name]
   if not o then o = { name = name }; Ctl.outposts[name] = o; Ctl.log("Karakol eklendi: " .. name) end
@@ -414,6 +421,29 @@ function Ctl.outpostDel(name)
   Ctl.log("Karakol silindi: " .. name)
   Ctl.dirty = true
   return true
+end
+
+-- Karakol sunucusundan gelen kayit/durum
+function Ctl.onStation(id, msg)
+  if type(msg.name) ~= "string" or type(msg.dock) ~= "table" then return end
+  local o = Ctl.outposts[msg.name]
+  if not o then
+    o = { name = msg.name }
+    Ctl.outposts[msg.name] = o
+    Ctl.log("Karakol sunucusu baglandi: " .. msg.name .. " (#" .. id .. ")")
+  elseif o.server ~= id then
+    Ctl.log("Karakol " .. msg.name .. " artik sunucu #" .. id .. " tarafindan yonetiliyor")
+  end
+  local changed = not U.eq(o.pos, msg.dock) or o.dir ~= msg.dir or #(o.points or {}) ~= #(msg.points or {})
+  o.pos, o.dir, o.server = msg.dock, msg.dir or 0, id
+  o.points = msg.points or {}
+  o.status = msg.status
+  o.lastSeen = U.now()
+  if o.status and o.status.warn and o.status.warn ~= o.lastWarn then
+    Ctl.log("Karakol " .. o.name .. " uyari: " .. o.status.warn)
+  end
+  o.lastWarn = o.status and o.status.warn
+  if changed then Ctl.dirty = true end
 end
 
 -- Birimi/suruyu karakola bagla (name nil -> baglantiyi kaldir)
@@ -636,6 +666,18 @@ CMDS.outposts = function()
     for un, u in pairs(Ctl.units) do if u.outpost == n and not u.parent then users[#users + 1] = un end end
     for sn, sw in pairs(Ctl.swarms) do if sw.outpost == n then users[#users + 1] = "#" .. sn end end
     print(("%-10s %s yon:%s  bagli: %s"):format(n, U.key(o.pos), U.dirName(o.dir), table.concat(users, ",")))
+    if o.server then
+      local on = o.lastSeen and (U.now() - o.lastSeen) < 15
+      local st = o.status or {}
+      print(("   sunucu #%d %s  yakit:%s  depo bos:%s/%s  bekleyen:%s%s"):format(o.server, on and "cevrimici" or "CEVRIMDISI",
+        tostring(st.fuel or "?"), tostring(st.storageFree or "?"), tostring(st.storageSlots or "?"), tostring(st.pending or "?"),
+        st.warn and ("  UYARI: " .. st.warn) or ""))
+      for _, p in ipairs(o.points or {}) do
+        print(("   #%d %-7s %s %s%s"):format(p.id, p.type, U.key(p.pos), p.side, p.stock and ("  yakit:" .. p.stock) or ""))
+      end
+    else
+      print("   basit karakol: dock alti bosaltma, ustu yakit")
+    end
   end
   if not any then print("Karakol yok. outpost add <ad> <x> <y> <z> [yon]") end
 end

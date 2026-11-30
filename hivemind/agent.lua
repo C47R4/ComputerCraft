@@ -463,7 +463,7 @@ CMD.service = function(c)
   local keep = c.keepFuel or 16
   local deposited, kept = 0, 0
   -- 1) bosalt: yakit (keep kadar) ve bosaltma sandiklari haric her sey
-  if hasInventory(dep.per) then
+  if c.deposit ~= false and hasInventory(dep.per) then
     for i = 1, 16 do
       local n = Inv.name[i]
       if n then
@@ -485,7 +485,7 @@ CMD.service = function(c)
   end
   -- 2) yakit al: ustteki sandiktan cek, hedefe kadar yak
   local got = 0
-  if hasInventory(fu.per) then
+  if c.fuel ~= false and hasInventory(fu.per) then
     local guard = 0
     while Nav.fuel() < (c.fuelTarget or cfg.outpostMinerFuel) and guard < 64 do
       guard = guard + 1

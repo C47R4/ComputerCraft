@@ -273,6 +273,29 @@ local function outpostEditor(o)
     local users = {}
     for un, u in pairs(ctl.units) do if u.outpost == o.name and not u.parent then users[#users + 1] = un end end
     for sn, sw in pairs(ctl.swarms) do if sw.outpost == o.name then users[#users + 1] = "#" .. sn end end
+    if o.server then
+      local on = o.lastSeen and (U.now() - o.lastSeen) < 15
+      local st = o.status or {}
+      local items = {
+        { label = ("Sunucu #%d  %s"):format(o.server, on and "cevrimici" or "CEVRIMDISI"), fg = on and colors.lime or colors.red },
+        { label = "Dock: " .. U.key(o.pos) .. "  park yonu: " .. U.dirName(o.dir), fg = colors.lightGray },
+        { label = ("Yakit stogu: %s   Genel depo: %s/%s bos slot"):format(tostring(st.fuel or "?"),
+          tostring(st.storageFree or "?"), tostring(st.storageSlots or "?")), fg = colors.white },
+        { label = ("Bosaltmada bekleyen: %s   Tasinan: %s"):format(tostring(st.pending or "?"), tostring(st.moved or "?")), fg = colors.white },
+      }
+      if st.warn then items[#items + 1] = { label = "UYARI: " .. st.warn, fg = colors.red } end
+      items[#items + 1] = { label = "Noktalar:", fg = colors.yellow }
+      for _, p in ipairs(o.points or {}) do
+        items[#items + 1] = {
+          label = ("  #%d %-7s %s  sandik %s%s"):format(p.id, p.type == "fuel" and "YAKIT" or "BOSALT", U.key(p.pos),
+            p.side == "up" and "ustte" or "altta", p.stock and ("  stok " .. p.stock) or ""),
+          fg = p.type == "fuel" and ((p.stock or 1) > 0 and colors.yellow or colors.red) or colors.lightBlue,
+        }
+      end
+      items[#items + 1] = { label = "Bagli: " .. (#users > 0 and table.concat(users, ", ") or "-"), fg = colors.lightGray }
+      items[#items + 1] = { label = "Ayarlar karakol sunucusunun terminalinden yapilir.", fg = colors.gray }
+      return items
+    end
     return {
       { label = "Dock: " .. U.key(o.pos) .. "  (degistir)", fn = function()
         pickCoords("Dock", o.pos, function(p) try(ctl.outpostSet(o.name, p, o.dir)) end)
@@ -298,7 +321,12 @@ function P.outpostsPage()
     table.sort(names)
     for _, n in ipairs(names) do
       local o = ctl.outposts[n]
-      items[#items + 1] = { label = ("K %-12s %s  park:%s"):format(n, U.key(o.pos), U.dirName(o.dir)), bg = colors.orange,
+      local tag = ""
+      if o.server then
+        local on = o.lastSeen and (U.now() - o.lastSeen) < 15
+        tag = on and ("  [sunucu yakit:" .. tostring(o.status and o.status.fuel or "?") .. "]") or "  [SUNUCU KAPALI]"
+      end
+      items[#items + 1] = { label = ("K %-12s %s  park:%s%s"):format(n, U.key(o.pos), U.dirName(o.dir), tag), bg = colors.orange,
         fn = function() outpostEditor(o) end }
     end
     if #items == 0 then items[1] = { label = "(karakol yok)", fg = colors.gray } end
@@ -779,6 +807,12 @@ local function drawMain(ctl, W, H)
     if o.pos.y == P.y then
       local k = o.pos.x .. "," .. o.pos.z
       if not occ[k] then occ[k] = { c = "K", fg = colors.orange } end
+    end
+    for _, p in ipairs(o.points or {}) do
+      if p.pos.y == P.y then
+        local k = p.pos.x .. "," .. p.pos.z
+        if not occ[k] then occ[k] = { c = p.type == "fuel" and "Y" or "B", fg = colors.orange } end
+      end
     end
   end
   local x0, z0 = cx - math.floor(mapW / 2), cz - math.floor(mapH / 2)
