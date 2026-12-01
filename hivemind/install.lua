@@ -6,7 +6,7 @@ local BRANCH = "main"
 local BASE = "https://raw.githubusercontent.com/C47R4/ComputerCraft/" .. BRANCH .. "/hivemind/"
 
 local common = { "lib/util.lua", "lib/config.lua", "lib/net.lua", "lib/blocks.lua" }
-local controllerFiles = { "lib/map.lua", "lib/astar.lua", "lib/sched.lua", "lib/outpost.lua", "lib/unit.lua", "lib/swarm.lua", "lib/render3d.lua", "lib/panel.lua", "controller.lua" }
+local controllerFiles = { "lib/map.lua", "lib/astar.lua", "lib/sched.lua", "lib/outpost.lua", "lib/unit.lua", "lib/swarm.lua", "lib/render3d.lua", "lib/score.lua", "lib/watch.lua", "lib/panel.lua", "controller.lua" }
 local turtleFiles = { "lib/nav.lua", "agent.lua" }
 local stationFiles = { "lib/outpost.lua", "station.lua" }
 

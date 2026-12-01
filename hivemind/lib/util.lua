@@ -109,6 +109,24 @@ function U.online(m, limit)
   return m ~= nil and m.lastSeen ~= nil and (U.now() - m.lastSeen) < (limit or 15)
 end
 
+-- Sure: 45 -> "45 sn", 200 -> "3 dk", 4500 -> "1 sa 15 dk"
+function U.dur(sec)
+  sec = math.max(0, math.floor(sec or 0))
+  if sec < 60 then return sec .. " sn" end
+  if sec < 3600 then return math.floor(sec / 60) .. " dk" end
+  local h, m = math.floor(sec / 3600), math.floor(sec % 3600 / 60)
+  return h .. " sa" .. (m > 0 and (" " .. m .. " dk") or "")
+end
+
+-- 12345 -> "12.345"
+function U.num(n)
+  local s = tostring(math.floor((n or 0) + 0.5))
+  local neg = s:sub(1, 1) == "-"
+  if neg then s = s:sub(2) end
+  s = s:reverse():gsub("(%d%d%d)", "%1."):reverse():gsub("^%.", "")
+  return (neg and "-" or "") .. s
+end
+
 function U.split(s)
   local r = {}
   for w in tostring(s):gmatch("%S+") do r[#r + 1] = w end

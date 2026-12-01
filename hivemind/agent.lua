@@ -261,7 +261,7 @@ end
 local function status(t)
   local f = Nav.fuel()
   return {
-    t = t or "hb", ver = 3, kind = A.kind, label = os.getComputerLabel(),
+    t = t or "hb", ver = 4, kind = A.kind, label = os.getComputerLabel(),
     pos = Nav.pos, dir = Nav.dir, fuel = (f == math.huge) and 999999 or f,
     fuelItems = fuelItemCount(), free = Inv.empties(), full = A.full,
     state = A.state, lastDone = A.lastDone, ores = A.ores, mined = A.mined, dropped = A.dropped,

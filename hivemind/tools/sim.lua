@@ -215,13 +215,38 @@ local function makeComputer(opts)
   env.textutils = { serialize = serialize, unserialize = unserialize, formatTime = function() return "" end }
 
   -- peripherals
+  -- Monitor: ekrani bir tamponda tutar (SIM_MON=GxY ile boyut; ekran goruntusu: dumpScreen)
+  local MW, MH = 100, 50
+  if os.getenv("SIM_MON") then MW, MH = os.getenv("SIM_MON"):match("(%d+)x(%d+)"); MW, MH = tonumber(MW), tonumber(MH) end
+  local scr = { ch = {}, fg = {}, bg = {}, x = 1, y = 1, f = "0", b = "f" }
+  local function hx(col) return string.format("%x", math.floor(math.log(col, 2) + 0.5)) end
+  local function clr(y) scr.ch[y], scr.fg[y], scr.bg[y] = {}, {}, {}; for x = 1, MW do scr.ch[y][x], scr.fg[y][x], scr.bg[y][x] = " ", scr.f, scr.b end end
+  for y = 1, MH do clr(y) end
+  local function put(s, f, b)
+    for i = 1, #s do
+      local x = scr.x + i - 1
+      if scr.y >= 1 and scr.y <= MH and x >= 1 and x <= MW then
+        scr.ch[scr.y][x], scr.fg[scr.y][x], scr.bg[scr.y][x] = s:sub(i, i), f and f:sub(i, i) or scr.f, b and b:sub(i, i) or scr.b
+      end
+    end
+    scr.x = scr.x + #s
+  end
   local monitor = {
-    getSize = function() return 100, 50 end,
-    setTextScale = function() end, clear = function() end, clearLine = function() end,
-    setCursorPos = function() end, setBackgroundColor = function(col) assert(type(col) == "number") end,
-    setTextColor = function(col) assert(type(col) == "number", "bad color") end, write = function(s) assert(type(s) == "string") end,
-    blit = function(a, b, cc) assert(#a == #b and #b == #cc, "blit len mismatch " .. #a .. " " .. #b .. " " .. #cc) assert(not b:find("[^0-9a-f]") and not cc:find("[^0-9a-f]"), "bad blit chars") end,
+    getSize = function() return MW, MH end,
+    setTextScale = function() end,
+    clear = function() for y = 1, MH do clr(y) end end,
+    clearLine = function() if scr.y >= 1 and scr.y <= MH then clr(scr.y) end end,
+    setCursorPos = function(x, y) scr.x, scr.y = x, y end,
+    setBackgroundColor = function(col) assert(type(col) == "number"); scr.b = hx(col) end,
+    setTextColor = function(col) assert(type(col) == "number", "bad color"); scr.f = hx(col) end,
+    write = function(s) assert(type(s) == "string"); put(s) end,
+    blit = function(a, b, cc)
+      assert(#a == #b and #b == #cc, "blit len mismatch " .. #a .. " " .. #b .. " " .. #cc)
+      assert(not b:find("[^0-9a-f]") and not cc:find("[^0-9a-f]"), "bad blit chars")
+      put(a, b, cc)
+    end,
   }
+  c.screen, c.screenW, c.screenH = scr, MW, MH
   local periph = {}
   local sides = {}
   if c.turtle then
@@ -513,36 +538,58 @@ end
 local script = {
   { 1, "block add *granite good" },
   { 4, "outposts" },
-  -- solo: tek miner kendi tunelini kazar
+  -- solo: tek miner, otomatik kazi (terminalden)
   { 5, "solo kazmaci 3" },
-  { 5.5, "set kazmaci origin 14 43 -2" },
-  { 6, "set kazmaci heading north" },
-  { 6.5, "set kazmaci length 40" },
+  { 6.5, "set kazmaci length 30" },
   { 6.7, "attach kazmaci base" },
-  { 6.8, "set kazmaci fuelMargin 2900" },
-  { 7, "start kazmaci" },
-  -- suru: kalan turtle'lar 2 gruba bolunur, ust uste ilerler
+  { 7, "baslat kazmaci" },
+  -- suru: kalan turtle'lar 2 gruba bolunur; panelden BASLAT
   { 8, "autoswarm alpha 2" },
   { 8.5, "attach alpha base" },
-  { 9, "set alpha origin 6 39 -2" },
-  { 9.5, "set alpha heading north" },
-  { 10, "set alpha length 60" },
-  { 11, "start alpha" },
+  { 10, "set alpha length 40" },
   { 15, "units" },
   { 20, "blocks" },
   { 20.5, "info alpha" },
+  { 400, "auto" },
+  { 401, "alerts" },
+  { 900, "durdur kazmaci" },
+  { 1450, "auto" },
+  { 1451, "score" },
+  { 1452, "score all" },
+  { 1453, "alerts" },
 }
 -- monitore dokunma senaryosu: {zaman, dugme etiketi} ("#n" = n. eslesme)
 TOUCHES = {}
 local function touchSeq(t0, labels) for i, l in ipairs(labels) do TOUCHES[#TOUCHES + 1] = { t0 + i * 0.3, l } end end
 -- 1) panelden yeni focus blok: amethyst_block, simge $, renk purple
-touchSeq(2, { "BLOK", "+ YENI BLOK", "(dokun ve yaz)", "a", "m", "e", "t", "h", "y", "s", "t", "_", "b", "l", "o", "c", "k", "TAMAM",
+touchSeq(2, { "MENU", "BLOK LISTELERI", "+ YENI BLOK", "(dokun ve yaz)", "a", "m", "e", "t", "h", "y", "s", "t", "_", "b", "l", "o", "c", "k", "TAMAM",
   "SEC#1", "$", "SEC#2", "purple", "EKLE", "GERI" })
--- 2) suru ayari panelden: rota uzunlugu 70
-touchSeq(14, { "#alpha", "AYAR", "Rota uzunlugu", "TEMIZLE", "7", "0", "TAMAM", "GERI" })
+-- 2) suru ayari panelden: rota uzunlugu 40, sonra BASLAT (otomatik kazi)
+touchSeq(12, { "alpha", "AYAR", "Rota uzunlugu", "TEMIZLE", "4", "0", "TAMAM", "GERI", "BASLAT", "EVET" })
 -- 3) 3B goruntuleyici
-touchSeq(150, { "3D", ">>", "UST", "YAKIN", "UZAK", ">", "^", "XRAY", "DETAY", "LIDER", "MERKEZ",
+touchSeq(150, { "KAPAT", "MENU", "3D GORUNUM", ">>", "UST", "YAKIN", "UZAK", ">", "^", "XRAY", "DETAY", "LIDER", "MERKEZ",
   "MOD:ORBIT", "ILERI", "BAK^", "MOD:YURU", "KAPAT" })
+-- 4) elle kontrol menusu kilitli mi (otomatik acik), menuler aciliyor mu
+touchSeq(170, { "KAPAT", "alpha", "ELLE", "GERI", "MENU", "TURTLE'LAR", "GERI", "MENU", "UYARILAR", "GERI", "MENU", "SKOR TABLOSU", "KAPAT" })
+-- 5) suruyu DURDUR: karakola doner, sefer raporu acilir
+touchSeq(700, { "KAPAT", "alpha", "DURDUR", "EVET" })
+SCREENS = { 30, 152, 160, 170.5, 171, 400, 701, 702, 1000, 1200, 1499 }
+-- elle kontrol menusu (otomatik kapaliyken) ve uyarilar sayfasi
+touchSeq(870, { "KAPAT", "alpha", "BASLAT", "EVET" })
+SCREENS[#SCREENS + 1] = 1050
+SCREENS[#SCREENS + 1] = 1100
+touchSeq(1060, { "KAPAT", "alpha", "UYARI" })
+SCREENS[#SCREENS + 1] = 1062
+touchSeq(1063, { "alpha-g2/L3" })
+SCREENS[#SCREENS + 1] = 1065
+touchSeq(1066, { "HARITADA GOSTER" })
+SCREENS[#SCREENS + 1] = 1068
+touchSeq(1300, { "KAPAT", "kazmaci", "ELLE" })
+touchSeq(1310, { "GERI", "MENU", "TURTLE'LAR" })
+touchSeq(1320, { "GERI" })
+SCREENS[#SCREENS + 1] = 1305
+SCREENS[#SCREENS + 1] = 1315
+table.sort(SCREENS)
 local ctl = makeComputer({ program = "controller.lua", label = "ctl", script = script, monitor = true, verbose = true })
 local station = makeComputer({ program = "station.lua", label = "karakol", wired = WIRED, verbose = true, script = {
   { 0.5, "name base" }, { 0.7, "dock 20 60 2" }, { 0.9, "dir east" },
@@ -586,23 +633,56 @@ local function doTouch(label)
   if not P then print("panel yok"); return end
   local want, nth = label:match("^(.-)#(%d+)$")
   want = want or label; nth = tonumber(nth) or 1
-  local found = 0
-  for _, b in ipairs(P.buttons) do
-    local l = (b.label or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    if l == want or (#want > 2 and l:find(want, 1, true)) then
-      found = found + 1
-      if found == nth then
-        table.insert(ctl.events, { "monitor_touch", "left", b.x1, b.y, n = 4 })
-        print(string.format("[%7.2f] TOUCH '%s'", NOW, label))
-        return
+  -- once tam eslesme, sonra icinde gecen
+  for pass = 1, 2 do
+    local found = 0
+    for _, b in ipairs(P.buttons) do
+      local l = (b.label or ""):gsub("^%s+", ""):gsub("%s+$", "")
+      if l == want or (pass == 2 and #want > 2 and l:find(want, 1, true)) then
+        found = found + 1
+        if found == nth then
+          table.insert(ctl.events, { "monitor_touch", "left", b.x1, b.y, n = 4 })
+          print(string.format("[%7.2f] TOUCH '%s'", NOW, label))
+          return
+        end
       end
     end
   end
-  print(string.format("[%7.2f] TOUCH FAILED '%s' (ekranda yok)", NOW, label))
+  local have = {}
+  for _, b in ipairs(P.buttons) do have[#have + 1] = (b.label or ""):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 14) end
+  print(string.format("[%7.2f] TOUCH FAILED '%s' (ekranda yok; var: %s)", NOW, label, table.concat(have, "|"):sub(1, 300)))
 end
+local function dumpScreen(tag)
+  local scr = ctl.screen
+  local f = io.open(SIMDIR .. "/screen_" .. tag .. ".txt", "w")
+  for y = 1, ctl.screenH do f:write(table.concat(scr.ch[y]), "\n") end
+  f:close()
+  local PAL = { ["0"] = "#f0f0f0", ["1"] = "#f2b233", ["2"] = "#e57fd8", ["3"] = "#99b2f2", ["4"] = "#dede6c", ["5"] = "#7fcc19",
+    ["6"] = "#f2b2cc", ["7"] = "#4c4c4c", ["8"] = "#999999", ["9"] = "#4c99b2", a = "#b266e5", b = "#3366cc", c = "#7f664c",
+    d = "#57a64e", e = "#cc4c4c", f = "#111111" }
+  local h = io.open(SIMDIR .. "/screen_" .. tag .. ".html", "w")
+  h:write('<html><body style="background:#000;margin:0"><pre style="font:14px/16px monospace;margin:4px">')
+  for y = 1, ctl.screenH do
+    for x = 1, ctl.screenW do
+      local ch = scr.ch[y][x]
+      ch = (ch == "<" and "&lt;") or (ch == ">" and "&gt;") or (ch == "&" and "&amp;") or ch
+      h:write(('<span style="color:%s;background:%s">%s</span>'):format(PAL[scr.fg[y][x]] or "#fff", PAL[scr.bg[y][x]] or "#000", ch))
+    end
+    h:write("\n")
+  end
+  h:write("</pre></body></html>")
+  h:close()
+end
+-- Dunya olaylari: bir turtle'i "kaybet" (yuklu olmayan chunk'ta kalmis gibi sinyal kesilir), sonra geri getir
+local EVENTS = {
+  { 1000, function() local c = computers[12]; c.frozen = true; print(string.format("[%7.2f] OLAY: #12 donduruldu (chunk disi)", NOW)) end },
+  { 1180, function() local c = computers[12]; c.frozen = nil; print(string.format("[%7.2f] OLAY: #12 geri geldi", NOW)) end },
+}
 local lastReport = 0
 while NOW < MAXTIME do
-  for _, c in pairs(computers) do runComputer(c) end
+  while EVENTS[1] and EVENTS[1][1] <= NOW do table.remove(EVENTS, 1)[2]() end
+  for _, c in pairs(computers) do if not c.frozen then runComputer(c) end end
+  while SCREENS[1] and SCREENS[1] <= NOW do dumpScreen(tostring(table.remove(SCREENS, 1))) end
   while TOUCHES[1] and TOUCHES[1][1] <= NOW do
     doTouch(table.remove(TOUCHES, 1)[2])
     runComputer(ctl)
@@ -615,7 +695,7 @@ while NOW < MAXTIME do
   NOW = tmin
   local keep = {}
   for _, d in ipairs(delayed) do
-    if d.t <= NOW then local c = computers[d.cid]; if c and not c.dead then table.insert(c.events, d.ev) end
+    if d.t <= NOW then local c = computers[d.cid]; if c and not c.dead and not (c.frozen and d.ev[1] == "rednet_message") then table.insert(c.events, d.ev) end
     else keep[#keep + 1] = d end
   end
   delayed = keep

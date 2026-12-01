@@ -57,7 +57,12 @@ function Unit.new(ctl, name, kind, data)
   self.autoStart = false
   self.lastFeed = 0
   self.offlineSince = nil
+  self.stateAt = U.now()
   if data then
+    self.auto = data.auto            -- otomatik kazi kaydi (bant, yon...)
+    self.trip = data.trip            -- suren seferin baslangic anlik kopyasi (skor tablosu)
+    self.returnWhy = data.returnWhy
+    self.routeDone = data.routeDone      -- rota sonuna kadar kazildi (otomatik kazi siradaki rotaya gecer)
     U.merge(self.cfg, data.cfg)
     self.slots = data.slots or {}
     self.origin = data.origin
@@ -77,6 +82,7 @@ function Unit:serialize()
     kind = self.kind, parent = self.parent, outpost = self.outpost, resumeS = self.resumeS,
     cfg = self.cfg, slots = self.slots, origin = self.origin, heading = self.heading,
     s = self.s, d = self.d, state = self.state, stats = self.stats,
+    auto = self.auto, trip = self.trip, returnWhy = self.returnWhy, routeDone = self.routeDone,
   }
 end
 
@@ -150,9 +156,20 @@ end
 function Unit:log(msg) self.ctl.log("[" .. self.name .. "] " .. msg) end
 
 function Unit:setState(st, msg)
+  if st ~= self.state then self.stateAt = U.now() end
   self.state = st
   if msg then self.msg = msg; self:log(msg) end
+  -- karakoldan/baslangictan cikis: yeni sefer (suru icindeki gruplarin seferini suru tutar)
+  if (st == "deploying" or st == "mining") and not self.trip and not self.parent and self.ctl.tripBegin then
+    self.ctl.tripBegin(self)
+  end
   self.ctl.dirty = true
+end
+
+-- Sefer bitti (karakola/eve donuldu): skor tablosu
+function Unit:finishTrip()
+  if not self.parent and self.ctl.tripEnd then self.ctl.tripEnd(self, self.returnWhy or "Eve donuldu") end
+  self.returnWhy = nil
 end
 
 function Unit:issue(slot, op, params)
@@ -922,6 +939,7 @@ function Unit:updateOps()
       if U.now() - (m.lastSeen or 0) > self.cfg.offlineGrace * 2 then self:endOp(op, "cevrimdisi") end
     elseif op.phase == "mining" then
       if (m.lastDone or 0) >= op.cmd then
+        if m.lastDone == op.cmd and m.lastOk ~= false and self.ctl.Score then self.ctl.Score.add(m, "veins", 1) end
         self:sendBack(op)
       elseif U.now() - op.started > self.cfg.veinTimeout then
         self:log(op.wing .. " damar zaman asimi, geri cagriliyor")
@@ -1125,6 +1143,7 @@ function Unit:checkOffline()
 end
 
 function Unit:formationStep(ns, nd, st)
+  local lastWhy
   for attempt = 1, 3 do
     local ids = {}
     for _, slot in ipairs(self:slotList()) do
@@ -1143,8 +1162,11 @@ function Unit:formationStep(ns, nd, st)
     local ok, failed, why = self:waitAll(ids, self.cfg.stepTimeout, st)
     if why == "interrupted" then return false end
     local minerFail = {}
+    lastWhy = nil
     for _, s in ipairs(failed or {}) do
-      if not IS_LOADER[s] then minerFail[#minerFail + 1] = s
+      if not IS_LOADER[s] then
+        minerFail[#minerFail + 1] = s
+        lastWhy = s .. ": " .. tostring(self:member(s).lastWhy)
       else self:log(s .. " slotuna ulasamadi: " .. tostring(self:member(s).lastWhy)) end
     end
     if ok and #minerFail == 0 then
@@ -1154,7 +1176,7 @@ function Unit:formationStep(ns, nd, st)
     end
     self:log("Adim tekrarlaniyor (" .. attempt .. "): " .. (why or table.concat(minerFail, ",")))
   end
-  self:setState("paused", "Formasyon adimi basarisiz, birim durduruldu")
+  self:setState("paused", "Formasyon adimi basarisiz, birim durduruldu" .. (lastWhy and (" (" .. lastWhy .. ")") or ""))
   return false
 end
 
@@ -1163,6 +1185,7 @@ function Unit:mineTick()
   local reason = self:recallReason()
   if reason then
     self.autoResume = (self.outpost ~= nil)
+    self.returnWhy = reason
     self:setState("recalling", (self.outpost and "Karakola donus (hizmet sonrasi devam): " or "Eve donus: ") .. reason)
     return
   end
@@ -1187,6 +1210,8 @@ function Unit:mineTick()
   else
     if self.s >= self.cfg.length then
       self.autoResume = false
+      self.routeDone = true
+      self.returnWhy = "Rota tamamlandi"
       self:setState("recalling", "Rota tamamlandi, eve donuluyor")
       return
     end
@@ -1241,6 +1266,7 @@ function Unit:recall()
   end
   self:waitAll(ids, 120, st)
   if self.state == st then
+    self:finishTrip()
     self:setState("parked", "Birim eve dondu" .. (ok and "" or " (bazi uyeler ulasamadi)"))
   end
 end
@@ -1463,6 +1489,7 @@ function Unit:returnToOutpost(o, st)
   if #tasks > 0 then parallel.waitForAll(table.unpack(tasks)) end
 
   if self.state ~= st then return end
+  self:finishTrip()
   if self.autoResume and not self.parent then
     self.autoResume = false
     self.autoStart = true

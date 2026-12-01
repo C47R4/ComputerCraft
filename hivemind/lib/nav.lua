@@ -127,10 +127,12 @@ function Nav.step(m)
   local A = API[m]
   local tries = 0
   local turtleWaits = 0
+  local unloaded = 0
   while true do
     Nav.check()
     if Nav.fuel() <= 0 then return false, "fuel" end
-    if A.move() then
+    local moved, why = A.move()
+    if moved then
       Nav.pos = Nav.offset(m)
       Nav.moves = Nav.moves + 1
       Nav.scan()
@@ -139,6 +141,12 @@ function Nav.step(m)
     end
     tries = tries + 1
     if tries > cfg.moveRetries then return false, "stuck" end
+    -- ondeki chunk yuklu degil (CC: "Cannot leave loaded world"): loader yetisebilir, biraz bekle
+    if type(why) == "string" and why:lower():find("loaded") then
+      unloaded = unloaded + 1
+      if unloaded > 20 then return false, "yuklu olmayan chunk" end
+      os.sleep(0.5)
+    end
     local has, data = A.inspect()
     if has then
       if isTurtle(data.name) then

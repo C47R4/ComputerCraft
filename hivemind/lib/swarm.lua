@@ -26,8 +26,10 @@ function Swarm.new(ctl, name, data)
   self.state = "idle"
   self.msg = ""
   self.outpost = nil
+  self.stateAt = U.now()
   if data then
     self.outpost = data.outpost
+    self.auto, self.trip, self.returnWhy = data.auto, data.trip, data.returnWhy
     self.groups = data.groups or {}
     U.merge(self.cfg, data.cfg)
     self.origin, self.heading = data.origin, data.heading
@@ -39,14 +41,17 @@ function Swarm.new(ctl, name, data)
 end
 
 function Swarm:serialize()
-  return { outpost = self.outpost, groups = self.groups, cfg = self.cfg, origin = self.origin, heading = self.heading, state = self.state }
+  return { outpost = self.outpost, groups = self.groups, cfg = self.cfg, origin = self.origin, heading = self.heading, state = self.state,
+    auto = self.auto, trip = self.trip, returnWhy = self.returnWhy }
 end
 
 function Swarm:log(msg) self.ctl.log("{" .. self.name .. "} " .. msg) end
 
 function Swarm:setState(st, msg)
+  if st ~= self.state then self.stateAt = U.now() end
   self.state = st
   if msg then self.msg = msg; self:log(msg) end
+  if (st == "deploying" or st == "mining") and not self.trip and self.ctl.tripBegin then self.ctl.tripBegin(self) end
   self.ctl.dirty = true
 end
 
@@ -88,7 +93,7 @@ function Swarm:layout()
   return true
 end
 
-function Swarm:action(act)
+function Swarm:action(act, why)
   local gs = self:groupList()
   if act == "deploy" or act == "start" then
     local ok, err = self:validate()
@@ -104,7 +109,8 @@ function Swarm:action(act)
     self:setState(act == "deploy" and "deploying" or "mining", act == "deploy" and "Suru yerlesiyor" or "Suru kaziya basladi")
     return true
   elseif act == "pause" or act == "recall" or act == "stop" then
-    for _, g in ipairs(gs) do self.ctl.unitAction(g, act) end
+    for _, g in ipairs(gs) do self.ctl.unitAction(g, act, why) end
+    if act == "recall" then self.returnWhy = why or "Geri cagrildi"; self.autoResume = false end
     self:setState(act == "recall" and "recalling" or "paused",
       ({ pause = "Duraklatildi", recall = "Geri cagriliyor", stop = "Acil durdurma" })[act])
     return true
@@ -134,7 +140,8 @@ function Swarm:run()
         if g.state == "recalling" then
           local resume = g.autoResume and self.outpost ~= nil
           self:log(g.name .. " eve donuyor: tum suru geri cagriliyor" .. (resume and " (karakol hizmetinden sonra devam)" or ""))
-          self:action("recall")
+          local why = g.name .. ": " .. tostring(g.returnWhy or "eve donus")
+          self:action("recall", why)
           self.autoResume = resume
           break
         elseif g.state == "paused" or g.state == "error" or g.state == "idle" then
@@ -150,6 +157,8 @@ function Swarm:run()
         return true
       end
       if self.state ~= "parked" and all("parked") then
+        if self.ctl.tripEnd then self.ctl.tripEnd(self, self.returnWhy or "Eve donuldu") end
+        self.returnWhy = nil
         if self.autoResume then
           self.autoResume = false
           self:log("Karakol hizmeti bitti, suru kaldigi yerden devam ediyor")

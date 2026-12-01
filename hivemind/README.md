@@ -77,7 +77,7 @@ Karakola bir bilgisayar koyup `station.lua` çalıştırırsan karakol bir sunuc
 - Sunucunun tek işi: boşaltma sandıklarındaki her eşyaya bakar; **yakıtsa yakıt noktalarının sandığına**,
   değilse **genel depoya** taşır. Temizlik/ayıklama yapmaz (genel depoyu sonradan kendi sistemin, ör. trenle toplar).
 - Bir noktaya atanmamış her sandık **genel depodur**.
-- Yakıt stoğu ve depo doluluğu kontrolcüye bildirilir (panel `KARAKOL` sayfası, terminal `outposts`).
+- Yakıt stoğu ve depo doluluğu kontrolcüye bildirilir (panel `MENU > KARAKOLLAR`, terminal `outposts`).
   Yakıt noktası boşsa ya da genel depo doluysa uyarı düşer; turtle'lar stoğu olan yakıt noktasını tercih eder.
 
 **Donanım:** bilgisayar + kablosuz/ender modem (kontrolcü için) + kablolu modem ağı (tüm sandıklar bu ağa bağlı).
@@ -118,8 +118,8 @@ outpost del base
 outposts                           -- listele (bağlı birimlerle)
 attach alpha base                  -- sürüyü/birimi karakola bağla (none: ayır)
 ```
-**Panel:** üst barda `KARAKOL` → `+ YENI KARAKOL` (ad, koordinat: elle ya da **bir turtle'ın durduğu yer**, park yönü).
-Karakola dokununca koordinat/yön değiştirme ve silme. Birimin `AYAR` menüsünde `Karakol:` satırından bağlanır.
+**Panel:** `MENU > KARAKOLLAR` → `+ YENI KARAKOL` (ad, koordinat: elle ya da **bir turtle'ın durduğu yer**, park yönü).
+Karakola dokununca koordinat/yön değiştirme ve silme. Ekibin `AYAR` menüsünde `Karakol:` satırından bağlanır (ya da `BASLAT` bağlı değilse sorar).
 Haritada karakollar turuncu `K` ile gösterilir.
 
 ## Blok listeleri (focus / good to have)
@@ -196,54 +196,98 @@ Kurulum `startup.lua` yazar; bilgisayarlar yeniden başlayınca program otomatik
 
 ## Kullanım
 
-1. Turtle'ları maden girişindeki açık bir alana koyun. Ekranda konum ve "Kontrolcu" görünmeli.
-2. Kontrolcü terminalinde, istediğin kademeyi kur:
+Asıl kazı yöntemi **otomatik kazıdır**: ekibi kur, bir karakola bağla, `BASLAT`'a bas. Gerisini sistem yapar
+(kat kat iner, her rotadan sonra karakola dönüp boşaltır ve yakıt alır). Elle kontrol isteyen için düğmeler
+`ELLE` menüsünde durur.
 
-   **Solo** (tek turtle):
-   ```
-   solo kazici 12                -- #12 numaralı miner ile solo birim (id verilmezse boştaki ilk miner)
-   set kazici origin 100 -30 200
-   set kazici heading east
-   start kazici
-   ```
-   **Grup**:
-   ```
-   group g1                      -- boş grup (panelde [+] de olur)
-   fill g1                       -- boştaki miner/loader'ları ata (veya: assign g1 leader 5, assign g1 M 9 ...)
-   set g1 origin 120 -20 340     -- verilmezse liderin konumu
-   set g1 heading north          -- verilmezse liderin baktığı yön
-   start g1
-   ```
-   **Sürü** (gruplardan):
-   ```
-   swarm alpha g1 g2 g3          -- hazır gruplardan sürü (g1 en alt katman)
-   -- veya tek komutla: autoswarm alpha 3   (boştaki turtle'ları 3 gruba eşit böler)
-   set alpha origin 120 -40 340  -- en alt katmanın başlangıcı
-   set alpha heading north
-   set alpha length 300
-   set alpha layerGap 3          -- katmanlar arası blok
-   start alpha
-   ```
-3. Panelde sekmeler: `#ad` = sürü, `.ad` = solo, `ad` = grup. Sürü seçilince katmanları listelenir,
-   bir katmana dokununca o grubun detayı açılır. Terminaldeki her şey panelden de yapılabilir (aşağıda). Düğmeler: `DEPLOY` (sadece yerleş), `START`, `PAUSE`, `RECALL` (eve dön), `STOP` (acil durdurma),
-   `FILL`. Harita için `Y-`/`Y+` (katman), `TAKIP` (lideri takip et), ok tuşları ve `ORTALA`.
+1. Turtle'ları maden girişindeki açık bir alana koyun. Ekranda konum ve "Kontrolcu" görünmeli.
+2. Bir karakol kurun (aşağıda **Karakollar**; panelde `MENU > KARAKOLLAR`).
+3. Panelde `+ YENI` ile ekip oluşturun: **solo** (tek miner), **grup** (miner + loader) ya da **sürü**
+   (gruplardan, üst üste katmanlar). `OTO-SURU` boştaki turtle'ları kendisi gruplara böler.
+4. Ekibin kartında **`BASLAT`**. Ekip eksikse boştaki turtle'larla doldurmayı, karakola bağlı değilse karakol
+   seçmeyi kendisi sorar.
+5. Bitirmek için **`DURDUR`**: ekip karakola dönüp park eder ve **sefer raporu** (skor tablosu) açılır.
+   Tekrar `BASLAT`'a basınca yarım kalan rotaya kaldığı yerden devam eder.
+
+Terminalden aynısı:
+```
+solo kazici 12            -- #12 numaralı miner ile solo (id verilmezse boştaki ilk miner)
+autoswarm alpha 3         -- ya da: boştaki turtle'ları 3 gruplu bir sürüye böl
+attach alpha base         -- karakola bağla
+baslat alpha              -- otomatik kazı
+durdur alpha              -- karakola dön, park et (sefer raporu)
+```
 
 ### Panel
 
-Metin/sayı gereken her yerde monitörde **dokunmatik klavye** açılır.
+Ana ekran solda kuş bakışı harita, sağda seçili ekibin kartı:
+
+```
+ alpha (SURU, 2 grup)  K:base           <- ad, tür, bağlı karakol
+ [KAZIYOR] OTOMATIK KAZI                <- durum
+ Suru kaziya basladi                    <- son mesaj / dönüş sebebi
+ Kat y=52  DOGU (1/4)  0 rota bitti     <- otomatik kazının yeri
+ Rota [##########----------]  48%       <- rota ilerlemesi
+ Ekip 13/13 cevrimici  min yakit 1.976
+ Sefer 14 dk  1.204 blok kirildi
+ [           DURDUR           ]         <- tek büyük düğme: BASLAT / DURDUR
+ [EKIP] [AYAR] [ELLE] [SKOR]
+ ! #12 alpha-g2/L3 1 dk'dir sinyal ...  <- bu ekibe ait uyarılar (dokun: ayrıntı)
+ KATMANLAR / TURTLE'LAR                 <- her turtle: yakıt çubuğu + ne yaptığı
+```
+
+Metin/sayı gereken her yerde monitörde **dokunmatik klavye** açılır. Dar monitörde (50 karakterden az)
+harita gizlenir, `MENU > HARITA` ile tam ekran açılır.
 
 | Yer | Ne yapar |
 |---|---|
-| Üst bar `+` | Yeni **grup**, **solo** (miner seçerek), **sürü** (hazır grupları sırayla seçerek) veya **oto-sürü** (grup sayısı girerek) |
-| Üst bar `BLOK` | Focus / good listeleri. Satıra dokun → düzenle (liste, simge, renk, sil). `+ YENI BLOK` → ad yaz, liste seç, simge/renk seç (isteğe bağlı), `EKLE` |
-| Üst bar `CEVHER` | Haritadaki kazılmamış focus/good blok sayıları |
-| `DEPLOY` `START` `PAUSE` `RECALL` `STOP` `FILL` | Seçili sürü/grup/soloya komutlar |
-| `AYAR` | Başlangıç (liderin konumu / elle x y z / temizle), yön, tüm sayısal ayarlar |
-| `ATA` | Slot slot turtle ata veya boşalt, `OTOMATIK DOLDUR` |
-| `SIL` | Onay sorarak birimi/sürüyü sil |
-| `SIFIRLA` | Onay sorarak rotayı sıfırla (sonraki START liderin konumundan baştan başlar) |
-| Üst bar `OTO` | Otomatik kazı: birim/sürü seç (karakola bağlı olmalı). Açıkken tüm tuşlar kilitli, sadece `OTO KAPAT` çalışır |
-| Harita | `Y-` `Y+` katman, `TAKIP`, `< ^ v >` kaydır, `ORTALA` |
+| Üst bar: sekmeler | Ekipler. `*` = otomatik kazıda. Sekme turuncu/kırmızıysa o ekipte uyarı var |
+| Üst bar `+ YENI` | Yeni **grup**, **solo**, **sürü** (hazır gruplardan) veya **oto-sürü** |
+| Üst bar `MENU` | Skor tablosu, uyarılar, turtle listesi, tam ekran harita, 3D, karakollar, blok listeleri, cevherler |
+| Üst bar `! N UYARI` | Uyarılar sayfası (yoksa yeşil "sorun yok") |
+| `BASLAT` / `DURDUR` | Otomatik kazıyı başlat / ekibi karakola döndür |
+| `EKIP` | Slot slot turtle ata veya çıkar, `OTOMATIK DOLDUR` |
+| `AYAR` | Karakol, başlangıç, yön, tüm sayısal ayarlar, `EKIBI SIL` |
+| `ELLE` | Elle kontrol: `YERLES`, `TEK ROTA KAZ`, `DURAKLAT`, `GERI CAGIR`, `ACIL DUR`, rota başlangıcı/yönü, `ROTAYI SIFIRLA`. Otomatik kazı açıkken önce otomatiği kapatmayı önerir |
+| `SKOR` | Bu ekibin sefer raporları |
+| Harita (alt satır) | `Y-` `Y+` katman, `TAKIP`, `< ^ v >` kaydır, `ORTALA` |
+
+### Sefer raporu (skor tablosu)
+
+Ekip karakola döndüğünde (`DURDUR`, yakıt/envanter dolması, rota bitmesi) bir sefer raporu oluşur ve panelde
+kendiliğinden açılır (dokunulmazsa 2 dk sonra kapanır, `MENU > SKOR TABLOSU`'nda kalır):
+
+- Dönüş sebebi, seferin süresi, toplam kırılan blok, cevher, damar, aktarılan kömür, yürünen yol,
+  karakola teslim edilen eşya.
+- Her turtle için bir satır: kırdığı blok, cevher, aktardığı kömür, yol, damar ve **puan** (çubukla).
+  İlk üç sarı/gri/turuncu; altta unvanlar: **MVP**, **Cevher avcısı**, **Yakıtçı**, **Gezgin**.
+- `TUM ZAMANLAR`: her turtle'ın bu kontrolcüdeki toplam işi.
+
+Puanlar tamamen eğlence içindir: blok 1, cevher 10, bitirilen damar 25, başka turtle'a aktarılan kömür 8,
+5 blok yol 1, loader için chunk yükleyerek geçen her dakika 2 puan (`lib/score.lua`, `S.PTS`).
+Terminal: `score` (son rapor), `score 3` (sondan 3.), `score all` (tüm zamanlar).
+
+### Uyarılar (gözcü)
+
+Turtle'lar kolayca kaybolabildiği için kontrolcü birkaç saniyede bir her şeyi kontrol eder. Sorunlar üst barda
+`! N UYARI`, ekip kartında ve ilgili sekmenin renginde görünür; dokununca ayrıntı, **ne yapmalı** önerisi,
+`HARITADA GOSTER` (son konumu haritada işaretler) ve `GIZLE` çıkar. Sorun çözülünce uyarı kendiliğinden kapanır.
+
+| Durum | Uyarı |
+|---|---|
+| Turtle sinyal vermiyor | 15 sn: uyarı, 60 sn: kritik. Son konum yüklü alanın (loader / karakol) dışındaysa "chunk dışı?" notu; çözüm: yanına gidin, chunk yüklenince turtle açılır ve devam eder |
+| Bir işte takılı | Komut süresinden uzun sürdü (yürüme 4 dk, damar `veinTimeout`+1 dk, hizmet 3 dk...) **ve** 2 dk'dır kıpırdamıyor |
+| Ekip hareketsiz | Çalışan ekipte hiçbir turtle 4 dk'dır hareket etmedi (10 dk: kritik) |
+| Yerleşme / dönüş çok uzun | Yerleşme 20 dk'yı, karakola dönüş 40 dk'yı geçti |
+| Yüklü alanın dışında | Gruptaki bir miner, loaderlarının yüklediği chunk alanının dışına çıktı |
+| Yakıt | Yakıt 150'nin altında ve yanında kömür yok / yakıt bitti |
+| Art arda başarısızlık | Bir turtle 4 komutu üst üste yapamadı (sebebiyle) |
+| Envanter dolu, GPS yok, hiç bağlanmadı, eski ajan sürümü | |
+| Otomatik kazı takıldı | Ekip duraklamış/hata vermiş; rota yeniden deneniyor (3 denemeden sonra atlanır) |
+| Karakol | Sunucu çevrimdışı, sunucu uyarısı (yakıt yok, depo dolu), yakıt noktası boş, şerit 10 dk'dır kilitli |
+
+Kontrolcüye bir **hoparlör** (speaker) bağlıysa yeni kritik uyarıda ses çıkar; Advanced Peripherals
+**chatBox** bağlıysa uyarı oyun sohbetine de yazılır. Terminal: `alerts`.
 
 ### 3B ASCII görüntüleyici
 
@@ -260,7 +304,7 @@ hava saydamdır, yani sadece turtle'ların gördüğü yüzeyler görünür. Tur
 
 Işınlar haritanın sınır kutusuna kırpılır; uzaktan bakarken boş uzayda boşuna ilerlenmez.
 
-- **Panel:** üst barda `3D`.
+- **Panel:** `MENU > 3D GORUNUM`.
   - Orbit: `<<` `>>` etrafında dön, `UST` `ALT` yukarıdan/aşağıdan bak, `YAKIN` `UZAK` zoom, `< ^ v >` hedefi kaydır.
   - Yürü: `<<` `>>` dön, `ILERI` `GERI` `SOL` `SAG` `YUKARI` `ASAGI`, `BAK^` `BAKv`.
   - Ortak: `MERKEZ` (haritanın ortasına odaklan), `LIDER` (seçili birimin liderine odaklan), `MOD` (orbit/yürü),
@@ -291,21 +335,31 @@ Diğer komutlar: `list` (turtle'lar), `units` (sürü/grup/solo), `info <ad>`, `
 `del <ad>`, `log [n]`, `ores` (haritadaki kazılmamış cevherler), `save`, `exit`.
 
 ```
+baslat <ad>         -- otomatik kazı (asıl yöntem)
+durdur <ad>         -- otomatik kapanır, ekip karakola döner; sefer raporu
+auto                -- tüm ekiplerin otomatik kazı durumu
+auto off <ad>       -- sadece otomatiği kapat (ekip şu anki işine devam eder)
+score [n|all]       -- sefer raporu / tüm zamanlar skor tablosu
+alerts              -- uyarılar
+deploy|start|pause|recall|stop <ad>   -- elle kontrol (otomatik kapalıyken)
 reset <ad>          -- rotayı sıfırla (ilerleme + başlangıç silinir, yön kalır)
-auto <ad>           -- otomatik kazıyı aç
-auto off            -- otomatik kazıyı kapat
-auto                -- otomatik kazı durumu
 update [id]         -- turtle kodunu uzaktan güncelle (/hivemind/agent_src/ içeriğini gönderir)
 ```
 
 ### Otomatik kazı
 
-Karakola bağlı bir solo, grup veya sürü seçilir. Kazı karakolun 5 blok altından başlar; her katta
-doğu, güney, batı, kuzey yönlerinde rota uzunluğu (`length`) kadar kazılır, her rotadan sonra karakola
-dönülüp hizmet alınır. 4 yön bitince bir kat aşağı inilir: solo/grup 3 blok, sürü
-(katman sayısı × `layerGap`) blok; sürüde en üst katman karakolun 5 blok altına denk gelir.
-Bedrock'a yaklaşınca kendiliğinden kapanır. Takılan rota 30 sn sonra yeniden denenir, 3 denemeden sonra
-atlanır. Açıkken paneldeki tuşlar ve terminaldeki `deploy/start/stop/reset/del` komutları kilitlidir.
+Karakola bağlı bir solo, grup veya sürü `BASLAT` ile otomatik kazar. Kazı karakolun 5 blok altından başlar;
+her katta doğu, güney, batı, kuzey yönlerinde rota uzunluğu (`length`) kadar kazılır, her rotadan sonra karakola
+dönülüp hizmet alınır. 4 yön bitince bir alttaki boş kata inilir: solo/grup 3 blok, sürü (katman sayısı ×
+`layerGap`) blok. **Aynı karakola bağlı birden fazla ekip aynı anda otomatik kazabilir**: her ekip karakolun
+altında kendine ayrı bir kat bandı ayırır, birbirinin katına girmez. Karakol sıradaki boş katı hatırlar
+(karakol sayfasında `siradaki kat`, dokununca sıfırlanır).
+
+- `DURDUR`: otomatik kapanır, ekip karakola döner (yakıt için dönüyorsa hizmetten sonra devam etmez).
+- Tekrar `BASLAT`: yarım kalan rotaya kaldığı yerden devam eder.
+- Takılan rota 30 sn sonra yeniden denenir, 3 denemeden sonra atlanır. Bedrock'a yaklaşınca kazı biter.
+- Otomatik kazıdaki ekip elle yönetilemez (`ELLE` menüsü önce otomatiği kapatmayı önerir); başlangıç ve yön
+  ayarları otomatik kazı tarafından yönetilir. Diğer ekipler etkilenmez.
 
 ### Uzaktan güncelleme
 
@@ -351,6 +405,7 @@ Gri = boş/kazılmış, açık gri = taş, siyah = bilinmiyor. Listedeki bloklar
 gösterilir (varsayılanlar: kahverengi kömür, pembe demir, turuncu bakır, sarı altın, kırmızı redstone,
 mavi lapis, açık mavi elmas, yeşil zümrüt, mor antik kalıntı). `~` mavi su, turuncu lav.
 Turtle'lar: `@` lider, `<` `>` kollar, `M` ana loader, `s` yedek loader (sarı = görevde, kırmızı = çevrimdışı).
+Turuncu `K` karakol (dock), `Y`/`B` yakıt/boşaltma noktası; kırmızı `X` uyarıdan "haritada göster" ile işaretlenen nokta.
 
 ## Dosyalar
 
@@ -367,9 +422,11 @@ Turtle'lar: `@` lider, `<` `>` kollar, `M` ana loader, `s` yedek loader (sarı =
 | `lib/outpost.lua` | Karakol geometrisi (dock, şerit, park yerleri, noktalar) |
 | `station.lua` | Karakol sunucusu: noktalar + yakıt/genel depo taşıma |
 | `lib/panel.lua` | Monitör arayüzü |
+| `lib/score.lua` | Sefer istatistikleri, sefer raporu ve puanlar (skor tablosu) |
+| `lib/watch.lua` | Gözcü: kayıp / takılı turtle ve diğer sorunlar için uyarılar |
 | `lib/render3d.lua` | 3B ASCII görüntüleyici (voxel raycaster) |
 | `lib/sched.lua`, `lib/net.lua`, `lib/util.lua`, `lib/config.lua` | Yardımcılar |
-| `tools/sim.lua` | Oyun dışı test simülatörü: 1 solo + 2 gruplu sürü senaryosu (`lua5.4 hivemind/tools/sim.lua`) |
+| `tools/sim.lua` | Oyun dışı test simülatörü: otomatik kazan 1 solo + 2 gruplu sürü, panel dokunuşları, kaybolan turtle (`lua5.4 hivemind/tools/sim.lua`; monitör boyutu `SIM_MON=79x38`, ekran görüntüleri sim klasöründe `screen_*.txt/html`) |
 
 ## Bilinen sınırlamalar
 
