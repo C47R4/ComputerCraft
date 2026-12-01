@@ -149,6 +149,8 @@ local function makeComputer(opts)
     "setmetatable", "getmetatable", "rawget", "rawset", "assert", "unpack", "xpcall", "load" }) do env[k] = _G[k] end
   env.math, env.string, env.table, env.coroutine = math, string, table, coroutine
   env.colors, env.colours = colors, colors
+  env.keys = { backspace = 14, tab = 15, enter = 28, numPadEnter = 156, up = 200, down = 208, left = 203, right = 205,
+    pageUp = 201, pageDown = 209, q = 16, c = 46, l = 38, m = 50, x = 45, z = 44 }
   env._G = env
 
   local function out(...)
@@ -217,7 +219,8 @@ local function makeComputer(opts)
   -- peripherals
   -- Monitor: ekrani bir tamponda tutar (SIM_MON=GxY ile boyut; ekran goruntusu: dumpScreen)
   local MW, MH = 100, 50
-  if os.getenv("SIM_MON") then MW, MH = os.getenv("SIM_MON"):match("(%d+)x(%d+)"); MW, MH = tonumber(MW), tonumber(MH) end
+  if opts.pocket then MW, MH = 26, 20
+  elseif os.getenv("SIM_MON") then MW, MH = os.getenv("SIM_MON"):match("(%d+)x(%d+)"); MW, MH = tonumber(MW), tonumber(MH) end
   local scr = { ch = {}, fg = {}, bg = {}, x = 1, y = 1, f = "0", b = "f" }
   local function hx(col) return string.format("%x", math.floor(math.log(col, 2) + 0.5)) end
   local function clr(y) scr.ch[y], scr.fg[y], scr.bg[y] = {}, {}, {}; for x = 1, MW do scr.ch[y][x], scr.fg[y][x], scr.bg[y][x] = " ", scr.f, scr.b end end
@@ -247,11 +250,25 @@ local function makeComputer(opts)
     end,
   }
   c.screen, c.screenW, c.screenH = scr, MW, MH
+  if opts.pocket then
+    -- cep bilgisayari: ekran tamponu terminalin kendisi (26x20, gelismis)
+    local t = {}
+    for k, v in pairs(monitor) do t[k] = v end
+    t.isColor = function() return true end
+    t.isColour = t.isColor
+    t.setCursorBlink = function() end
+    t.getCursorPos = function() return scr.x, scr.y end
+    t.setTextColour, t.setBackgroundColour = t.setTextColor, t.setBackgroundColor
+    t.scroll = function() end
+    env.term = t
+  end
   local periph = {}
   local sides = {}
   if c.turtle then
     sides.right = "modem"
     if c.kind == "loader" then sides.left = "chunky" end
+  elseif opts.pocket then
+    sides.back = "modem"
   else
     sides.top = "modem"
     if opts.monitor then sides.left = "monitor" end
@@ -301,11 +318,13 @@ local function makeComputer(opts)
   local rednet = {}
   rednet.open = function() c.modemOpen = true end
   rednet.send = function(id, msg, proto)
+    if opts.pocket then World.pocketSent = World.pocketSent or {}; local k = tostring(proto) .. "->" .. (computers[id] and (computers[id].turtle and "turtle" or (computers[id].label or "?")) or "?"); World.pocketSent[k] = (World.pocketSent[k] or 0) + 1 end
     local t = computers[id]
     if t and t.modemOpen then later(0.01, id, { "rednet_message", c.id, deepcopy(msg), proto, n = 4 }) end
     return true
   end
   rednet.broadcast = function(msg, proto)
+    if opts.pocket then World.pocketSent = World.pocketSent or {}; local k = tostring(proto) .. "->broadcast"; World.pocketSent[k] = (World.pocketSent[k] or 0) + 1 end
     for id, t in pairs(computers) do if id ~= c.id and t.modemOpen then later(0.01, id, { "rednet_message", c.id, deepcopy(msg), proto, n = 4 }) end end
   end
   rednet.receive = function(proto, timeout)
@@ -316,11 +335,13 @@ local function makeComputer(opts)
       if ev[1] == "timer" and ev[2] == tid then return nil end
     end
   end
-  rednet.host = function(proto, name) c.host = { proto, name } end
-  rednet.unhost = function() c.host = nil end
+  c.hosts = {}
+  rednet.host = function(proto, name) c.hosts[proto] = name end
+  rednet.unhost = function(proto) c.hosts[proto] = nil end
+  rednet.isOpen = function() return c.modemOpen end
   rednet.lookup = function(proto, name)
     cos.sleep(0.1)
-    for id, t in pairs(computers) do if t.host and t.host[1] == proto and t.host[2] == name then return id end end
+    for id, t in pairs(computers) do if t.hosts and t.hosts[proto] == name then return id end end
   end
   env.rednet = rednet
 
@@ -599,6 +620,42 @@ local station = makeComputer({ program = "station.lua", label = "karakol", wired
   { 1.7, "chests" },
   { 600, "status" },
 } })
+-- cep bilgisayari (pocket): madenci takip (salt okunur); turtle'lardan sonra olusturulur (id'ler degismesin)
+local pocket
+-- {zaman, etiket}: etiket ekranda aranir ("#n" = n. eslesme, "@x,y" = koordinat, "drag:x,y>x2,y2")
+POCKET_TOUCHES, POCKET_SCREENS = {}, {}
+local function pseq(t0, list) for i, l in ipairs(list) do POCKET_TOUCHES[#POCKET_TOUCHES + 1] = { t0 + i * 0.6, l } end end
+local function pshot(t, tag) POCKET_SCREENS[#POCKET_SCREENS + 1] = { t, tag } end
+pshot(3, "01_home_ariyor")
+pseq(25, { "1 MADENCI" })
+pshot(30, "02_ekip")
+pseq(31, { "alpha" })
+pshot(33, "03_ekip_alpha")
+pseq(34, { "HARITADA GOSTER" })
+pshot(40, "04_harita")
+pseq(41, { "x1" })
+pshot(45, "05_harita_x2")
+pseq(46, { "x2", "x4", "drag:13,10>8,10" })
+pshot(52, "06_harita_x1_kaydir")
+pseq(53, { "ORT", "@13,10" })
+pshot(56, "07_harita_hucre")
+pseq(300, { " LISTE " })
+pshot(303, "08_liste")
+pseq(304, { "#3 " })
+pshot(307, "09_turtle")
+pseq(1070, { "<", " EKIP " })
+pshot(1072, "10_ekip_uyari")
+pseq(1073, { "!" })
+pshot(1076, "11_uyarilar")
+pseq(1077, { "! #12" })
+pshot(1080, "12_uyari")
+pseq(1081, { "HARITADA GOSTER" })
+pshot(1085, "13_harita_uyari")
+pseq(1420, { "<", "2 DEPO" })
+pshot(1430, "14_depo")
+pseq(1431, { "<" })
+pshot(1434, "15_home")
+
 local tlist = {}
 for i = 0, 9 do
   tlist[#tlist + 1] = makeComputer({ program = "agent.lua", turtle = true, kind = "miner", pos = { x = i * 2 - 4, y = 60, z = 1 }, dir = 0, fuel = 3000,
@@ -607,6 +664,8 @@ end
 for i = 0, 3 do
   tlist[#tlist + 1] = makeComputer({ program = "agent.lua", turtle = true, kind = "loader", pos = { x = i * 2 + 1, y = 61, z = 3 }, dir = 2, fuel = 2000 })
 end
+
+pocket = makeComputer({ program = "../personel_computer.lua", label = "cep", pocket = true, verbose = true })
 
 ------------------------------------------------------------ kernel
 local function runComputer(c)
@@ -652,18 +711,19 @@ local function doTouch(label)
   for _, b in ipairs(P.buttons) do have[#have + 1] = (b.label or ""):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 14) end
   print(string.format("[%7.2f] TOUCH FAILED '%s' (ekranda yok; var: %s)", NOW, label, table.concat(have, "|"):sub(1, 300)))
 end
-local function dumpScreen(tag)
-  local scr = ctl.screen
+local function dumpScreen(tag, comp)
+  local c = comp or ctl
+  local scr = c.screen
   local f = io.open(SIMDIR .. "/screen_" .. tag .. ".txt", "w")
-  for y = 1, ctl.screenH do f:write(table.concat(scr.ch[y]), "\n") end
+  for y = 1, c.screenH do f:write(table.concat(scr.ch[y]), "\n") end
   f:close()
   local PAL = { ["0"] = "#f0f0f0", ["1"] = "#f2b233", ["2"] = "#e57fd8", ["3"] = "#99b2f2", ["4"] = "#dede6c", ["5"] = "#7fcc19",
     ["6"] = "#f2b2cc", ["7"] = "#4c4c4c", ["8"] = "#999999", ["9"] = "#4c99b2", a = "#b266e5", b = "#3366cc", c = "#7f664c",
     d = "#57a64e", e = "#cc4c4c", f = "#111111" }
   local h = io.open(SIMDIR .. "/screen_" .. tag .. ".html", "w")
   h:write('<html><body style="background:#000;margin:0"><pre style="font:14px/16px monospace;margin:4px">')
-  for y = 1, ctl.screenH do
-    for x = 1, ctl.screenW do
+  for y = 1, c.screenH do
+    for x = 1, c.screenW do
       local ch = scr.ch[y][x]
       ch = (ch == "<" and "&lt;") or (ch == ">" and "&gt;") or (ch == "&" and "&amp;") or ch
       h:write(('<span style="color:%s;background:%s">%s</span>'):format(PAL[scr.fg[y][x]] or "#fff", PAL[scr.bg[y][x]] or "#000", ch))
@@ -679,10 +739,53 @@ local EVENTS = {
   { 1180, function() local c = computers[12]; c.frozen = nil; print(string.format("[%7.2f] OLAY: #12 geri geldi", NOW)) end },
 }
 local lastReport = 0
+local function pocketTouch(label)
+  local scr = pocket.screen
+  local function click(x, y, kind)
+    table.insert(pocket.events, { kind or "mouse_click", 1, x, y, n = 4 })
+  end
+  local x1, y1, x2, y2 = label:match("^drag:(%d+),(%d+)>(%d+),(%d+)$")
+  if x1 then
+    x1, y1, x2, y2 = tonumber(x1), tonumber(y1), tonumber(x2), tonumber(y2)
+    click(x1, y1)
+    click(x2, y2, "mouse_drag")
+    click(x2, y2, "mouse_up")
+    print(string.format("[%7.2f] POCKET DRAG %s", NOW, label))
+    return
+  end
+  local px, py = label:match("^@(%d+),(%d+)$")
+  if px then
+    click(tonumber(px), tonumber(py)); click(tonumber(px), tonumber(py), "mouse_up")
+    print(string.format("[%7.2f] POCKET TAP %s", NOW, label))
+    return
+  end
+  local want, nth = label:match("^(.-)#(%d)$")
+  want = want or label; nth = tonumber(nth) or 1
+  local found = 0
+  for y = 1, pocket.screenH do
+    local line = table.concat(scr.ch[y])
+    local x = line:find(want, 1, true)
+    if x then
+      found = found + 1
+      if found == nth then
+        click(x, y); click(x, y, "mouse_up")
+        print(string.format("[%7.2f] POCKET TOUCH '%s' (%d,%d)", NOW, label, x, y))
+        return
+      end
+    end
+  end
+  print(string.format("[%7.2f] POCKET TOUCH FAILED '%s'", NOW, label))
+end
+table.sort(POCKET_SCREENS, function(a, b) return a[1] < b[1] end)
 while NOW < MAXTIME do
   while EVENTS[1] and EVENTS[1][1] <= NOW do table.remove(EVENTS, 1)[2]() end
   for _, c in pairs(computers) do if not c.frozen then runComputer(c) end end
   while SCREENS[1] and SCREENS[1] <= NOW do dumpScreen(tostring(table.remove(SCREENS, 1))) end
+  while POCKET_SCREENS[1] and POCKET_SCREENS[1][1] <= NOW do dumpScreen("pocket_" .. table.remove(POCKET_SCREENS, 1)[2], pocket) end
+  while POCKET_TOUCHES[1] and POCKET_TOUCHES[1][1] <= NOW do
+    pocketTouch(table.remove(POCKET_TOUCHES, 1)[2])
+    runComputer(pocket)
+  end
   while TOUCHES[1] and TOUCHES[1][1] <= NOW do
     doTouch(table.remove(TOUCHES, 1)[2])
     runComputer(ctl)
@@ -747,6 +850,12 @@ end
 -- summary
 local remaining = 0
 for _ in pairs(oreCells) do remaining = remaining + 1 end
+do
+  local t = {}
+  for k, n in pairs(World.pocketSent or {}) do t[#t + 1] = k .. "=" .. n end
+  table.sort(t)
+  print("cep bilgisayarinin gonderdigi mesajlar:", table.concat(t, " "))
+end
 print("yuklu olmayan chunk'a girme denemesi:", World.unloadedHits or 0)
 print("ores mined:", World.oresMined or 0, "remaining in world:", remaining, "lost(overflow):", World.lostItems or 0)
 local dl = {}

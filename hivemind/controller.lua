@@ -20,6 +20,7 @@ local Panel = require("lib.panel")
 local R3 = require("lib.render3d")
 local Score = require("lib.score")
 local Watch = require("lib.watch")
+local ViewSrv = require("lib.viewsrv")
 
 local Ctl = { members = {}, units = {}, swarms = {}, outposts = {}, nextCmd = 0, logs = {}, dirty = false,
   autoInternal = false }
@@ -1512,6 +1513,7 @@ net.broadcast({ t = "hello_req" })
 
 Sched.spawn(receiverTask, "net")
 Sched.spawn(saverTask, "save")
+Sched.spawn(function() ViewSrv.task(Ctl) end, "view")   -- cep bilgisayari izleyicisi (salt okunur)
 Sched.spawn(autoTask, "auto")
 Sched.spawn(watchTask, "watch")
 Sched.spawn(function() Panel.run(Ctl) end, "panel")

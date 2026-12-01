@@ -4,6 +4,7 @@
 --   return { loaderFuelTarget = 4000, swarmDefaults = { length = 512 } }
 local cfg = {
   protocol = "hivemind",
+  viewProtocol = "hivemind_view",   -- cep bilgisayari izleyicisi (salt okunur, turtle'lara ulasmaz)
   controllerHost = "controller",
   heartbeat = 1.5,          -- turtle durum bildirimi (sn)
   moveRetries = 80,         -- bir hareket icin en fazla deneme
