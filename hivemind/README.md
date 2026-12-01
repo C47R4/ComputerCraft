@@ -348,10 +348,24 @@ update [id]         -- turtle kodunu uzaktan güncelle (/hivemind/agent_src/ iç
 
 ### Otomatik kazı
 
-Karakola bağlı bir solo, grup veya sürü `BASLAT` ile otomatik kazar. Kazı karakolun 5 blok altından başlar;
-her katta doğu, güney, batı, kuzey yönlerinde rota uzunluğu (`length`) kadar kazılır, her rotadan sonra karakola
-dönülüp hizmet alınır. 4 yön bitince bir alttaki boş kata inilir: solo/grup 3 blok, sürü (katman sayısı ×
-`layerGap`) blok. **Aynı karakola bağlı birden fazla ekip aynı anda otomatik kazabilir**: her ekip karakolun
+Karakola bağlı bir solo, grup veya sürü `BASLAT` ile otomatik kazar. Kazı karakolun 5 blok altından başlar.
+Her yön (doğu, güney, batı, kuzey) bir **gidiş-dönüş**tür:
+
+```
+ yan görünüm (doğu)
+ karakol
+   |
+   +==gidiş (kat y)=========================>  rota sonu
+                                              |  kat aralığı kadar iner
+   <==dönüş (kat y - aralık), kazarak==========+
+   |
+   karakola çıkış: boşalt, yakıt al, sıradaki yön
+```
+
+Gidiş bitince ekip karakola boş tünelden dönmez; bir alt kata (solo/grup 3 blok, sürü katman sayısı ×
+`layerGap` blok) inip karakola doğru **kazarak** döner. Dönüş de normal kazıdır: cevher görülünce damara kol
+gider, skor tablosunda sayılır. Böylece her yolculukta iki kat kazılır. 4 yön bitince alttaki boş kat çiftine
+inilir. **Aynı karakola bağlı birden fazla ekip aynı anda otomatik kazabilir**: her ekip karakolun
 altında kendine ayrı bir kat bandı ayırır, birbirinin katına girmez. Karakol sıradaki boş katı hatırlar
 (karakol sayfasında `siradaki kat`, dokununca sıfırlanır).
 

@@ -122,7 +122,7 @@ end
 function Swarm:canAdvance(g)
   for _, o in ipairs(self:groupList()) do
     if o ~= g then
-      if o.state ~= "mining" then return false end
+      if o.state ~= "mining" and not o.routeDone then return false end
       if g.s >= o.s + self.cfg.maxLag then return false end
     end
   end

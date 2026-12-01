@@ -480,7 +480,10 @@ local LOCK_MSG = "otomatik kazi acik (once DURDUR)"
 function Ctl.action(e, act, why)
   if Ctl.locked(e) then return false, LOCK_MSG end
   -- elle rota baslatildiysa otomatik kazinin yarim kalan rotasi artik gecersiz
-  if not Ctl.autoInternal and e.auto and (act == "deploy" or act == "start") then e.auto.jobStarted = false end
+  if not Ctl.autoInternal and (act == "deploy" or act == "start") then
+    if e.auto then e.auto.jobStarted = false end
+    for _, u in ipairs(Ctl.isSwarm(e) and e:groupList() or { e }) do u.chainNext = nil end
+  end
   if Ctl.isSwarm(e) then return e:action(act, why) end
   return Ctl.unitAction(e, act, why)
 end
@@ -526,7 +529,7 @@ function Ctl.resetRoute(e)
   local list = Ctl.isSwarm(e) and e:groupList() or { e }
   if Ctl.isSwarm(e) then e.origin = nil end
   for _, u in ipairs(list) do
-    u.s, u.d, u.resumeS, u.origin, u.routeDone = 0, 0, nil, nil, nil
+    u.s, u.d, u.resumeS, u.origin, u.routeDone, u.chainNext = 0, 0, nil, nil, nil, nil
     u.ops, u.busy, u.queue, u.queued = {}, {}, {}, {}
   end
   if not Ctl.autoInternal then
@@ -593,13 +596,35 @@ local function internal(fn, ...)
 end
 
 -- Karakolun altinda siradaki bos bandi ayir
+-- Cift bant: her yonde gidis ust katta (top), donus bir alt katta (top - step) kazilir.
+-- Iki kat birlikte ayrilir, baska ekip giremez.
 local function claimBand(e, o)
   local step, height = Ctl.autoGeometry(e)
   local top = o.autoNext or (o.pos.y - 5)
-  if top - height - 1 <= cfg.minY + 2 then return nil end
-  o.autoNext = top - step
+  if top - step - height - 1 <= cfg.minY + 2 then
+    -- tek kat sigiyorsa sadece gidis (donus eski usul tunelden)
+    if top - height - 1 <= cfg.minY + 2 then return nil end
+    o.autoNext = top - step
+    Ctl.dirty = true
+    return { top = top, step = step, height = height }
+  end
+  o.autoNext = top - 2 * step
   Ctl.dirty = true
-  return { top = top, step = step, height = height }
+  return { top = top, step = step, height = height, paired = true }
+end
+
+-- Rota sonuna gelip bekleyen (gidis bitti, donus rotasi bekleniyor) ekip
+function Ctl.atRouteEnd(e)
+  local list = Ctl.isSwarm(e) and e:groupList() or { e }
+  if #list == 0 then return false end
+  for _, u in ipairs(list) do
+    if not (u.routeDone and u.state == "ready") then return false end
+  end
+  return true
+end
+
+local function setChain(e, v)
+  for _, u in ipairs(Ctl.isSwarm(e) and e:groupList() or { e }) do u.chainNext = v or nil end
 end
 
 -- Ekip hazir mi? Hazir degilse ne eksik (kullaniciya gosterilecek)
@@ -676,19 +701,36 @@ local function autoStartJob(e)
     end
   end
   A.dir = A.dir or 1
+  if not A.band.paired then A.leg = 1 end
+  A.leg = A.leg or 1
   local d = Ctl.AUTO_DIRS[A.dir]
   local top = A.band.top
-  local bottom = top - A.band.height
+  local origin, heading
+  if A.leg == 1 then
+    -- gidis: karakolun altindan disa dogru (cift bantta sonunda karakola donmez, alt kata iner)
+    A.legLen = e.cfg.length
+    origin = { x = o.pos.x, y = top - A.band.height, z = o.pos.z }   -- suruda katmanlar bundan yukari dizilir
+    heading = d
+  else
+    -- donus: bir alt katta, gidisin bittigi yerden karakola dogru kazarak (damarlar da kazilir)
+    top = top - A.band.step
+    local L, v = A.legLen or e.cfg.length, U.DIRS[d]
+    origin = { x = o.pos.x + v.x * L, y = top - A.band.height, z = o.pos.z + v.z * L }
+    heading = (d + 2) % 4
+    e.cfg.length = L
+  end
   local ok, err = internal(Ctl.resetRoute, e)
   if ok then
-    e.origin = { x = o.pos.x, y = bottom, z = o.pos.z }   -- suruda katmanlar bundan yukari dizilir
-    e.heading = d
+    e.origin = origin
+    e.heading = heading
     if Ctl.isSwarm(e) then ok, err = e:layout() end
+    setChain(e, A.band.paired and A.leg == 1)
   end
   if ok then ok, err = internal(Ctl.action, e, "start") end
   A.jobStarted = ok and true or false
   A.y = top
-  Ctl.log(("Oto %s: y=%d yon %s (%d/4)%s"):format(e.name, top, U.dirName(d), A.dir, ok and "" or (" BASLAMADI: " .. tostring(err))))
+  Ctl.log(("Oto %s: y=%d yon %s (%d/4) %s%s"):format(e.name, top, U.dirName(d), A.dir, A.leg == 1 and "gidis" or "donus",
+    ok and "" or (" BASLAMADI: " .. tostring(err))))
   Ctl.dirty = true
   return ok
 end
@@ -697,8 +739,13 @@ end
 local function autoNextJob(e)
   local A = e.auto
   if A.jobStarted then A.routes = (A.routes or 0) + 1 end
-  A.dir = (A.dir or 0) + 1
-  if not A.band or A.dir > #Ctl.AUTO_DIRS then A.band, A.dir = nil, nil end
+  if A.band and A.band.paired and (A.leg or 1) == 1 and A.dir then
+    A.leg = 2                         -- ayni yonun donus ayagi
+  else
+    A.leg = 1
+    A.dir = (A.dir or 0) + 1
+    if not A.band or A.dir > #Ctl.AUTO_DIRS then A.band, A.dir = nil, nil end
+  end
   A.retries, A.failSince, A.jobStarted = 0, nil, false
   return autoStartJob(e)
 end
@@ -726,6 +773,11 @@ local function autoTickOne(e)
     return
   end
   local st = e.state
+  -- gidis bitti, ekip rota sonunda bekliyor: karakola donmeden alt kattan donus rotasini baslat
+  if Ctl.atRouteEnd(e) then
+    if Ctl.isSwarm(e) then e:setState("ready", "Gidis bitti, alt kattan donuluyor") end
+    return autoNextJob(e)
+  end
   if st == "parked" then
     if not Ctl.routeUnfinished(e) then return autoNextJob(e) end
     -- karakola erken donulmus (DURDUR ya da hizmet): kaldigi yerden devam
@@ -777,7 +829,10 @@ end
 function Ctl.autoInfo(e)
   local A = e and e.auto
   if not A then return nil end
-  return { on = A.on, y = A.band and A.band.top, dirName = A.dir and U.dirName(Ctl.AUTO_DIRS[A.dir]), dirIdx = A.dir,
+  local y = A.band and A.band.top
+  if y and A.band.paired and A.leg == 2 then y = y - A.band.step end
+  return { on = A.on, y = y, dirName = A.dir and U.dirName(Ctl.AUTO_DIRS[A.dir]), dirIdx = A.dir,
+    leg = A.band and A.band.paired and (A.leg or 1) or nil,
     routes = A.routes or 0, retries = A.retries or 0, skipped = A.skipped or 0 }
 end
 

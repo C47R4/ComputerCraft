@@ -63,6 +63,7 @@ function Unit.new(ctl, name, kind, data)
     self.trip = data.trip            -- suren seferin baslangic anlik kopyasi (skor tablosu)
     self.returnWhy = data.returnWhy
     self.routeDone = data.routeDone      -- rota sonuna kadar kazildi (otomatik kazi siradaki rotaya gecer)
+    self.chainNext = data.chainNext      -- rota bitince karakola donme, rota sonunda bekle (oto: alt kattan donus)
     U.merge(self.cfg, data.cfg)
     self.slots = data.slots or {}
     self.origin = data.origin
@@ -83,6 +84,7 @@ function Unit:serialize()
     cfg = self.cfg, slots = self.slots, origin = self.origin, heading = self.heading,
     s = self.s, d = self.d, state = self.state, stats = self.stats,
     auto = self.auto, trip = self.trip, returnWhy = self.returnWhy, routeDone = self.routeDone,
+    chainNext = self.chainNext,
   }
 end
 
@@ -1075,12 +1077,16 @@ end
 
 function Unit:recallReason()
   local home = math.abs(self.s) + math.abs(self.d) + 4
+  local o = self.outpost and self.ctl.outposts[self.outpost]
   for i, slot in ipairs(self:slotList()) do
     local m = self:member(slot)
     if U.online(m) then
       if m.full then return slot .. " envanteri dolu" end
       local extra = m.pos and U.manhattan(m.pos, self:slotPos(slot)) or 0
-      if (m.fuel or 0) < home + extra + self.cfg.fuelMargin then
+      local need = home + extra
+      -- karakola bagliysa gercek uzaklik (donus rotasinda rota baslangici karakoldan uzaktadir)
+      if o and m.pos then need = math.max(need, U.manhattan(m.pos, o.pos) + 10) end
+      if (m.fuel or 0) < need + self.cfg.fuelMargin then
         local canFeed = false
         if IS_LOADER[slot] then
           for ci, cs in ipairs(FEED_CHAIN) do
@@ -1209,8 +1215,13 @@ function Unit:mineTick()
     nd = self.d - U.sign(self.d)
   else
     if self.s >= self.cfg.length then
-      self.autoResume = false
       self.routeDone = true
+      if self.chainNext and self.ctl.autoOn(self) then
+        -- otomatik kazi bir sonraki (alt kattaki donus) rotasini buradan baslatacak
+        self:setState("ready", "Gidis bitti, alt kattan donus rotasi bekleniyor")
+        return
+      end
+      self.autoResume = false
       self.returnWhy = "Rota tamamlandi"
       self:setState("recalling", "Rota tamamlandi, eve donuluyor")
       return

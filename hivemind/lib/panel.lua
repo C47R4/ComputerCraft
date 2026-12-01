@@ -1233,7 +1233,7 @@ function P.startFlow(e)
     det = ("Kaldigi yerden devam eder (y=%d, %s yonu). Her rotadan sonra karakola donup bosaltir ve yakit alir.")
       :format(A.band.top, U.dirName(ctl.AUTO_DIRS[A.dir or 1]))
   else
-    det = ("Karakol %s'in altindan baslar (ilk kat y=%d). Her katta dogu, guney, bati, kuzey yonlerinde %d blok kazar, her rotadan sonra karakola donup bosaltir ve yakit alir; sonra %d blok asagi iner.")
+    det = ("Karakol %s'in altindan baslar (ilk kat y=%d). Dogu, guney, bati, kuzey yonlerinde %d blok kazarak gider, %d blok asagi inip donuste de kazar (damarlar dahil); karakolda bosaltip yakit alir. 4 yon bitince alttaki katlara iner.")
       :format(o.name, o.autoNext or (o.pos.y - 5), e.cfg.length or 256, step)
   end
   P.confirm(e.name .. " kaziya baslasin mi?", function() try(ctl.autoStart(e)) end, det)
@@ -1336,7 +1336,8 @@ local function drawStatus(ctl, e, sx, y, SW)
   for i = 1, math.min(2, #lines) do text(sx, y, lines[i], colors.lightGray, SW); y = y + 1 end
   local I = ctl.autoInfo(e)
   if I and I.y and not e.parent then
-    text(sx, y, ("Kat y=%d  %s (%s/4)  %d rota bitti"):format(I.y, dirTr(ctl.AUTO_DIRS[I.dirIdx or 1]), tostring(I.dirIdx), I.routes),
+    text(sx, y, ("Kat y=%d  %s %s(%s/4)  %d rota"):format(I.y, dirTr(ctl.AUTO_DIRS[I.dirIdx or 1]),
+      I.leg == 1 and "gidis " or (I.leg == 2 and "donus " or ""), tostring(I.dirIdx), I.routes),
       auto and colors.white or colors.gray, SW)
     y = y + 1
   end
