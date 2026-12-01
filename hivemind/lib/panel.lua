@@ -264,7 +264,7 @@ local attachMenu   -- asagida tanimlanir (ayarlar menusu kullanir)
 ---------------------------------------------------------------- ayarlar menusu
 local CFG_LABEL = {
   length = "Rota uzunlugu", spread = "Kol araligi", detourMax = "Damar sapmasi",
-  loaderRadius = "Loader yaricapi", veinMax = "Damar max blok", veinRadius = "Damar yaricapi",
+  loaderRadius = "Loader yaricapi", veinMax = "Damar max blok", veinRadius = "Damar yaricapi", veinArms = "Damar basina kol",
   veinReach = "Damar menzili", veinTimeout = "Damar zaman asimi", stepTimeout = "Adim zaman asimi",
   fuelMargin = "Yakit payi", loaderFuelMin = "Loader yakit esigi", feedCount = "Aktarim miktari",
   helperDist = "Yardimci mesafe", offlineGrace = "Cevrimdisi bekleme",

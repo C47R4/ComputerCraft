@@ -153,6 +153,9 @@ Haritada karakollar turuncu `K` ile gösterilir.
    (`/hivemap/<chunkX>_<chunkZ>.dat`).
 2. Bir cevher görülünce (sürünün zaten kazacağı koridorda değilse) **cevhere en yakın boştaki kol**
    damarı kazmaya gönderilir. Kol, damarı komşu cevherleri takip ederek bitirir ve yerine döner.
+   Damar kazılırken o damarın görülen diğer hücrelerine **boştaki kollar da yardıma gider** (her biri farklı
+   bir hücreden başlar, birbirinin dibine gönderilmez, loaderların yüklediği alanda kalır). Bir damarda en
+   fazla `veinArms` kol çalışır; `1` eski davranıştır (tek kol).
 3. Cevher **ana loaderın (M) yüklediği chunk alanının dışındaysa** boştaki bir yedek loader (S1/S2)
    kolun peşinden gönderilir. **Boşta loader yoksa kol gönderilmez** (damar atlanır, panelde "Atla" sayacı).
    Kol ana loader alanında kalacaksa damar takibi o alanla sınırlandırılır.
@@ -400,7 +403,8 @@ her grupta ayrı yapılabilir.
 | `spread` | 1 | Kollar arası yanal mesafe. >1 daha geniş tarar ama loaderlar kol tünellerine ulaşamaz |
 | `detourMax` | 4 | Damar için rotadan en fazla sapma (0 = sapma yok) |
 | `loaderRadius` | 1 | Chunky turtle yükleme yarıçapı (chunk) |
-| `veinMax` | 64 | Bir damarda kazılacak en fazla blok |
+| `veinMax` | 64 | Bir kolun bir damarda kazacağı en fazla blok |
+| `veinArms` | 6 | Bir damara aynı anda gidebilecek en fazla kol (1 = tek kol) |
 | `veinRadius` | 12 | Damar takibinin cevherden en fazla uzaklığı |
 | `veinReach` | 24 | Bundan uzak cevherlere kol gönderilmez |
 | `fuelMargin` | 150 | Eve dönüş için ekstra yakıt payı |

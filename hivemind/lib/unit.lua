@@ -815,11 +815,41 @@ function Unit:inPath(p)
   return false
 end
 
-function Unit:nearOp(p)
+-- p'nin yakininda kazilmakta olan damar: ilk giden kolun islemi + bu damarda calisan kol sayisi
+function Unit:veinOf(p)
+  local main, n = nil, 0
   for _, op in pairs(self.ops) do
-    if op.phase == "mining" and U.manhattan(op.ore, p) <= self.cfg.veinRadius then return true end
+    if op.phase == "mining" and U.manhattan(op.ore, p) <= self.cfg.veinRadius then
+      n = n + 1
+      if not main or (main.joins and not op.joins) then main = op end
+    end
+  end
+  return main, n
+end
+
+-- Damara yardima giden kol bu hucreden baslayabilir mi? (baska kolun dibinde / hedefinde degil)
+function Unit:crowded(p)
+  for _, op in pairs(self.ops) do
+    if U.manhattan(op.ore, p) <= 1 then return true end
+    local w = self:member(op.wing)
+    if w and w.pos and U.manhattan(w.pos, p) <= 2 then return true end
   end
   return false
+end
+
+-- Yardimci kolun kalmasi gereken yuklu alan (ana loader ya da damarin yardimci loaderi); yoksa nil
+function Unit:joinBox(p, main)
+  local M = self:member("M")
+  if U.online(M) and M.pos then
+    local cov = self:coverBox(M.pos)
+    if inBox(p, cov) then return cov end
+  end
+  local h = main.helper and self:member(main.helper)
+  if U.online(h) and h.pos then
+    local cov = self:coverBox(h.pos)
+    if inBox(p, cov) then return cov end
+  end
+  return nil
 end
 
 function Unit:nearestFreeWing(p)
@@ -848,7 +878,8 @@ function Unit:coverBox(pos)
   return { x1 = (cx - R) * 16, x2 = (cx + R) * 16 + 15, z1 = (cz - R) * 16, z2 = (cz + R) * 16 + 15 }
 end
 
-function Unit:startOp(wing, o)
+-- join: { box = yuklu alan, main = ana islem } verilirse kol baska bir kolun kazdigi damara yardima gider
+function Unit:startOp(wing, o, join)
   local R = self.cfg.veinRadius
   local bounds = {
     x1 = o.pos.x - R, x2 = o.pos.x + R, z1 = o.pos.z - R, z2 = o.pos.z + R,
@@ -856,7 +887,11 @@ function Unit:startOp(wing, o)
   }
   local helper
   local M = self:member("M")
-  if U.online(M) and M.pos then
+  if join then
+    local cov = join.box
+    bounds.x1 = math.max(bounds.x1, cov.x1); bounds.x2 = math.min(bounds.x2, cov.x2)
+    bounds.z1 = math.max(bounds.z1, cov.z1); bounds.z2 = math.min(bounds.z2, cov.z2)
+  elseif U.online(M) and M.pos then
     local cov = self:coverBox(M.pos)
     if inBox(o.pos, cov) then
       -- ana loader alaninda kal
@@ -876,11 +911,16 @@ function Unit:startOp(wing, o)
   local vpath, vok = self:digPath(wm, o.pos)
   local id = self:issue(wing, "vein", { ore = o.pos, bounds = bounds, max = self.cfg.veinMax, path = vok and vpath or nil })
   self.busy[wing] = true
-  local op = { wing = wing, ore = o.pos, name = o.name, cmd = id, phase = "mining", helper = helper, hcmd = 0, started = U.now() }
+  local op = { wing = wing, ore = o.pos, name = o.name, cmd = id, phase = "mining", helper = helper, hcmd = 0, started = U.now(),
+    joins = join and join.main.wing or nil }
   if helper then self.busy[helper] = true end
   self.ops[wing] = op
-  self.stats.veins = self.stats.veins + 1
-  self:log(wing .. " damara gitti: " .. U.short(o.name) .. " @" .. U.key(o.pos) .. (helper and (" (+" .. helper .. ")") or ""))
+  if join then
+    self:log(wing .. " damara yardima gitti (" .. join.main.wing .. " ile): " .. U.short(o.name) .. " @" .. U.key(o.pos))
+  else
+    self.stats.veins = self.stats.veins + 1
+    self:log(wing .. " damara gitti: " .. U.short(o.name) .. " @" .. U.key(o.pos) .. (helper and (" (+" .. helper .. ")") or ""))
+  end
   return true
 end
 
@@ -894,14 +934,26 @@ function Unit:dispatch()
       remove = true                       -- zaten kazilmis
     elseif self:inPath(o.pos) then
       remove = true                       -- suru zaten kazacak
-    elseif not self:nearOp(o.pos) then
-      local wing, dist = self:nearestFreeWing(o.pos)
-      if wing then
-        remove = true
-        if dist > self.cfg.veinReach then
-          self.stats.skipped = self.stats.skipped + 1
-        else
-          self:startOp(wing, o)
+    else
+      local main, n = self:veinOf(o.pos)
+      if not main then
+        local wing, dist = self:nearestFreeWing(o.pos)
+        if wing then
+          remove = true
+          if dist > self.cfg.veinReach then
+            self.stats.skipped = self.stats.skipped + 1
+          else
+            self:startOp(wing, o)
+          end
+        end
+      elseif n < (self.cfg.veinArms or 6) and not self:crowded(o.pos) then
+        -- damar zaten kaziliyor: bostaki kollar da ayni damarin baska hucrelerine yardima gider
+        -- (yuklu alan disindaysa ya da kol yoksa hucre sirada bekler, ana kol bitirince bakilir)
+        local box = self:joinBox(o.pos, main)
+        local wing, dist = self:nearestFreeWing(o.pos)
+        if box and wing and dist <= self.cfg.veinReach then
+          remove = true
+          self:startOp(wing, o, { box = box, main = main })
         end
       end
     end

@@ -43,7 +43,8 @@ local cfg = {
     spread = 1,             -- kollar arasi yanal bosluk (1 = bitisik, loaderlar her yere ulasir)
     detourMax = 4,          -- damar icin liderin rotadan sapabilecegi en fazla blok
     loaderRadius = 1,       -- chunky turtle yukleme yaricapi (chunk). AP ayariyla ayni olmali
-    veinMax = 64,           -- bir damarda kazilacak en fazla blok
+    veinMax = 64,           -- bir damarda kazilacak en fazla blok (kol basina)
+    veinArms = 6,           -- bir damara ayni anda gidebilecek en fazla kol (1 = eski davranis, tek kol)
     veinRadius = 12,        -- damar takibinin cevher noktasindan en fazla uzakligi
     veinReach = 24,         -- bundan uzak cevherlere kol gonderilmez
     veinTimeout = 400,      -- (sn) bir damar operasyonu en fazla bu kadar surer

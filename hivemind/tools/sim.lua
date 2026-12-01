@@ -611,6 +611,22 @@ touchSeq(1320, { "GERI" })
 SCREENS[#SCREENS + 1] = 1305
 SCREENS[#SCREENS + 1] = 1315
 table.sort(SCREENS)
+-- SIM_SCEN=veins: suru elle cevher sahasindan gecer (damar kazma testi). SIM_ARMS: grup basina damar kolu
+if os.getenv("SIM_SCEN") == "veins" then
+  local arms = os.getenv("SIM_ARMS") or "6"
+  script = {
+    { 8, "autoswarm alpha 2" },
+    { 8.5, "attach alpha base" },
+    { 9, "set alpha origin 6 39 -2" },
+    { 9.5, "set alpha heading north" },
+    { 10, "set alpha length 60" },
+    { 10.2, "set alpha-g1 veinArms " .. arms },
+    { 10.4, "set alpha-g2 veinArms " .. arms },
+    { 11, "start alpha" },
+  }
+  TOUCHES, SCREENS = {}, {}
+  NO_EVENTS = true
+end
 local ctl = makeComputer({ program = "controller.lua", label = "ctl", script = script, monitor = true, verbose = true })
 local station = makeComputer({ program = "station.lua", label = "karakol", wired = WIRED, verbose = true, script = {
   { 0.5, "name base" }, { 0.7, "dock 20 60 2" }, { 0.9, "dir east" },
@@ -734,7 +750,7 @@ local function dumpScreen(tag, comp)
   h:close()
 end
 -- Dunya olaylari: bir turtle'i "kaybet" (yuklu olmayan chunk'ta kalmis gibi sinyal kesilir), sonra geri getir
-local EVENTS = {
+local EVENTS = NO_EVENTS and {} or {
   { 1000, function() local c = computers[12]; c.frozen = true; print(string.format("[%7.2f] OLAY: #12 donduruldu (chunk disi)", NOW)) end },
   { 1180, function() local c = computers[12]; c.frozen = nil; print(string.format("[%7.2f] OLAY: #12 geri geldi", NOW)) end },
 }
