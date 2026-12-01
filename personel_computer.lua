@@ -1,23 +1,30 @@
 -- Cep bilgisayari (pocket computer) uygulamasi
 --
---   MADENCI TAKIP : hivemind kontrolcusunden ekiplerin, turtle'larin ve uyarilarin durumu,
---                   kus bakisi harita. SALT OKUNUR: uygulama sadece kontrolcuyle, ayri bir
---                   protokolde ("hivemind_view") konusur; turtle'lara hicbir mesaj gondermez,
---                   kontrolcuye de komut veremez (sadece soru sorar).
+--   HARITA        : kus bakisi harita. Haritanin kopyasi cep bilgisayarinin kendi diskinde
+--                   (/pmap) tutulur ve kontrolcuden surekli guncellenir (sadece degisen parcalar).
+--                   Kontrolcu menzil disindayken de son haliyle calisir. Seni (GPS) gosterir,
+--                   secilen turtle'a / noktaya yol tarifi verir.
+--   MADENCI TAKIP : ekiplerin, turtle'larin ve uyarilarin durumu; "haritada goster" ile haritaya gecer.
 --   DEPO DURUMU   : storage_server.lua'dan doluluk bilgisi.
 --
+-- SALT OKUNUR: uygulama sadece kontrolcuyle, ayri bir protokolde ("hivemind_view") konusur ve sadece
+-- soru sorar. Turtle'lara hicbir mesaj gondermez, kontrolcuye komut veremez.
+--
 -- Dokunmatik (gelismis pocket) ya da klavyeyle kullanilir:
---   Backspace geri | Tab sekme | yukari/asagi sec | Enter ac | haritada oklar kaydir, +/- kat,
---   z yakinlastir, o ortala, b beni takip et.
--- Kontrolcude hivemind'in bu ozelligi bilen surumu (lib/viewsrv.lua) calismali.
+--   Backspace geri | Tab sekme | yukari/asagi sec | Enter ac
+--   haritada: oklar kaydir, +/- kat, z olcek, b beni ortala, h hedef sec, y yol tarifi
+-- Kontrolcude hivemind'in bu ozelligi bilen surumu (lib/viewsrv.lua, surum 2) calismali.
 
 local VIEW_PROTO = "hivemind_view"
 local STORAGE_PROTO = "storage_data_ping"
-local REFRESH = 2        -- (sn) durum/harita yenileme
+local REFRESH = 2        -- (sn) durum yenileme
 local LOST_AFTER = 10    -- (sn) bu kadar cevap gelmezse "baglanti yok"
+local MAP_DIR = "/pmap"
+local MIN_FREE = 32 * 1024   -- diskte bundan az yer kalinca uzak chunk'lar silinir
 
 local W, H = term.getSize()
 local keys = keys or {}
+local atan2 = math.atan2 or math.atan
 
 ---------------------------------------------------------------- yardimcilar
 local function now() return os.epoch("utc") / 1000 end
@@ -68,6 +75,30 @@ end
 local function key(p) return p and (p.x .. "," .. p.y .. "," .. p.z) or "?" end
 local function short(n) return (tostring(n or "?"):gsub("^minecraft:", "")) end
 
+---------------------------------------------------------------- yonler
+local SECTOR = { "kuzey", "kuzeydogu", "dogu", "guneydogu", "guney", "guneybati", "bati", "kuzeybati" }
+local SECTOR_S = { "K", "KD", "D", "GD", "G", "GB", "B", "KB" }
+local REL = { "ILERI", "SAG ON", "SAG", "SAG ARKA", "GERI", "SOL ARKA", "SOL", "SOL ON" }
+
+-- Kuzeyden saat yonunde aci (derece). Kuzey = -z, dogu = +x.
+local function angleOf(dx, dz)
+  return math.deg(atan2(dx, -dz)) % 360
+end
+local function sectorOf(ang) return math.floor((ang % 360 + 22.5) / 45) % 8 end
+
+-- a'dan b'ye yol bilgisi: yatay mesafe, aci, dikey fark
+local function route(a, b)
+  if not (a and b) then return nil end
+  local dx, dz, dy = b.x - a.x, b.z - a.z, b.y - a.y
+  return { dx = dx, dz = dz, dy = dy, dist = math.floor(math.sqrt(dx * dx + dz * dz) + 0.5),
+    ang = angleOf(dx, dz) }
+end
+
+local function vertText(dy, long)
+  if dy == 0 then return long and "ayni seviyede" or "" end
+  return math.abs(dy) .. (long and " blok " or " ") .. (dy > 0 and "yukari" or "asagi")
+end
+
 ---------------------------------------------------------------- metinler / renkler
 local STATE_TR = {
   idle = "BOSTA", ready = "HAZIR", deploying = "YERLESIYOR", mining = "KAZIYOR", paused = "DURAKLADI",
@@ -89,6 +120,11 @@ local SEV_TR = { crit = "KRITIK", warn = "UYARI", info = "bilgi" }
 local SEV_N = { crit = 3, warn = 2, info = 1 }
 local DIR_TR = { [0] = "kuzey", [1] = "dogu", [2] = "guney", [3] = "bati" }
 local DIR_NAME_TR = { north = "kuzey", east = "dogu", south = "guney", west = "bati" }
+local DARK = {
+  [colors.brown] = true, [colors.blue] = true, [colors.purple] = true, [colors.red] = true,
+  [colors.black] = true, [colors.gray] = true, [colors.green] = true, [colors.magenta] = true,
+}
+local PASSABLE = { air = true, cave_air = true, void_air = true, water = true, lava = true }
 
 local function stateText(t)
   if t.state == "parked" then return t.outpost and "KARAKOLDA" or "PARK" end
@@ -138,9 +174,7 @@ end
 ---------------------------------------------------------------- ag
 local Net = {
   ctl = nil, lastReply = 0, lastHello = 0, rid = 0,
-  status = nil, statusAt = 0, statusSent = 0,
-  map = nil, mapSent = 0, mapSentKey = nil, mapPending = nil,
-  cell = nil,
+  status = nil, statusAt = 0, statusSent = 0, statusSaved = 0,
 }
 
 local function openModems()
@@ -154,11 +188,10 @@ local function openModems()
   return any
 end
 
-local function nextRid() Net.rid = Net.rid + 1; return Net.rid end
-
 local function ask(msg)
   if not Net.ctl then return nil end
-  msg.rid = nextRid()
+  Net.rid = Net.rid + 1
+  msg.rid = Net.rid
   rednet.send(Net.ctl, msg, VIEW_PROTO)
   return msg.rid
 end
@@ -178,67 +211,312 @@ local function indexStatus(S)
   end)
 end
 
-local function onNet(sender, msg)
-  if type(msg) ~= "table" then return false end
-  if msg.t == "v_hello" then
-    if not Net.ctl or not connected() then Net.ctl = sender end
-    if sender == Net.ctl then Net.lastReply = now() end
-    return true
+local function S() return Net.status end
+
+-- Son durumu diske yaz (menzil disinda / yeniden acilista son bilinen hal gorunsun)
+local function saveStatus()
+  local s = Net.status
+  if not s then return end
+  local f = fs.open(fs.combine(MAP_DIR, "status.db"), "w")
+  if not f then return end
+  f.write(textutils.serialize({ teams = s.teams, turtles = s.turtles, alerts = s.alerts, outposts = s.outposts,
+    at = Net.statusAt }))
+  f.close()
+end
+
+local function loadStatus()
+  local p = fs.combine(MAP_DIR, "status.db")
+  if not fs.exists(p) then return end
+  local f = fs.open(p, "r")
+  local d = textutils.unserialize(f.readAll() or "")
+  f.close()
+  if type(d) ~= "table" or type(d.turtles) ~= "table" then return end
+  d.teams, d.alerts, d.outposts = d.teams or {}, d.alerts or {}, d.outposts or {}
+  indexStatus(d)
+  Net.status, Net.statusAt = d, d.at or 0
+end
+
+---------------------------------------------------------------- yerel harita (/pmap)
+-- Kontrolcunun haritasinin kopyasi. Her chunk bir dosya: ilk satir damga (kontrolcunun son
+-- degisiklik zamani), sonra "y:katman" satirlari. Katman 256 hucrelik RLE: [adet][deger][deger]
+-- (33..126 arasi karakterler). Degerler yerel palet numarasi (palette.txt).
+local B0, BASE = 33, 94
+
+local function encode(vals)
+  local out = {}
+  local i = 0
+  while i < 256 do
+    local v = vals[i] or 0
+    local n = 1
+    while i + n < 256 and n < BASE and (vals[i + n] or 0) == v do n = n + 1 end
+    out[#out + 1] = string.char(B0 + n - 1, B0 + math.floor(v / BASE), B0 + v % BASE)
+    i = i + n
   end
-  if sender ~= Net.ctl then return false end
-  Net.lastReply = now()
-  if msg.t == "v_status" then
-    indexStatus(msg)
-    Net.status, Net.statusAt = msg, now()
-    return true
-  elseif msg.t == "v_map" then
-    if msg.rid == Net.mapPending then Net.mapPending = nil end
-    if not Net.map or (msg.rid or 0) >= (Net.map.rid or 0) then Net.map = msg end
-    return true
-  elseif msg.t == "v_cell" then
-    Net.cell = { x = msg.x, y = msg.y, z = msg.z, name = msg.name, at = now() }
-    return true
+  return table.concat(out)
+end
+
+local function decode(s)
+  local vals, i = {}, 0
+  for p = 1, #s - 2, 3 do
+    local n = s:byte(p) - B0 + 1
+    local v = (s:byte(p + 1) - B0) * BASE + (s:byte(p + 2) - B0)
+    if v ~= 0 then for j = i, i + n - 1 do vals[j] = v end end
+    i = i + n
   end
-  return false
+  return vals
+end
+
+local PM = {
+  pal = {}, palIdx = {}, dirtyPal = false,
+  chunks = {},      -- k -> { stamp, layers = { [y] = kodlu } }
+  count = 0,
+  dec = {}, decN = 0,
+  styles = {}, stylesAt = 0,
+  want = {}, wantN = 0, skip = {},
+  pending = nil,    -- { k, at }
+  indexNow = 0, indexSent = 0, indexPending = nil,
+  diskFull = false, evicted = 0,
+}
+
+local function ckey(cx, cz) return cx .. "_" .. cz end
+local function kparse(k)
+  local a, b = k:match("^(-?%d+)_(-?%d+)$")
+  return tonumber(a), tonumber(b)
+end
+
+local function palId(name)
+  local id = PM.palIdx[name]
+  if id then return id end
+  if #PM.pal >= BASE * BASE - 1 then return 0 end
+  id = #PM.pal + 1
+  PM.pal[id], PM.palIdx[name] = name, id
+  PM.dirtyPal = true
+  return id
+end
+
+function PM.load()
+  if not fs.exists(MAP_DIR) then fs.makeDir(MAP_DIR) end
+  local pf = fs.combine(MAP_DIR, "palette.txt")
+  if fs.exists(pf) then
+    local f = fs.open(pf, "r")
+    local line = f.readLine()
+    while line do
+      PM.pal[#PM.pal + 1] = line
+      PM.palIdx[line] = #PM.pal
+      line = f.readLine()
+    end
+    f.close()
+  end
+  local sf = fs.combine(MAP_DIR, "styles.db")
+  if fs.exists(sf) then
+    local f = fs.open(sf, "r")
+    local d = textutils.unserialize(f.readAll() or "")
+    f.close()
+    if type(d) == "table" then PM.styles = d end
+  end
+  for _, name in ipairs(fs.list(MAP_DIR)) do
+    local k = name:match("^(%-?%d+_%-?%d+)%.dat$")
+    if k then
+      local f = fs.open(fs.combine(MAP_DIR, name), "r")
+      local ch = { stamp = tonumber(f.readLine() or "0") or 0, layers = {} }
+      local line = f.readLine()
+      while line do
+        local y, data = line:match("^(-?%d+):(.*)$")
+        if y then ch.layers[tonumber(y)] = data end
+        line = f.readLine()
+      end
+      f.close()
+      PM.chunks[k] = ch
+      PM.count = PM.count + 1
+    end
+  end
+  loadStatus()
+end
+
+function PM.savePal()
+  if not PM.dirtyPal then return end
+  local f = fs.open(fs.combine(MAP_DIR, "palette.txt"), "w")
+  for _, n in ipairs(PM.pal) do f.writeLine(n) end
+  f.close()
+  PM.dirtyPal = false
+end
+
+-- Bir hucredeki blok adi (bilinmiyorsa nil)
+function PM.get(x, y, z)
+  local k = ckey(math.floor(x / 16), math.floor(z / 16))
+  local ch = PM.chunks[k]
+  local s = ch and ch.layers[y]
+  if not s then return nil end
+  local dk = k .. "|" .. y
+  local vals = PM.dec[dk]
+  if not vals then
+    if PM.decN > 300 then PM.dec, PM.decN = {}, 0 end
+    vals = decode(s)
+    PM.dec[dk], PM.decN = vals, PM.decN + 1
+  end
+  local v = vals[(z % 16) * 16 + x % 16]
+  return v and PM.pal[v]
+end
+
+-- Disk dolarsa merkeze (sana) en uzak chunk'lari sil
+function PM.makeRoom(center, keep)
+  if not fs.getFreeSpace or fs.getFreeSpace(MAP_DIR) >= MIN_FREE then PM.diskFull = false; return true end
+  local ccx, ccz = math.floor(center.x / 16), math.floor(center.z / 16)
+  while fs.getFreeSpace(MAP_DIR) < MIN_FREE do
+    local far, fd
+    for k in pairs(PM.chunks) do
+      local cx, cz = kparse(k)
+      local d = math.max(math.abs(cx - ccx), math.abs(cz - ccz))
+      if k ~= keep and d > 3 and (not fd or d > fd) then far, fd = k, d end
+    end
+    if not far then PM.diskFull = true; return false end
+    fs.delete(fs.combine(MAP_DIR, far .. ".dat"))
+    PM.chunks[far] = nil
+    PM.count = PM.count - 1
+    PM.skip[far] = true
+    PM.evicted = PM.evicted + 1
+  end
+  PM.diskFull = false
+  return true
+end
+
+function PM.saveChunk(k)
+  local ch = PM.chunks[k]
+  local lines = { string.format("%d", ch.stamp) }
+  for y, s in pairs(ch.layers) do lines[#lines + 1] = y .. ":" .. s end
+  local f = fs.open(fs.combine(MAP_DIR, k .. ".dat"), "w")
+  if not f then PM.diskFull = true; return end
+  f.write(table.concat(lines, "\n"))
+  f.close()
+end
+
+-- Kontrolcuden gelen chunk: degisen katmanlari yerel palete cevirip yaz
+function PM.merge(msg, center)
+  local k = msg.k
+  local ch = PM.chunks[k]
+  if not ch then
+    ch = { stamp = 0, layers = {} }
+    PM.chunks[k] = ch
+    PM.count = PM.count + 1
+  end
+  for y, s in pairs(msg.layers or {}) do
+    local vals, loc = decode(s), {}
+    for i, v in pairs(vals) do
+      local name = msg.pal and msg.pal[v]
+      if name then loc[i] = palId(name) end
+    end
+    ch.layers[y] = encode(loc)
+    PM.dec[k .. "|" .. y] = nil
+  end
+  ch.stamp = msg.stamp or ch.stamp
+  PM.savePal()
+  if PM.makeRoom(center, k) then PM.saveChunk(k) end
 end
 
 ---------------------------------------------------------------- uygulama durumu
 local App = {
-  screen = "home",     -- home | hive | storage
-  tab = "ekip",        -- ekip | harita | liste | uyari
-  stack = {},          -- ayrinti sayfalari: {kind="team",name} {kind="turtle",id} {kind="alert",key}
-  scroll = {},         -- sayfa basina kaydirma
-  cursor = nil,        -- klavye ile secili satir
+  screen = "home",     -- home | hive | map | target | nav | storage
+  tab = "ekip",        -- ekip | liste | uyari (madenci takip)
+  stack = {},          -- madenci takip ayrinti sayfalari: {kind="team",name} {kind="turtle",id} {kind="alert",key}
+  scroll = {},
+  cursor = nil,
   running = true,
+  mapRet = "home",     -- haritadan geri donulecek ekran
+  navRet = "map",      -- yol tarifinden geri donulecek ekran
+  targetRet = "map",   -- hedef secimden geri donulecek ekran
 }
 
 -- Harita
 local M = {
-  follow = "auto",     -- auto | turtle | me | pin
-  target = nil,        -- takip edilen turtle id
-  pin = nil,           -- sabit nokta (uyaridan "haritada goster")
+  center = "me",       -- me | target
+  target = nil,        -- { kind = "turtle", id } | { kind = "pos", pos, label }
   panX = 0, panZ = 0, dy = 0, s = 1,
-  me = nil,            -- GPS ile cep bilgisayarinin konumu
-  infoUntil = 0,
+  me = nil,            -- GPS konumu
+  hist = {},           -- son GPS konumlari (yurume yonu icin)
+  heading = nil, headingAt = 0,
+  cell = nil,          -- dokunulan hucre bilgisi
   press = nil, dragged = false,
 }
 
-local function S() return Net.status end
-
 local function top() return App.stack[#App.stack] end
-
 local function push(page) App.stack[#App.stack + 1] = page; App.cursor = nil end
 
 local function back()
   App.cursor = nil
-  if #App.stack > 0 then App.stack[#App.stack] = nil
-  elseif App.screen ~= "home" then App.screen = "home" end
+  if App.screen == "hive" and #App.stack > 0 then
+    local p = table.remove(App.stack)
+    if p.ret then App.screen = p.ret end
+  elseif App.screen == "nav" then
+    App.screen = App.navRet or "map"
+  elseif App.screen == "target" then
+    App.screen = App.targetRet or "map"
+  elseif App.screen == "map" then
+    App.screen = App.mapRet or "home"
+    App.mapRet = "home"
+  elseif App.screen ~= "home" then
+    App.screen = "home"
+  end
 end
 
 local function pageKey()
   local p = top()
-  if p then return p.kind .. ":" .. tostring(p.name or p.id or p.key) end
+  if App.screen == "hive" and p then return p.kind .. ":" .. tostring(p.name or p.id or p.key) end
   return App.screen .. ":" .. App.tab
+end
+
+---------------------------------------------------------------- hedef / konum
+local function targetPos()
+  local t = M.target
+  if not t then return nil end
+  if t.kind == "turtle" then
+    local s = S()
+    local m = s and s.byId[t.id]
+    return m and m.pos
+  end
+  return t.pos
+end
+
+local function targetLabel()
+  local t = M.target
+  if not t then return "-" end
+  if t.kind == "turtle" then return "#" .. t.id end
+  return t.label or key(t.pos)
+end
+
+local function headingValid() return M.heading ~= nil and now() - M.headingAt < 30 end
+
+-- "45 blok KD, 8 asagi"
+local function routeShort(r)
+  if not r then return nil end
+  if r.dist <= 1 then
+    return r.dy == 0 and "burada" or ("burada, " .. vertText(r.dy))
+  end
+  local s = r.dist .. " blok " .. SECTOR_S[sectorOf(r.ang) + 1]
+  if r.dy ~= 0 then s = s .. ", " .. vertText(r.dy) end
+  return s
+end
+
+-- Haritayi ac (madenci takipten): hedef turtle ya da nokta
+local function openMap(target, centerOnTarget)
+  App.mapRet = (App.screen == "map") and App.mapRet or App.screen
+  if App.mapRet == "map" then App.mapRet = "home" end
+  App.screen, App.cursor = "map", nil
+  if target then
+    M.target = target
+    if centerOnTarget or not M.me then M.center = "target" end
+  end
+  M.panX, M.panZ, M.dy, M.cell = 0, 0, 0, nil
+end
+
+local function openTarget()
+  App.targetRet = App.screen
+  App.screen, App.cursor = "target", nil
+end
+
+local function openNav(target)
+  if target then M.target = target end
+  App.navRet = App.screen
+  App.screen, App.cursor = "nav", nil
 end
 
 ---------------------------------------------------------------- liste gorunumu
@@ -260,7 +538,6 @@ local function drawList(y0, y1)
   local h = y1 - y0 + 1
   local maxScroll = math.max(0, #rows - h)
   local sc = math.max(0, math.min(App.scroll[k] or 0, maxScroll))
-  -- klavye imleci gorunur kalsin
   if App.cursor then
     App.cursor = math.max(1, math.min(App.cursor, #rows))
     if App.cursor <= sc then sc = App.cursor - 1 elseif App.cursor > sc + h then sc = App.cursor - h end
@@ -281,13 +558,10 @@ local function drawList(y0, y1)
           x = x + #tostring(s.t)
         end
       end
-      if App.cursor == sc + i then
-        text(W, y, "<", colors.black, colors.white)
-      end
+      if App.cursor == sc + i then text(W, y, "<", colors.black, colors.white) end
       if r.fn then buttons[#buttons + 1] = { x1 = 1, x2 = W, y = y, fn = r.fn } end
     end
   end
-  -- kaydirma gostergesi
   if maxScroll > 0 then
     local pos = math.floor(sc / maxScroll * (h - 1) + 0.5)
     text(W, y0 + pos, " ", colors.white, colors.lightGray)
@@ -312,13 +586,7 @@ local function moveCursor(d)
   end
 end
 
----------------------------------------------------------------- harita yardimcilari
-local function turtlePos(id)
-  local s = S()
-  local t = s and s.byId[id]
-  return t and t.pos
-end
-
+---------------------------------------------------------------- madenci takip sayfalari
 local function teamLeader(team)
   local s = S()
   if not (s and team) then return nil end
@@ -330,47 +598,7 @@ local function teamLeader(team)
   end
 end
 
-local function mapBase()
-  local s = S()
-  if M.follow == "turtle" and M.target and turtlePos(M.target) then return turtlePos(M.target) end
-  if M.follow == "me" and M.me then return M.me end
-  if M.follow == "pin" and M.pin then return M.pin end
-  if s then
-    for _, t in ipairs(s.teams) do
-      if not t.parent then
-        local id = teamLeader(t)
-        if id then return turtlePos(id) end
-      end
-    end
-    for _, t in ipairs(s.turtles) do if t.pos then return t.pos end end
-    for _, o in ipairs(s.outposts) do if o.pos then return o.pos end end
-  end
-  return M.me or { x = 0, y = 64, z = 0 }
-end
-
-local MAP_Y0 = 3
-local function mapArea() return W, H - 4 end   -- satir 3..H-2 harita, H-1 bilgi, H dugmeler
-
-local function mapView()
-  local b = mapBase()
-  local w, h = mapArea()
-  local cx, cz, y = b.x + M.panX, b.z + M.panZ, b.y + M.dy
-  return { cx = cx, cz = cz, y = y, w = w, h = h, s = M.s,
-    x0 = cx - math.floor(w / 2) * M.s, z0 = cz - math.floor(h / 2) * M.s }
-end
-
-local function viewKey(v) return table.concat({ v.cx, v.cz, v.y, v.w, v.h, v.s }, ",") end
-
-local function showOnMap(how, arg)
-  App.screen, App.tab, App.stack, App.cursor = "hive", "harita", {}, nil
-  M.panX, M.panZ, M.dy = 0, 0, 0
-  if how == "turtle" then M.follow, M.target = "turtle", arg
-  elseif how == "pin" then M.follow, M.pin = "pin", arg
-  elseif how == "me" then M.follow = "me" end
-end
-
----------------------------------------------------------------- sayfalar
-local function memberRow(t, slot)
+local function memberRow(t)
   local s = S()
   local m = s and s.byId[t.id] or t
   local ch = m.char or "?"
@@ -427,7 +655,6 @@ local function pageTeams()
   if n == 0 then
     para("Henuz ekip yok. Kontrolcunun panelinden ya da terminalinden ekip kurun.", colors.gray)
   end
-  -- ekipsiz turtle'lar
   local free = 0
   for _, t in ipairs(s.turtles) do if not t.unit then free = free + 1 end end
   if free > 0 then R({ T(" " .. free .. " turtle bosta (LISTE)", colors.gray) }, function() App.tab = "liste" end) end
@@ -446,7 +673,9 @@ local function pageTeam(name)
   if t.state == "recalling" and t.returnWhy then msg = "Donus sebebi: " .. t.returnWhy end
   if msg ~= "" then para(msg, colors.lightGray, nil, 1) end
   if t.autoY then
-    R({ T((" Kat y=%d %s (%s/4)"):format(t.autoY, DIR_NAME_TR[t.autoDir] or tostring(t.autoDir or "?"), tostring(t.autoIdx or "?")), colors.white) })
+    local leg = t.autoLeg and (t.autoLeg == 2 and " donus" or " gidis") or ""
+    R({ T((" Kat y=%d %s (%s/4)%s"):format(t.autoY, DIR_NAME_TR[t.autoDir] or tostring(t.autoDir or "?"),
+      tostring(t.autoIdx or "?"), leg), colors.white) })
     R({ T((" %d rota bitti"):format(t.routes or 0), colors.lightGray) })
   end
   local pct = ("%3d%%"):format(math.floor((t.prog or 0) * 100 + 0.5))
@@ -455,8 +684,12 @@ local function pageTeam(name)
   if t.minFuel then R({ T(" En dusuk yakit " .. num(t.minFuel), t.minFuel < 500 and colors.red or colors.lightGray) }) end
   if t.tripAge then R({ T((" Sefer %s, %s blok"):format(dur(t.tripAge), num(t.tripMined)), colors.lightGray) }) end
   local leader = teamLeader(t)
-  if leader then button("HARITADA GOSTER", colors.cyan, function() showOnMap("turtle", leader) end) end
-  -- uyarilar
+  if leader then
+    local lp = s.byId[leader].pos
+    local rt = route(M.me, lp)
+    if rt then R({ T(" Sana: " .. fit(routeShort(rt), W - 7), colors.cyan) }) end
+    button("HARITADA GOSTER", colors.cyan, function() openMap({ kind = "turtle", id = leader }, true) end)
+  end
   local any = false
   for _, a in ipairs(s.alerts) do
     if a.ent == name and not a.acked and a.sev ~= "info" then
@@ -464,7 +697,6 @@ local function pageTeam(name)
       alertRow(a)
     end
   end
-  -- turtle'lar
   header("TURTLE'LAR")
   if #t.members == 0 then R({ T(" (bos ekip)", colors.gray) }) end
   local group
@@ -472,10 +704,11 @@ local function pageTeam(name)
     if m.group and m.group ~= group then
       group = m.group
       local g = s.byTeam[group]
+      local gname = group
       R({ T(" " .. group .. " ", colors.cyan), T(g and stateText(g) or "", g and STATE_COLOR[g.state] or colors.gray) },
-        function() push({ kind = "team", name = group }) end)
+        function() push({ kind = "team", name = gname }) end)
     end
-    memberRow(m, m.slot)
+    memberRow(m)
   end
 end
 
@@ -496,6 +729,8 @@ local function pageTurtle(id)
     R({ T(" CEVRIMDISI", colors.red), T(m.seenAgo and (" " .. dur(m.seenAgo) .. " once") or " (hic)", colors.red) })
   end
   R({ T(" Konum ", colors.lightGray), T(key(m.pos), colors.white), T(m.dir and (" " .. (DIR_TR[m.dir % 4] or "")) or "", colors.gray) })
+  local rt = route(M.me, m.pos)
+  if rt then R({ T(" Sana: " .. fit(routeShort(rt), W - 7), colors.cyan) }) end
   local f = (m.fuel or 0) / math.max(1, m.fuelCap or 5000)
   R({ T(" Yakit ", colors.lightGray), B(f, 8, fuelColor(f)), T(" " .. num(m.fuel or 0), colors.white) })
   R({ T((" Komur %s  bos slot %s"):format(tostring(m.fuelItems or 0), tostring(m.free or "?")), colors.lightGray) })
@@ -516,7 +751,10 @@ local function pageTurtle(id)
   if (a.fed or 0) > 0 or (a.dep or 0) > 0 then
     R({ T((" %s komur verdi, %s birakti"):format(num(a.fed), num(a.dep)), colors.lightGray) })
   end
-  if m.pos then button("HARITADA GOSTER", colors.cyan, function() showOnMap("turtle", m.id) end) end
+  if m.pos then
+    button("HARITADA GOSTER", colors.cyan, function() openMap({ kind = "turtle", id = m.id }, true) end)
+    button("YOL TARIFI", colors.lime, function() openNav({ kind = "turtle", id = m.id }) end)
+  end
   local any = false
   for _, al in ipairs(s.alerts) do
     if al.mid == id and not al.acked then
@@ -528,14 +766,11 @@ end
 
 local function pageTurtles()
   local s = S()
-  local on, full = 0, 0
-  for _, t in ipairs(s.turtles) do
-    if t.online then on = on + 1 end
-  end
+  local on = 0
+  for _, t in ipairs(s.turtles) do if t.online then on = on + 1 end end
   R({ T((" %d turtle, %d cevrimici"):format(#s.turtles, on), on < #s.turtles and colors.orange or colors.lightGray) })
   if #s.turtles == 0 then para("Henuz turtle yok.", colors.gray) end
   local lastTop = false
-  -- once ekip sirasina gore, sonra bostakiler
   local list = {}
   for _, t in ipairs(s.turtles) do list[#list + 1] = t end
   table.sort(list, function(a, b)
@@ -555,20 +790,15 @@ end
 
 local function pageAlerts()
   local s = S()
-  local n = 0
-  for _, a in ipairs(s.alerts) do
-    n = n + 1
-    alertRow(a)
-  end
-  if n == 0 then
-    R({ T(" Uyari yok, her sey yolunda.", colors.lime) })
-  end
-  -- karakollar
+  for _, a in ipairs(s.alerts) do alertRow(a) end
+  if #s.alerts == 0 then R({ T(" Uyari yok, her sey yolunda.", colors.lime) }) end
   if #s.outposts > 0 then
     header("KARAKOLLAR")
     for _, o in ipairs(s.outposts) do
       local col = (o.server and not o.online) and colors.red or (o.warn and colors.orange or colors.white)
-      R({ T(" K " .. fit(o.name, 10), col), T(" " .. key(o.pos), colors.gray) }, o.pos and function() showOnMap("pin", o.pos) end)
+      local pos, label = o.pos, "K " .. o.name
+      R({ T(" K " .. fit(o.name, 10), col), T(" " .. key(o.pos), colors.gray) },
+        pos and function() openMap({ kind = "pos", pos = pos, label = label }, true) end)
       if o.server and not o.online then R({ T("   sunucu cevrimdisi", colors.red) }) end
       if o.warn then para(o.warn, colors.orange, nil, 3) end
     end
@@ -591,129 +821,223 @@ local function pageAlert(k)
   if a.mid then
     local m = s.byId[a.mid]
     if m then
-      button("TURTLE #" .. a.mid, colors.lightBlue, function() push({ kind = "turtle", id = a.mid }) end)
-      if m.pos then button("HARITADA GOSTER", colors.cyan, function() showOnMap("turtle", a.mid) end) end
+      local mid = a.mid
+      button("TURTLE #" .. mid, colors.lightBlue, function() push({ kind = "turtle", id = mid }) end)
+      if m.pos then
+        button("HARITADA GOSTER", colors.cyan, function() openMap({ kind = "turtle", id = mid }, true) end)
+        button("YOL TARIFI", colors.lime, function() openNav({ kind = "turtle", id = mid }) end)
+      end
       pos = nil
     end
   end
-  if pos then button("HARITADA GOSTER " .. key(pos), colors.cyan, function() showOnMap("pin", pos) end) end
+  if pos then
+    button("HARITADA GOSTER " .. key(pos), colors.cyan, function() openMap({ kind = "pos", pos = pos, label = "uyari" }, true) end)
+  end
   if a.ent and s.byTeam[a.ent] then
-    button("EKIP: " .. a.ent, colors.lightBlue, function() push({ kind = "team", name = a.ent }) end)
+    local ent = a.ent
+    button("EKIP: " .. ent, colors.lightBlue, function() push({ kind = "team", name = ent }) end)
   end
 end
 
----------------------------------------------------------------- harita sayfasi
-local function blitRow(y, t, f, b)
-  term.setCursorPos(1, y)
-  term.blit(t, f, b)
+---------------------------------------------------------------- harita
+local SLOT_FALLBACK = "?"
+
+-- Hucre gorunumu ve onemi (olcek >1 iken s*s blogun en onemlisi gosterilir)
+local function cellStyle(name)
+  if not name then return 0, " ", colors.black, colors.black end
+  if PASSABLE[name] then
+    if name == "water" then return 2, "~", colors.lightBlue, colors.blue end
+    if name == "lava" then return 3, "~", colors.yellow, colors.orange end
+    return 2, " ", colors.gray, colors.gray
+  end
+  local e = PM.styles[name]
+  if e then
+    local c = e.color or colors.white
+    return e.list == "focus" and 5 or 4, e.sym or " ", DARK[c] and colors.white or colors.black, c
+  end
+  if name:find("bedrock") then return 1, "#", colors.gray, colors.black end
+  return 1, " ", colors.lightGray, colors.lightGray
 end
 
-local function drawMapPage()
+-- Merkez: sen (GPS), hedef, ya da ilk bulunan ekip/turtle/karakol
+local function mapBase()
+  if M.center == "target" and targetPos() then return targetPos() end
+  if M.me then return M.me end
+  if targetPos() then return targetPos() end
+  local s = S()
+  if s then
+    for _, t in ipairs(s.teams) do
+      if not t.parent then
+        local id = teamLeader(t)
+        if id then return s.byId[id].pos end
+      end
+    end
+    for _, t in ipairs(s.turtles) do if t.pos then return t.pos end end
+    for _, o in ipairs(s.outposts) do if o.pos then return o.pos end end
+  end
+  return { x = 0, y = 64, z = 0 }
+end
+
+local MAP_Y0 = 2
+local function mapView()
+  local b = mapBase()
+  local w, h = W, H - 3      -- satir 2..H-2 harita, H-1 bilgi, H dugmeler
+  local cx, cz, y = b.x + M.panX, b.z + M.panZ, b.y + M.dy
+  return { cx = cx, cz = cz, y = y, w = w, h = h, s = M.s,
+    x0 = cx - math.floor(w / 2) * M.s, z0 = cz - math.floor(h / 2) * M.s }
+end
+
+-- Senkron merkezi: once sen, yoksa haritanin merkezi
+local function syncCenter()
+  if M.me then return M.me end
+  local v = mapView()
+  return { x = v.cx, z = v.cz }
+end
+
+-- Bir hucrenin en onemli blogu ve koordinati
+local function bestIn(v, col, row)
+  local bx, bz = v.x0 + col * v.s, v.z0 + row * v.s
+  local best, name, px, pz = -1, nil, bx, bz
+  local ch, fg, bg = " ", colors.black, colors.black
+  for dz = 0, v.s - 1 do
+    for dx = 0, v.s - 1 do
+      local n = PM.get(bx + dx, v.y, bz + dz)
+      local p, c2, f2, b2 = cellStyle(n)
+      if p > best then best, name, px, pz, ch, fg, bg = p, n, bx + dx, bz + dz, c2, f2, b2 end
+    end
+  end
+  return ch, fg, bg, name, px, pz
+end
+
+local function drawMapScreen()
   local v = mapView()
   local w, h = v.w, v.h
-  local have = Net.map
-  local empty = string.rep(" ", w)
-  local emptyF, emptyB = string.rep("0", w), string.rep("f", w)
-  -- eldeki kesiti (henuz yenisi gelmediyse) kaydirarak ciz
-  local dc, dr
-  if have and have.s == v.s and have.y == v.y and have.w == w and have.h == h then
-    local ddx, ddz = v.x0 - have.x0, v.z0 - have.z0
-    if ddx % v.s == 0 and ddz % v.s == 0 then dc, dr = ddx / v.s, ddz / v.s end
-  end
-  for r = 1, h do
-    local y = MAP_Y0 + r - 1
-    local src = dc and have.rows[r + dr]
-    if src then
-      local a, bb = 1 + dc, w + dc
-      local function cut(s, pad)
-        local lo, hi = math.max(1, a), math.min(w, bb)
-        local mid = (lo <= hi) and s:sub(lo, hi) or ""
-        local left = string.rep(pad, math.max(0, math.min(w, 1 - a)))
-        local out = left .. mid
-        return out .. string.rep(pad, w - #out)
-      end
-      blitRow(y, cut(src[1], " "), cut(src[2], "0"), cut(src[3], "f"))
-    else
-      blitRow(y, empty, emptyF, emptyB)
+  local T_, F_, B_ = {}, {}, {}
+  for r = 0, h - 1 do
+    T_[r], F_[r], B_[r] = {}, {}, {}
+    for c = 0, w - 1 do
+      local ch, fg, bg = bestIn(v, c, r)
+      T_[r][c], F_[r][c], B_[r][c] = ch, fg, bg
     end
   end
-  -- istemci tarafi isaretler: ben (GPS), secili turtle
   local function cellOf(p)
-    local col, row = math.floor((p.x - v.x0) / v.s), math.floor((p.z - v.z0) / v.s)
-    if col < 0 or col >= w or row < 0 or row >= h then return nil end
-    return col + 1, MAP_Y0 + row
+    local c, r = math.floor((p.x - v.x0) / v.s), math.floor((p.z - v.z0) / v.s)
+    if c < 0 or c >= w or r < 0 or r >= h then return nil end
+    return c, r
   end
-  if M.me then
-    local x, y = cellOf(M.me)
-    if x then text(x, y, "\2", colors.magenta, math.abs(M.me.y - v.y) <= 2 and colors.white or colors.black) end
+  local prio = {}
+  local function put(p, ch, fg, pr, bg)
+    local c, r = cellOf(p)
+    if not c then return end
+    local k = r * w + c
+    if prio[k] and prio[k] >= pr then return end
+    prio[k] = pr
+    T_[r][c], F_[r][c] = ch, fg
+    if bg then B_[r][c] = bg
+    elseif B_[r][c] == colors.gray or B_[r][c] == fg then B_[r][c] = colors.black end
   end
-  if M.follow == "turtle" and M.target then
-    local s = S()
-    local t = s and s.byId[M.target]
-    if t and t.pos and t.pos.y == v.y then
-      local x, y = cellOf(t.pos)
-      if x and (os.clock() * 2) % 2 < 1.2 then text(x, y, t.char or "?", colors.black, colors.white) end
+  -- hedefe giden cizgi (senden hedefe, yatay duzlemde)
+  local tp = targetPos()
+  if M.me and tp then
+    local x0, z0 = (M.me.x - v.x0) / v.s, (M.me.z - v.z0) / v.s
+    local x1, z1 = (tp.x - v.x0) / v.s, (tp.z - v.z0) / v.s
+    local n = math.floor(math.max(math.abs(x1 - x0), math.abs(z1 - z0)))
+    for i = 1, n - 1 do
+      local c = math.floor(x0 + (x1 - x0) * i / n + 0.5)
+      local r = math.floor(z0 + (z1 - z0) * i / n + 0.5)
+      if c >= 0 and c < w and r >= 0 and r < h and i % 2 == 0 then
+        prio[r * w + c] = 1
+        T_[r][c], F_[r][c] = "\7", colors.yellow
+        if B_[r][c] == colors.yellow then F_[r][c] = colors.black end
+      end
     end
   end
-  if M.follow == "pin" and M.pin and M.pin.y == v.y then
-    local x, y = cellOf(M.pin)
-    if x then text(x, y, "X", colors.white, colors.red) end
+  local s = S()
+  if s then
+    for _, o in ipairs(s.outposts) do
+      if o.pos and math.abs(o.pos.y - v.y) <= 1 then put(o.pos, "K", colors.orange, 3) end
+      for _, p in ipairs(o.points or {}) do
+        if p.pos and p.pos.y == v.y then put(p.pos, p.type == "fuel" and "Y" or "B", colors.orange, 2) end
+      end
+    end
+    for _, t in ipairs(s.turtles) do
+      if t.pos then
+        local dy = t.pos.y - v.y
+        if dy == 0 then
+          local fg = t.online and (t.busy and colors.yellow or colors.white) or colors.red
+          put(t.pos, t.char or SLOT_FALLBACK, fg, 10)
+        elseif math.abs(dy) <= 3 then
+          put(t.pos, t.char or SLOT_FALLBACK, t.online and colors.lightGray or colors.red, 5)
+        end
+      end
+    end
   end
-  -- dokunma alani (harita) - mouse_up ile islenir
+  if M.target and M.target.kind == "pos" and tp and math.abs(tp.y - v.y) <= 3 then put(tp, "X", colors.white, 8, colors.red) end
+  -- hedef (yanip soner)
+  if tp and math.abs(tp.y - v.y) <= 3 and (os.clock() * 2) % 2 < 1.2 then
+    local c, r = cellOf(tp)
+    if c then T_[r][c] = T_[r][c] == " " and "X" or T_[r][c]; F_[r][c], B_[r][c] = colors.black, colors.white end
+  end
+  if M.me then put(M.me, "\2", colors.magenta, 20, math.abs(M.me.y - v.y) <= 2 and colors.white or nil) end
+  -- hedef ekran disindaysa kenarda ok
+  if tp and not cellOf(tp) then
+    local dx, dz = (tp.x - v.cx) / v.s, (tp.z - v.cz) / v.s
+    local hw, hh = (w - 1) / 2, (h - 1) / 2
+    local k = math.max(math.abs(dx) / hw, math.abs(dz) / hh)
+    local c = math.floor(hw + dx / k + 0.5)
+    local r = math.floor(hh + dz / k + 0.5)
+    c, r = math.max(0, math.min(w - 1, c)), math.max(0, math.min(h - 1, r))
+    local arrow = ({ "^", "/", ">", "\\", "v", "/", "<", "\\" })[sectorOf(angleOf(dx, dz)) + 1]
+    T_[r][c], F_[r][c], B_[r][c] = arrow, colors.black, colors.yellow
+  end
+  for r = 0, h - 1 do
+    local t, f, b = {}, {}, {}
+    for c = 0, w - 1 do t[c + 1], f[c + 1], b[c + 1] = T_[r][c], hex(F_[r][c]), hex(B_[r][c]) end
+    term.setCursorPos(1, MAP_Y0 + r)
+    term.blit(table.concat(t), table.concat(f), table.concat(b))
+  end
   App.mapRect = { x1 = 1, y1 = MAP_Y0, x2 = w, y2 = MAP_Y0 + h - 1, v = v }
 
   -- bilgi satiri
   local iy = H - 1
   fillLine(iy, colors.black)
   local info, col = nil, colors.lightGray
-  local c = Net.cell
-  if c and now() - c.at < 6 then
-    info, col = ("%d,%d,%d %s"):format(c.x, c.y, c.z, c.name and short(c.name) or "bilinmiyor"), colors.white
-  elseif M.follow == "turtle" and M.target then
-    local s = S()
-    local t = s and s.byId[M.target]
-    if t then
-      info = ("#%d %s %s"):format(t.id, t.unit and (t.unit .. "/" .. (SLOT_TR[t.slot] or t.slot or "?")) or "bosta",
-        t.online and (AGENT_TR[t.state] or tostring(t.state)) or "KAYIP")
-      col = t.online and colors.yellow or colors.red
-      buttons[#buttons + 1] = { x1 = 1, x2 = W, y = iy, fn = function() push({ kind = "turtle", id = t.id }) end }
-    end
-  elseif M.follow == "me" then
-    info = M.me and ("Ben: " .. key(M.me)) or "Ben: GPS yok!"
-    col = M.me and colors.magenta or colors.red
-  elseif M.follow == "pin" and M.pin then
-    info = "Nokta: " .. key(M.pin)
+  local cl = M.cell
+  if cl and now() - cl.at < 6 then
+    info, col = ("%d,%d,%d %s"):format(cl.x, cl.y, cl.z, cl.name and short(cl.name) or "bilinmiyor"), colors.white
+  elseif M.target then
+    local rt = route(M.me, tp)
+    local lab = targetLabel()
+    if M.target.kind == "turtle" and s and s.byId[M.target.id] and not s.byId[M.target.id].online then lab = lab .. " KAYIP" end
+    if rt then info = "> " .. lab .. " " .. routeShort(rt)
+    elseif tp then info = "> " .. lab .. " " .. key(tp) .. (M.me and "" or " (GPS yok)")
+    else info = "> " .. lab .. " konumu bilinmiyor" end
+    col = colors.yellow
+    buttons[#buttons + 1] = { x1 = 1, x2 = W, y = iy, fn = function() openNav() end }
+  elseif M.me then
+    info, col = "Sen: " .. key(M.me), colors.magenta
+  else
+    info, col = "GPS yok - merkez " .. v.cx .. "," .. v.y .. "," .. v.cz, colors.orange
   end
-  info = info or ("Merkez " .. v.cx .. "," .. v.y .. "," .. v.cz)
   text(1, iy, fit(info, W), col)
 
   -- dugmeler
   local by = H
   fillLine(by, colors.gray)
   local x = 1
-  x = btn(x, by, "-", colors.lightGray, colors.black, function() M.dy = M.dy - 1 end) + 0
+  x = btn(x, by, "-", colors.lightGray, colors.black, function() M.dy = M.dy - 1 end)
   local yl = ("y%d"):format(v.y)
   text(x, by, yl, M.dy ~= 0 and colors.yellow or colors.white, colors.gray); x = x + #yl
   x = btn(x, by, "+", colors.lightGray, colors.black, function() M.dy = M.dy + 1 end) + 1
   x = btn(x, by, "x" .. M.s, colors.lightGray, colors.black, function()
     M.s = (M.s == 1 and 2) or (M.s == 2 and 4) or 1
   end) + 1
-  x = btn(x, by, "ORT", colors.lightGray, colors.black, function() M.panX, M.panZ, M.dy = 0, 0, 0 end) + 1
-  x = btn(x, by, "BEN", M.follow == "me" and colors.magenta or colors.lightGray, colors.black, function()
-    M.follow, M.panX, M.panZ, M.dy = "me", 0, 0, 0
+  x = btn(x, by, "BEN", (M.center == "me" and M.panX == 0 and M.panZ == 0) and colors.magenta or colors.lightGray, colors.black, function()
+    M.center, M.panX, M.panZ, M.dy = "me", 0, 0, 0
   end) + 1
-  if x + 2 <= W then
-    btn(x, by, "T>", colors.lightGray, colors.black, function()
-      -- takip edilecek sonraki turtle (cevrimici olanlar arasinda)
-      local s = S()
-      if not s then return end
-      local ids = {}
-      for _, t in ipairs(s.turtles) do if t.pos then ids[#ids + 1] = t.id end end
-      if #ids == 0 then return end
-      local nxt = ids[1]
-      for i, id in ipairs(ids) do if id == M.target and ids[i + 1] then nxt = ids[i + 1] end end
-      M.follow, M.target, M.panX, M.panZ, M.dy = "turtle", nxt, 0, 0, 0
-    end)
+  x = btn(x, by, "HEDEF", colors.lightGray, colors.black, openTarget) + 1
+  if M.target and x + 2 <= W then
+    btn(x, by, "YOL", colors.lime, colors.black, function() openNav() end)
   end
 end
 
@@ -724,8 +1048,8 @@ local function mapTap(sx, sy)
   local v = R0.v
   local col, row = sx - 1, sy - R0.y1
   local bx, bz = v.x0 + col * v.s, v.z0 + row * v.s
-  -- hucrede turtle var mi? (once ayni kat, sonra yakin katlar)
   local s = S()
+  -- turtle (once ayni kat)
   local best, bestDy
   if s then
     for _, t in ipairs(s.turtles) do
@@ -737,16 +1061,162 @@ local function mapTap(sx, sy)
     end
   end
   if best then
-    if M.follow == "turtle" and M.target == best.id then
-      push({ kind = "turtle", id = best.id })
+    if M.target and M.target.kind == "turtle" and M.target.id == best.id then
+      App.screen = "hive"
+      push({ kind = "turtle", id = best.id, ret = "map" })
     else
-      M.follow, M.target, M.panX, M.panZ = "turtle", best.id, 0, 0
-      M.dy = best.pos.y - (mapBase().y)
-      Net.cell = nil
+      M.target, M.cell = { kind = "turtle", id = best.id }, nil
     end
     return
   end
-  ask({ t = "v_cell", x = bx, y = v.y, z = bz })
+  if s then
+    for _, o in ipairs(s.outposts) do
+      local p = o.pos
+      if p and p.x >= bx and p.x < bx + v.s and p.z >= bz and p.z < bz + v.s then
+        M.target, M.cell = { kind = "pos", pos = p, label = "K " .. o.name }, nil
+        return
+      end
+    end
+  end
+  local _, _, _, name, px, pz = bestIn(v, col, row)
+  M.cell = { x = px, y = v.y, z = pz, name = name, at = now() }
+end
+
+---------------------------------------------------------------- hedef secimi
+local function pageTarget()
+  local s = S()
+  if M.target then
+    button("HEDEFI KALDIR (" .. targetLabel() .. ")", colors.lightGray, function()
+      M.target = nil
+      if M.center == "target" then M.center = "me" end
+      back()
+    end)
+  end
+  local function choose(tg)
+    return function()
+      M.target = tg
+      if not M.me then M.center = "target" end
+      back()
+    end
+  end
+  if not s then para("Henuz veri yok.", colors.gray); return end
+  local list = {}
+  for _, t in ipairs(s.turtles) do
+    if t.pos then list[#list + 1] = { t = t, r = route(M.me, t.pos) } end
+  end
+  table.sort(list, function(a, b)
+    if a.r and b.r then return a.r.dist + math.abs(a.r.dy) < b.r.dist + math.abs(b.r.dy) end
+    return a.t.id < b.t.id
+  end)
+  header("TURTLE'LAR" .. (M.me and " (yakindan)" or ""))
+  for _, e in ipairs(list) do
+    local t = e.t
+    local col = t.online and colors.white or colors.red
+    local where = e.r and routeShort(e.r) or key(t.pos)
+    R({ T(("%s#%-4d"):format(t.char or "?", t.id), col), T(fit(where, W - 7), colors.lightGray) },
+      choose({ kind = "turtle", id = t.id }))
+  end
+  if #s.outposts > 0 then
+    header("KARAKOLLAR")
+    for _, o in ipairs(s.outposts) do
+      if o.pos then
+        local r = route(M.me, o.pos)
+        R({ T(" K " .. fit(o.name, 8) .. " ", colors.orange), T(fit(r and routeShort(r) or key(o.pos), W - 12), colors.lightGray) },
+          choose({ kind = "pos", pos = o.pos, label = "K " .. o.name }))
+      end
+    end
+  end
+  local any = false
+  for _, a in ipairs(s.alerts) do
+    if a.pos and not a.mid then
+      if not any then header("UYARI NOKTALARI"); any = true end
+      R({ T(" ! " .. fit(a.text, W - 3), SEV_COLOR[a.sev] or colors.white) }, choose({ kind = "pos", pos = a.pos, label = "uyari" }))
+    end
+  end
+end
+
+---------------------------------------------------------------- yol tarifi
+local VEC8 = { { 0, -1 }, { 1, -1 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 } }
+local SPOKE = { "|", "/", "-", "\\", "|", "/", "-", "\\" }
+local HEAD = { "^", "/", ">", "\\", "v", "/", "<", "\\" }
+
+local function drawNav()
+  local tp = targetPos()
+  fillLine(2, colors.black)
+  if not M.target then
+    text(2, 3, "Hedef secilmedi.", colors.orange)
+    btn(2, 5, " HEDEF SEC ", colors.lightGray, colors.black, openTarget)
+    return
+  end
+  local s = S()
+  local lab = targetLabel()
+  local sub
+  if M.target.kind == "turtle" and s and s.byId[M.target.id] then
+    local m = s.byId[M.target.id]
+    lab = lab .. " " .. (m.unit and (m.unit .. "/" .. (SLOT_TR[m.slot] or m.slot or "?")) or "bosta")
+    sub = m.online and (AGENT_TR[m.state] or tostring(m.state)) or ("KAYIP " .. dur(m.seenAgo or 0))
+    text(1, 3, " " .. fit(sub, W - 1), m.online and colors.lightGray or colors.red)
+  end
+  text(1, 2, " Hedef: " .. fit(lab, W - 8), colors.yellow)
+  local rt = route(M.me, tp)
+  local cx, cy = math.floor(W / 2) + 1, 9
+  local rel = headingValid()
+  -- pusula gulu
+  local tsec = rt and sectorOf(rt.ang)
+  local hsec = rel and sectorOf(M.heading) or 0
+  local dsec = tsec and (tsec - hsec) % 8
+  for d = 0, 7 do
+    local v = VEC8[d + 1]
+    local on = (d == dsec) and rt and rt.dist > 1
+    for i = 1, 3 do
+      local ch = (on and i == 3) and HEAD[d + 1] or SPOKE[d + 1]
+      text(cx + v[1] * i * 2, cy + v[2] * i, ch, on and colors.black or colors.gray, on and colors.yellow or colors.black)
+    end
+  end
+  if rel then
+    text(cx - 2, cy - 4, "ILERI", colors.white)
+    text(cx - 2, cy + 4, "GERI", colors.lightGray)
+    text(cx + 8, cy, "SAG", colors.lightGray)
+    text(cx - 10, cy, "SOL", colors.lightGray)
+  else
+    for d = 0, 7 do
+      local v = VEC8[d + 1]
+      local lbl = SECTOR_S[d + 1]
+      text(cx + v[1] * 8 - (v[1] == 0 and math.floor(#lbl / 2) or (v[1] < 0 and #lbl - 1 or 0)), cy + v[2] * 4, lbl,
+        d == 0 and colors.red or colors.lightGray)
+    end
+  end
+  text(cx, cy, "\2", colors.magenta)
+
+  local y = 15
+  if not M.me then
+    text(2, y, "GPS yok!", colors.red)
+    text(2, y + 1, fit("GPS kulesinin menzilinde ol.", W - 2), colors.gray)
+  elseif not tp then
+    text(2, y, "Hedefin konumu bilinmiyor.", colors.orange)
+  elseif rt.dist <= 1 and rt.dy == 0 then
+    text(2, y, "HEDEFE VARDIN!", colors.lime)
+  else
+    if rt.dist > 1 then
+      text(2, y, rt.dist .. " blok " .. SECTOR[sectorOf(rt.ang) + 1], colors.white)
+      local ew = rt.dx ~= 0 and (math.abs(rt.dx) .. (rt.dx > 0 and " dogu" or " bati")) or nil
+      local ns = rt.dz ~= 0 and (math.abs(rt.dz) .. (rt.dz > 0 and " guney" or " kuzey")) or nil
+      text(2, y + 1, fit(table.concat({ ew, ns }, ", "), W - 2), colors.lightGray)
+    else
+      text(2, y, "Tam ustunde / altinda", colors.white)
+    end
+    text(2, y + 2, vertText(rt.dy, true), rt.dy == 0 and colors.lightGray or colors.cyan)
+    if rel then
+      if rt.dist > 1 then text(2, y + 3, fit("Yonun: " .. REL[dsec + 1], W - 2), colors.yellow) end
+    else
+      text(2, y + 3, fit("(yurudukce ok sana gore doner)", W - 2), colors.gray)
+    end
+  end
+  fillLine(H, colors.gray)
+  local x = btn(1, H, " HARITA ", colors.lightGray, colors.black, function()
+    if App.navRet == "map" then back() else openMap() end
+  end) + 1
+  btn(x, H, " HEDEF ", colors.lightGray, colors.black, openTarget)
 end
 
 ---------------------------------------------------------------- depo
@@ -786,20 +1256,22 @@ local TABS = {
   { id = "uyari", label = "!" },
 }
 
-local function drawHeader(title)
+local function connText()
+  if connected() then
+    local age = now() - Net.statusAt
+    if age > 2 * REFRESH + 1 then return dur(age), colors.orange end
+    return "BAGLI", colors.lime
+  elseif Net.ctl then return "KOPUK", colors.red end
+  return "ARIYOR", colors.orange
+end
+
+local function drawHeader(title, right, rightCol)
   fillLine(1, colors.gray)
   local x = 1
   if App.screen ~= "home" then x = btn(1, 1, "<", colors.lightGray, colors.black, back) + 1 end
-  local st, stc
-  if App.screen == "hive" or App.screen == "home" then
-    if connected() then
-      local age = now() - Net.statusAt
-      st, stc = age > 2 * REFRESH + 1 and dur(age) or "BAGLI", age > 2 * REFRESH + 1 and colors.orange or colors.lime
-    elseif Net.ctl then st, stc = "KOPUK", colors.red
-    else st, stc = "ARIYOR", colors.orange end
-  end
-  text(x, 1, fit(title, W - x - (st and #st + 1 or 0)), colors.yellow, colors.gray)
-  if st then text(W - #st + 1, 1, st, stc, colors.gray) end
+  if not right and App.screen ~= "storage" then right, rightCol = connText() end
+  text(x, 1, fit(title, W - x - (right and #right + 1 or 0)), colors.yellow, colors.gray)
+  if right then text(W - #right + 1, 1, right, rightCol, colors.gray) end
 end
 
 local function drawTabs()
@@ -822,7 +1294,10 @@ local function drawTabs()
       if n > 0 and App.tab ~= "uyari" then bg = SEV_COLOR[worst] end
       if n == 0 and App.tab ~= "uyari" then fg = colors.green end
     end
-    x = btn(x, 2, " " .. label .. " ", bg, fg, function() App.tab, App.stack, App.cursor = tb.id, {}, nil end)
+    local fn
+    if tb.id == "harita" then fn = function() openMap() end
+    else fn = function() App.tab, App.stack, App.cursor = tb.id, {}, nil end end
+    x = btn(x, 2, " " .. label .. " ", bg, fg, fn)
     if x > W then break end
   end
 end
@@ -839,6 +1314,9 @@ local function drawHome()
     buttons[#buttons + 1] = { x1 = 1, x2 = W, y = y + 1, fn = fn }
     y = y + 3
   end
+  local msub = M.me and ("sen: " .. key(M.me)) or "GPS yok"
+  msub = msub .. "  " .. PM.count .. " chunk"
+  big("1 HARITA", msub, colors.cyan, function() openMap() end, colors.black)
   local sub, subCol = "kontrolcu araniyor...", colors.gray
   local s = S()
   if s and connected() then
@@ -847,11 +1325,24 @@ local function drawHome()
     for _, a in ipairs(s.alerts) do if not a.acked and a.sev ~= "info" then n = n + 1 end end
     sub = ("%d/%d turtle, %s"):format(on, #s.turtles, n > 0 and (n .. " uyari") or "sorun yok")
     subCol = n > 0 and colors.red or colors.black
-  elseif Net.ctl then sub, subCol = "kontrolcu #" .. Net.ctl .. " cevap vermiyor", colors.red end
-  big("1 MADENCI TAKIP", sub, colors.lime, function() App.screen, App.stack = "hive", {} end, subCol)
-  big("2 DEPO DURUMU", "doluluk", colors.lightBlue, function() App.screen = "storage"; storageRefresh() end, colors.black)
+  elseif Net.ctl then sub, subCol = "kontrolcu #" .. Net.ctl .. " cevap vermiyor", colors.red
+  elseif s then sub = "son veri " .. dur(now() - Net.statusAt) .. " once" end
+  big("2 MADENCI TAKIP", sub, colors.lime, function() App.screen, App.stack = "hive", {} end, subCol)
+  big("3 DEPO DURUMU", "doluluk", colors.lightBlue, function() App.screen = "storage"; storageRefresh() end, colors.black)
   big("Q CIKIS", "", colors.lightGray, function() App.running = false end)
-  text(1, H, fit("Madenci takip salt okunur.", W), colors.gray)
+  text(1, H, fit("Salt okunur: turtle'lara mesaj gitmez.", W), colors.gray)
+end
+
+local function syncText()
+  if PM.diskFull then return "DISK DOLU", colors.red end
+  if not connected() then
+    local t, c = connText()
+    return t, c
+  end
+  local n = 0
+  for _ in pairs(PM.want) do n = n + 1 end
+  if n > 0 then return "senk " .. n, colors.yellow end
+  return PM.count .. "ch", colors.lime
 end
 
 local function draw()
@@ -866,6 +1357,23 @@ local function draw()
     drawHeader("DEPO DURUMU")
     pageStorage()
     drawList(2, H)
+    return
+  end
+  if App.screen == "map" then
+    local st, sc = syncText()
+    drawHeader("HARITA  K^", st, sc)
+    drawMapScreen()
+    return
+  end
+  if App.screen == "target" then
+    drawHeader("HEDEF SEC")
+    pageTarget()
+    drawList(2, H)
+    return
+  end
+  if App.screen == "nav" then
+    drawHeader("YOL TARIFI")
+    drawNav()
     return
   end
   -- madenci takip
@@ -892,18 +1400,80 @@ local function draw()
     if p.kind == "team" then pageTeam(p.name)
     elseif p.kind == "turtle" then pageTurtle(p.id)
     elseif p.kind == "alert" then pageAlert(p.key) end
-    drawList(3, H)
-  elseif App.tab == "harita" then
-    drawMapPage()
   else
     if App.tab == "ekip" then pageTeams()
     elseif App.tab == "liste" then pageTurtles()
     elseif App.tab == "uyari" then pageAlerts() end
-    drawList(3, H)
+  end
+  drawList(3, H)
+end
+
+---------------------------------------------------------------- ag olaylari / periyodik isler
+local function onMapScreen() return App.screen == "map" or App.screen == "nav" end
+
+local function pumpSync(t)
+  if not connected() then return end
+  if PM.pending and t - PM.pending.at < 5 then return end
+  PM.pending = nil
+  local c = syncCenter()
+  local ccx, ccz = math.floor(c.x / 16), math.floor(c.z / 16)
+  local best, bd
+  for k in pairs(PM.want) do
+    local cx, cz = kparse(k)
+    if cx then
+      local d = math.max(math.abs(cx - ccx), math.abs(cz - ccz))
+      if (not PM.skip[k] or d <= 3) and (not bd or d < bd) then best, bd = k, d end
+    else
+      PM.want[k] = nil
+    end
+  end
+  if best then
+    local cx, cz = kparse(best)
+    local ch = PM.chunks[best]
+    PM.pending = { k = best, at = t }
+    ask({ t = "v_chunk", cx = cx, cz = cz, since = ch and ch.stamp or 0 })
   end
 end
 
----------------------------------------------------------------- periyodik isler
+local function onNet(sender, msg)
+  if type(msg) ~= "table" then return false end
+  if msg.t == "v_hello" then
+    if msg.ver == nil then return false end   -- baska bir cep bilgisayarinin aramasi, kontrolcu cevabi degil
+    if not Net.ctl or not connected() then Net.ctl = sender end
+    if sender == Net.ctl then Net.lastReply = now() end
+    return true
+  end
+  if sender ~= Net.ctl then return false end
+  Net.lastReply = now()
+  if msg.t == "v_status" then
+    indexStatus(msg)
+    Net.status, Net.statusAt = msg, now()
+    if now() - Net.statusSaved > 30 then Net.statusSaved = now(); pcall(saveStatus) end
+    return true
+  elseif msg.t == "v_index" then
+    PM.indexPending = nil
+    PM.indexNow = msg.now or PM.indexNow
+    for _, e in ipairs(msg.list or {}) do
+      local ch = PM.chunks[e.k]
+      if not ch or (ch.stamp or 0) < e.s then PM.want[e.k] = true end
+    end
+    if msg.styles then
+      PM.styles, PM.stylesAt = msg.styles, now()
+      local f = fs.open(fs.combine(MAP_DIR, "styles.db"), "w")
+      if f then f.write(textutils.serialize(PM.styles)); f.close() end
+    end
+    pumpSync(now())
+    return App.screen == "map"
+  elseif msg.t == "v_chunk" then
+    if PM.pending and PM.pending.k == msg.k then PM.pending = nil end
+    PM.want[msg.k] = nil
+    PM.merge(msg, syncCenter())
+    pumpSync(now())
+    return onMapScreen()
+  end
+  return false
+end
+
 local function tick()
   local t = now()
   if not connected() then
@@ -918,29 +1488,28 @@ local function tick()
     Net.statusSent = t
     ask({ t = "v_status" })
   end
-  if App.screen == "hive" and App.tab == "harita" and #App.stack == 0 and Net.status then
-    local v = mapView()
-    local k = viewKey(v)
-    local pendingOld = Net.mapPending and t - Net.mapSent > 3
-    if (not Net.mapPending or pendingOld) and (k ~= Net.mapSentKey or t - Net.mapSent >= REFRESH) then
-      Net.mapSent, Net.mapSentKey = t, k
-      Net.mapPending = ask({ t = "v_map", cx = v.cx, cz = v.cz, y = v.y, w = v.w, h = v.h, s = v.s })
-    end
+  -- harita esitleme: haritadayken sik, degilse seyrek
+  local every = onMapScreen() and 2 or 6
+  if (not PM.indexPending or t - PM.indexSent > 8) and t - PM.indexSent >= every then
+    PM.indexSent = t
+    PM.indexPending = ask({ t = "v_index", since = PM.indexNow > 0 and (PM.indexNow - 3000) or 0,
+      styles = t - PM.stylesAt > 60 or nil })
   end
+  pumpSync(t)
 end
 
----------------------------------------------------------------- olaylar
+---------------------------------------------------------------- girdi
 local function onKey(k)
-  local onMap = App.screen == "hive" and App.tab == "harita" and #App.stack == 0
   if k == keys.backspace then back(); return end
   if App.screen == "hive" and k == keys.tab then
-    for i, tb in ipairs(TABS) do
-      if tb.id == App.tab then App.tab = TABS[i % #TABS + 1].id; break end
+    local order = { "ekip", "liste", "uyari" }
+    for i, id in ipairs(order) do
+      if id == App.tab then App.tab = order[i % #order + 1]; break end
     end
     App.stack, App.cursor = {}, nil
     return
   end
-  if onMap then
+  if App.screen == "map" then
     local step = math.max(1, math.floor(W / 4)) * M.s
     if k == keys.left then M.panX = M.panX - step
     elseif k == keys.right then M.panX = M.panX + step
@@ -960,8 +1529,9 @@ end
 
 local function onChar(c)
   if App.screen == "home" then
-    if c == "1" then App.screen, App.stack = "hive", {}
-    elseif c == "2" then App.screen = "storage"; storageRefresh()
+    if c == "1" then openMap()
+    elseif c == "2" then App.screen, App.stack = "hive", {}
+    elseif c == "3" then App.screen = "storage"; storageRefresh()
     elseif c == "q" then App.running = false end
     return
   end
@@ -969,16 +1539,18 @@ local function onChar(c)
     if c == "r" then storageRefresh() end
     return
   end
-  if c >= "1" and c <= "4" and App.screen == "hive" then
-    App.tab, App.stack, App.cursor = TABS[tonumber(c)].id, {}, nil
+  if App.screen == "hive" and c >= "1" and c <= "4" then
+    local id = TABS[tonumber(c)].id
+    if id == "harita" then openMap() else App.tab, App.stack, App.cursor = id, {}, nil end
     return
   end
-  if App.tab == "harita" and #App.stack == 0 then
+  if App.screen == "map" then
     if c == "+" or c == "=" then M.dy = M.dy + 1
     elseif c == "-" then M.dy = M.dy - 1
     elseif c == "z" then M.s = (M.s == 1 and 2) or (M.s == 2 and 4) or 1
-    elseif c == "o" then M.panX, M.panZ, M.dy = 0, 0, 0
-    elseif c == "b" then M.follow, M.panX, M.panZ, M.dy = "me", 0, 0, 0 end
+    elseif c == "b" then M.center, M.panX, M.panZ, M.dy = "me", 0, 0, 0
+    elseif c == "h" then openTarget()
+    elseif c == "y" then openNav() end
   end
 end
 
@@ -1018,7 +1590,6 @@ local function handle(ev)
         M.press, M.dragged = { x = x, y = y }, true
       end
     else
-      -- listelerde surukleyerek kaydirma
       App.dragY = App.dragY or y
       if y ~= App.dragY then scrollBy(App.dragY - y); App.dragY = y end
     end
@@ -1031,11 +1602,8 @@ local function handle(ev)
       if tap and inMap(x, y) then mapTap(x, y) end
     end
   elseif e == "mouse_scroll" then
-    if App.screen == "hive" and App.tab == "harita" and #App.stack == 0 then
-      M.dy = M.dy - ev[2]
-    else
-      scrollBy(ev[2])
-    end
+    if App.screen == "map" then M.dy = M.dy - ev[2]
+    else scrollBy(ev[2]) end
   elseif e == "key" then
     onKey(ev[2])
   elseif e == "char" then
@@ -1057,24 +1625,33 @@ local function mainLoop()
       tick()
       timer = os.startTimer(0.5)
     elseif ev[1] == "pocket_gps" then
-      redraw = App.screen == "hive" and App.tab == "harita"
+      redraw = App.screen ~= "storage"
     else
       redraw = handle(ev)
-      tick()   -- gorunum degistiyse (kaydirma vb.) hemen yeni harita iste
     end
     if redraw ~= false then draw() end
   end
 end
 
--- GPS ayri gorevde: gps.locate beklerken diger olaylari yutmasin
+-- GPS ayri gorevde (gps.locate beklerken diger olaylari yutmasin). Yurudukce yonunu de hesaplar.
 local function gpsLoop()
   while true do
-    local x, y, z = gps.locate(1)
+    local fast = onMapScreen()
+    local x, y, z = gps.locate(fast and 0.5 or 1)
     if x then
-      M.me = { x = math.floor(x), y = math.floor(y), z = math.floor(z) }
+      local p = { x = math.floor(x), y = math.floor(y), z = math.floor(z) }
+      local t = now()
+      M.me = p
+      local h = M.hist
+      h[#h + 1] = { x = x, z = z, t = t }
+      while #h > 0 and t - h[1].t > 8 do table.remove(h, 1) end
+      local o = h[1]
+      if o and (x - o.x) ^ 2 + (z - o.z) ^ 2 >= 4 then
+        M.heading, M.headingAt = angleOf(x - o.x, z - o.z), t
+      end
       os.queueEvent("pocket_gps")
     end
-    os.sleep(3)
+    os.sleep(fast and 0.5 or 3)
   end
 end
 
@@ -1082,6 +1659,7 @@ if not openModems() then
   printError("Modem yok! Pocket'a kablosuz ya da ender modem takin.")
   return
 end
+PM.load()
 
 parallel.waitForAny(mainLoop, gpsLoop)
 

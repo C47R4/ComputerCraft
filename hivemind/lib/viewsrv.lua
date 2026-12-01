@@ -3,28 +3,23 @@
 --
 -- * Ayri bir protokol kullanir (cfg.viewProtocol = "hivemind_view"); turtle'larin konustugu
 --   "hivemind" protokolune hic dokunmaz.
--- * Gelen istekler yalnizca sorgudur: durum ozeti ve harita kesiti. Burada hicbir komut,
+-- * Gelen istekler yalnizca sorgudur: durum ozeti ve harita verisi. Burada hicbir komut,
 --   ayar degisikligi ya da turtle'a mesaj yoktur; cevap sadece soran bilgisayara gider.
 --
 -- Istekler:
 --   { t = "v_hello" }                                   -> { t = "v_hello", id, ver }
 --   { t = "v_status", rid }                             -> { t = "v_status", rid, teams, turtles, alerts, outposts }
---   { t = "v_map", rid, cx, cz, y, w, h, s }            -> { t = "v_map", rid, x0, z0, y, w, h, s, rows = {{t,f,b}...} }
+--   { t = "v_index", rid, since, styles }               -> { t = "v_index", rid, list = {{k, s}...}, now, styles }
+--   { t = "v_chunk", rid, cx, cz, since }               -> { t = "v_chunk", rid, k, stamp, pal, layers = {[y] = kodlu} }
 local U = require("lib.util")
 local cfg = require("lib.config")
 local Map = require("lib.map")
 local Blocks = require("lib.blocks")
 local Watch = require("lib.watch")
 
-local V = { VER = 1 }
+local V = { VER = 2 }
 
 local SLOT_CHAR = { leader = "@", L1 = "<", L2 = "<", L3 = "<", R1 = ">", R2 = ">", R3 = ">", M = "M", S1 = "s", S2 = "s" }
-local DARK = {
-  [colors.brown] = true, [colors.blue] = true, [colors.purple] = true, [colors.red] = true,
-  [colors.black] = true, [colors.gray] = true, [colors.green] = true, [colors.magenta] = true,
-}
-local function hex(c) return string.format("%x", math.floor(math.log(c) / math.log(2) + 0.5)) end
-local function fgFor(bg) return DARK[bg] and colors.white or colors.black end
 
 ---------------------------------------------------------------- durum ozeti
 local function fuelCap(m)
@@ -72,7 +67,7 @@ local function teamOf(ctl, e)
   end
   t.prog = prog or 0
   local I = ctl.autoInfo(e)
-  if I and I.y then t.autoY, t.autoDir, t.autoIdx, t.routes = I.y, I.dirName, I.dirIdx, I.routes end
+  if I and I.y then t.autoY, t.autoDir, t.autoIdx, t.routes, t.autoLeg = I.y, I.dirName, I.dirIdx, I.routes, I.leg end
   local T = e.trip
   if T and T.start and not e.parent then
     local mined = 0
@@ -133,95 +128,55 @@ function V.status(ctl)
   return r
 end
 
----------------------------------------------------------------- harita kesiti
--- Hucre onemi (yaklastirma kapaliyken s*s blogun en onemlisi gosterilir)
-local function cellStyle(name)
-  if not name then return 0, " ", colors.black, colors.black end
-  if U.PASSABLE[name] then
-    if name == "water" then return 2, "~", colors.lightBlue, colors.blue end
-    if name == "lava" then return 3, "~", colors.yellow, colors.orange end
-    return 2, " ", colors.gray, colors.gray
+---------------------------------------------------------------- harita esitleme
+-- Cep bilgisayari haritanin kendi kopyasini tutar. Once hangi chunk'larin degistigini sorar
+-- (v_index), sonra degisen chunk'larin sadece degisen katmanlarini indirir (v_chunk).
+--
+-- Katman kodlamasi (V.encode): 256 hucre (li = (z%16)*16 + x%16), deger 0 = bilinmiyor, digerleri
+-- palet numarasi. Ardisik ayni degerler tek parca: [adet][deger_yuksek][deger_dusuk], hepsi 33..126
+-- arasi yazilabilir karakter (adet 1..94, deger 0..8835).
+local B0, BASE = 33, 94
+
+function V.encode(vals)
+  local out = {}
+  local i = 0
+  while i < 256 do
+    local v = vals[i] or 0
+    local n = 1
+    while i + n < 256 and n < BASE and (vals[i + n] or 0) == v do n = n + 1 end
+    if v >= BASE * BASE then v = 0 end
+    out[#out + 1] = string.char(B0 + n - 1, B0 + math.floor(v / BASE), B0 + v % BASE)
+    i = i + n
   end
-  local e = Blocks.find(name)
-  if e then return e.list == "focus" and 5 or 4, e.sym, fgFor(e.color), e.color end
-  if name:find("bedrock") then return 1, "#", colors.gray, colors.black end
-  return 1, " ", colors.lightGray, colors.lightGray
+  return table.concat(out)
 end
 
-local MAX_CELLS = 64 * 48
+-- Blok listelerinden gelen gorunumler (simge, renk) - paletteki her ad icin
+local function styles()
+  local r = {}
+  for _, name in ipairs(Map.pal) do
+    local e = Blocks.find(name)
+    if e then r[name] = { sym = e.sym, color = e.color, list = e.list } end
+  end
+  return r
+end
 
-function V.map(ctl, q)
-  local w = U.clamp(math.floor(tonumber(q.w) or 26), 1, 64)
-  local h = U.clamp(math.floor(tonumber(q.h) or 16), 1, 48)
-  if w * h > MAX_CELLS then h = math.floor(MAX_CELLS / w) end
-  local s = U.clamp(math.floor(tonumber(q.s) or 1), 1, 8)
-  local y = math.floor(tonumber(q.y) or 64)
+function V.index(q)
+  local since = tonumber(q.since) or 0
+  local r = { list = Map.changedSince(since), now = os.epoch("utc") }
+  if q.styles then r.styles = styles() end
+  return r
+end
+
+function V.chunk(q)
   local cx, cz = math.floor(tonumber(q.cx) or 0), math.floor(tonumber(q.cz) or 0)
-  local x0 = cx - math.floor(w / 2) * s
-  local z0 = cz - math.floor(h / 2) * s
-
-  -- ust katman: turtle'lar, karakollar
-  local function cellOf(x, z)
-    local col, row = math.floor((x - x0) / s), math.floor((z - z0) / s)
-    if col < 0 or col >= w or row < 0 or row >= h then return nil end
-    return row * w + col
+  local layers, stamp = Map.layers(cx, cz, tonumber(q.since) or 0)
+  local r = { cx = cx, cz = cz, k = cx .. "_" .. cz, stamp = stamp, layers = {}, pal = {} }
+  for y, L in pairs(layers) do
+    for _, id in pairs(L) do r.pal[id] = Map.pal[id] end
+    r.layers[y] = V.encode(L)
   end
-  local occ = {}
-  local function put(x, z, ch, fg, prio)
-    local k = cellOf(x, z)
-    if k and (not occ[k] or occ[k].p < prio) then occ[k] = { c = ch, fg = fg, p = prio } end
-  end
-  for _, o in pairs(ctl.outposts) do
-    if o.pos and math.abs(o.pos.y - y) <= 1 then put(o.pos.x, o.pos.z, "K", colors.orange, 2) end
-    for _, p in ipairs(o.points or {}) do
-      if p.pos and p.pos.y == y then put(p.pos.x, p.pos.z, p.type == "fuel" and "Y" or "B", colors.orange, 1) end
-    end
-  end
-  for _, m in pairs(ctl.members) do
-    if m.pos then
-      local dy = m.pos.y - y
-      local u = m.unit and ctl.units[m.unit]
-      local ch = m.slot and SLOT_CHAR[m.slot] or "?"
-      if dy == 0 then
-        local fg = U.online(m) and colors.white or colors.red
-        if U.online(m) and u and u.busy[m.slot or ""] then fg = colors.yellow end
-        put(m.pos.x, m.pos.z, ch, fg, 10)
-      elseif math.abs(dy) <= 3 then
-        -- baska kattaki turtle: soluk gosterilir (ustteyse ^, alttaysa v yerine kendi harfi, gri)
-        put(m.pos.x, m.pos.z, ch, U.online(m) and colors.lightGray or colors.red, 5)
-      end
-    end
-  end
-
-  local rows = {}
-  for row = 0, h - 1 do
-    local t, f, b = {}, {}, {}
-    for col = 0, w - 1 do
-      local bx, bz = x0 + col * s, z0 + row * s
-      local best, ch, fg, bg = -1, " ", colors.black, colors.black
-      for dz = 0, s - 1 do
-        for dx = 0, s - 1 do
-          local p, c2, f2, b2 = cellStyle(Map.get(bx + dx, y, bz + dz))
-          if p > best then best, ch, fg, bg = p, c2, f2, b2 end
-        end
-      end
-      local o = occ[row * w + col]
-      if o then
-        ch, fg = o.c, o.fg
-        if bg == colors.gray or bg == fg then bg = colors.black end
-      end
-      t[#t + 1], f[#f + 1], b[#b + 1] = ch, hex(fg), hex(bg)
-    end
-    rows[#rows + 1] = { table.concat(t), table.concat(f), table.concat(b) }
-  end
-  return { x0 = x0, z0 = z0, y = y, w = w, h = h, s = s, rows = rows }
-end
-
--- Tek bir blogun adi (haritada dokunulan hucre icin)
-function V.cell(ctl, q)
-  local x, y, z = tonumber(q.x), tonumber(q.y), tonumber(q.z)
-  if not (x and y and z) then return nil end
-  return Map.get(math.floor(x), math.floor(y), math.floor(z))
+  return r
 end
 
 ---------------------------------------------------------------- istek isleyici
@@ -233,11 +188,12 @@ function V.handle(ctl, id, msg)
   elseif msg.t == "v_status" then
     r = V.status(ctl)
     r.t = "v_status"
-  elseif msg.t == "v_map" then
-    r = V.map(ctl, msg)
-    r.t = "v_map"
-  elseif msg.t == "v_cell" then
-    r = { t = "v_cell", x = msg.x, y = msg.y, z = msg.z, name = V.cell(ctl, msg) }
+  elseif msg.t == "v_index" then
+    r = V.index(msg)
+    r.t = "v_index"
+  elseif msg.t == "v_chunk" then
+    r = V.chunk(msg)
+    r.t = "v_chunk"
   else
     return
   end

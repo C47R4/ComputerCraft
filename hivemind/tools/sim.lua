@@ -199,6 +199,15 @@ local function makeComputer(opts)
   fsapi.makeDir = function(p) os.execute("mkdir -p '" .. rp(p) .. "'") end
   fsapi.delete = function(p) os.execute("rm -rf '" .. rp(p) .. "'") end
   fsapi.combine = function(a, b) return (a .. "/" .. b):gsub("//", "/") end
+  fsapi.list = function(p)
+    local r = {}
+    if SIM_LISTDIR then return SIM_LISTDIR(rp(p)) end   -- io.popen olmayan Lua'lar icin (calistirici saglar)
+    local h = io.popen("ls -1 '" .. rp(p) .. "' 2>/dev/null")
+    for l in h:lines() do r[#r + 1] = l end
+    h:close()
+    return r
+  end
+  fsapi.getFreeSpace = function() return opts.freeSpace or 1000000 end
   fsapi.getDir = function(p) return p:match("^(.*)/[^/]*$") or "" end
   fsapi.open = function(p, mode)
     if mode == "w" or mode == "a" then os.execute("mkdir -p '" .. rp(fsapi.getDir(p)) .. "'") end
@@ -345,7 +354,7 @@ local function makeComputer(opts)
   end
   env.rednet = rednet
 
-  env.gps = { locate = function() cos.sleep(0.05); if c.turtle then return c.pos.x, c.pos.y, c.pos.z end return 0, 70, 0 end }
+  env.gps = { locate = function() cos.sleep(0.05); if c.pos then return c.pos.x + 0.5, c.pos.y, c.pos.z + 0.5 end return 0, 70, 0 end }
 
   -- parallel
   local function runParallel(any, ...)
@@ -640,37 +649,62 @@ local station = makeComputer({ program = "station.lua", label = "karakol", wired
 local pocket
 -- {zaman, etiket}: etiket ekranda aranir ("#n" = n. eslesme, "@x,y" = koordinat, "drag:x,y>x2,y2")
 POCKET_TOUCHES, POCKET_SCREENS = {}, {}
-local function pseq(t0, list) for i, l in ipairs(list) do POCKET_TOUCHES[#POCKET_TOUCHES + 1] = { t0 + i * 0.6, l } end end
-local function pshot(t, tag) POCKET_SCREENS[#POCKET_SCREENS + 1] = { t, tag } end
+local function pseq(t0, list, which) for i, l in ipairs(list) do POCKET_TOUCHES[#POCKET_TOUCHES + 1] = { t0 + i * 0.6, l, which } end end
+local function pshot(t, tag, which) POCKET_SCREENS[#POCKET_SCREENS + 1] = { t, tag, which } end
 pshot(3, "01_home_ariyor")
-pseq(25, { "1 MADENCI" })
-pshot(30, "02_ekip")
-pseq(31, { "alpha" })
-pshot(33, "03_ekip_alpha")
-pseq(34, { "HARITADA GOSTER" })
-pshot(40, "04_harita")
-pseq(41, { "x1" })
-pshot(45, "05_harita_x2")
-pseq(46, { "x2", "x4", "drag:13,10>8,10" })
-pshot(52, "06_harita_x1_kaydir")
-pseq(53, { "ORT", "@13,10" })
-pshot(56, "07_harita_hucre")
-pseq(300, { " LISTE " })
-pshot(303, "08_liste")
-pseq(304, { "#3 " })
-pshot(307, "09_turtle")
-pseq(1070, { "<", " EKIP " })
-pshot(1072, "10_ekip_uyari")
-pseq(1073, { "!" })
-pshot(1076, "11_uyarilar")
-pseq(1077, { "! #12" })
-pshot(1080, "12_uyari")
-pseq(1081, { "HARITADA GOSTER" })
-pshot(1085, "13_harita_uyari")
-pseq(1420, { "<", "2 DEPO" })
-pshot(1430, "14_depo")
-pseq(1431, { "<" })
-pshot(1434, "15_home")
+-- harita uygulamasi: sen (GPS) ortada, hedef sec, yol tarifi
+pseq(25, { "1 HARITA" })
+pshot(32, "02_harita_ben")
+pseq(33, { "HEDEF" })
+pshot(35, "03_hedef_sec")
+pseq(36, { "#4 " })
+pshot(38, "04_harita_hedef")
+pseq(39, { "YOL" })
+pshot(41, "05_yol_tarifi")
+-- 42-46 arasi pocket doguya yurur (POCKET_EVENTS): ok yurume yonune gore doner
+pshot(48, "06_yol_yururken")
+pseq(49, { " HARITA ", "x1" })
+pshot(52, "07_harita_x2")
+pseq(53, { "x2", "drag:13,10>18,10" })
+pshot(56, "08_harita_kaydir")
+pseq(57, { "@6,10" })
+pshot(58.5, "09_harita_hucre")
+-- madenci takipten haritaya
+pseq(300, { "<", "2 MADENCI", "alpha" })
+pshot(303, "10_ekip_alpha")
+pseq(304, { "HARITADA GOSTER" })
+pshot(307, "11_harita_ekipten")
+pseq(308, { "@14,10" })
+pshot(310, "12_turtle_haritadan")
+pseq(311, { "<" })
+pshot(313, "13_geri_harita")
+-- kayip turtle (#12, 1000-1180 arasi sinyal yok) -> yol tarifi -> harita
+pseq(1070, { "<", "<", "<", "2 MADENCI", " LISTE ", "#12 " })
+pshot(1075, "14_turtle_kayip")
+pseq(1075.5, { "YOL TARIFI" })
+pshot(1077, "15_yol_kayip")
+pseq(1077.5, { " HARITA " })
+pshot(1079, "16_harita_kayip")
+pseq(1420, { "<", "<", "<", "<", "3 DEPO" })
+pshot(1427, "18_depo")
+pseq(1428, { "<" })
+pshot(1430, "19_home")
+-- cevrimdisi: ikinci pocket ilkinin diskiyle acilir, kontrolcu susmusken harita diskten gelmeli
+pseq(1441, { "1 HARITA" }, 2)
+pshot(1446, "20_cevrimdisi_harita", 2)
+local pocket2
+POCKET_EVENTS = {
+  { 42, function() pocket.pos = { x = 20, y = 60, z = 3 } end },
+  { 43.5, function() pocket.pos = { x = 22, y = 60, z = 3 } end },
+  { 45, function() pocket.pos = { x = 24, y = 60, z = 2 } end },
+  { 1440, function()
+    computers[1].frozen = true
+    pocket2 = makeComputer({ program = "../personel_computer.lua", label = "cep2", pocket = true, verbose = true, pos = { x = 18, y = 60, z = 3 } })
+    os.execute("cp -r " .. pocket.files .. "/pmap " .. pocket2.files .. "/")
+    print(string.format("[%7.2f] OLAY: kontrolcu donduruldu, pocket2 acildi (ayni disk)", NOW))
+  end },
+  { 1470, function() computers[1].frozen = nil end },
+}
 
 local tlist = {}
 for i = 0, 9 do
@@ -681,7 +715,7 @@ for i = 0, 3 do
   tlist[#tlist + 1] = makeComputer({ program = "agent.lua", turtle = true, kind = "loader", pos = { x = i * 2 + 1, y = 61, z = 3 }, dir = 2, fuel = 2000 })
 end
 
-pocket = makeComputer({ program = "../personel_computer.lua", label = "cep", pocket = true, verbose = true })
+pocket = makeComputer({ program = "../personel_computer.lua", label = "cep", pocket = true, verbose = true, pos = { x = 18, y = 60, z = 3 } })
 
 ------------------------------------------------------------ kernel
 local function runComputer(c)
@@ -754,8 +788,12 @@ local EVENTS = NO_EVENTS and {} or {
   { 1000, function() local c = computers[12]; c.frozen = true; print(string.format("[%7.2f] OLAY: #12 donduruldu (chunk disi)", NOW)) end },
   { 1180, function() local c = computers[12]; c.frozen = nil; print(string.format("[%7.2f] OLAY: #12 geri geldi", NOW)) end },
 }
+if not NO_EVENTS then
+  for _, e in ipairs(POCKET_EVENTS) do EVENTS[#EVENTS + 1] = e end
+  table.sort(EVENTS, function(a, b) return a[1] < b[1] end)
+end
 local lastReport = 0
-local function pocketTouch(label)
+local function pocketTouch(label, pocket)
   local scr = pocket.screen
   local function click(x, y, kind)
     table.insert(pocket.events, { kind or "mouse_click", 1, x, y, n = 4 })
@@ -797,10 +835,15 @@ while NOW < MAXTIME do
   while EVENTS[1] and EVENTS[1][1] <= NOW do table.remove(EVENTS, 1)[2]() end
   for _, c in pairs(computers) do if not c.frozen then runComputer(c) end end
   while SCREENS[1] and SCREENS[1] <= NOW do dumpScreen(tostring(table.remove(SCREENS, 1))) end
-  while POCKET_SCREENS[1] and POCKET_SCREENS[1][1] <= NOW do dumpScreen("pocket_" .. table.remove(POCKET_SCREENS, 1)[2], pocket) end
+  while POCKET_SCREENS[1] and POCKET_SCREENS[1][1] <= NOW do
+    local e = table.remove(POCKET_SCREENS, 1)
+    local comp = e[3] == 2 and pocket2 or pocket
+    if comp then dumpScreen("pocket_" .. e[2], comp) end
+  end
   while POCKET_TOUCHES[1] and POCKET_TOUCHES[1][1] <= NOW do
-    pocketTouch(table.remove(POCKET_TOUCHES, 1)[2])
-    runComputer(pocket)
+    local e = table.remove(POCKET_TOUCHES, 1)
+    local comp = e[3] == 2 and pocket2 or pocket
+    if comp then pocketTouch(e[2], comp); runComputer(comp) end
   end
   while TOUCHES[1] and TOUCHES[1][1] <= NOW do
     doTouch(table.remove(TOUCHES, 1)[2])

@@ -417,40 +417,54 @@ Güncellemede kaybolmaması için değişiklikleri `/hivemind/local.lua` dosyas�
 return { invCheckEvery = 20, minerRefuelAt = 2000 }
 ```
 
-## Cep bilgisayarı: madenci takip
+## Cep bilgisayarı: harita ve madenci takip
 
-Yanında taşıdığın **pocket computer** ile sürünün durumunu ve kuş bakışı haritayı görebilirsin.
+Yanında taşıdığın **pocket computer** için uygulama (`personel_computer.lua`). Ana ekranda:
+**1 HARITA**, **2 MADENCI TAKIP**, **3 DEPO DURUMU** (eski `storage_server.lua` doluluğu), **Q CIKIS**.
+
 Uygulama **salt okunurdur**: sadece kontrolcüye soru sorar (ayrı `hivemind_view` protokolü),
 turtle'lara hiçbir mesaj göndermez ve kontrolcüye komut veremez. Kontrolcü tarafında bu isteklere
 `lib/viewsrv.lua` cevap verir (yalnızca okur, cevabı sadece soran cihaza gönderir).
 
-**Kurulum** (gelişmiş pocket + kablosuz modem; uzak mesafe için **ender modem** önerilir):
+**Kurulum** (gelişmiş pocket + kablosuz modem; uzak mesafe için **ender modem** önerilir; yön için GPS kulesi):
 ```
 wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hivemind/install.lua pocket
 ```
 Kontrolcü de bu özelliği bilen sürümle güncellenmeli (`install.lua controller` yeniden çalıştırılır).
-Kontrolcü kendiliğinden bulunur (yayınla `v_hello`); ayrı bir ayar gerekmez.
+Kontrolcü kendiliğinden bulunur; ayrı bir ayar gerekmez.
 
-Ana ekranda **1 MADENCI TAKIP**, **2 DEPO DURUMU** (eski `storage_server.lua` doluluğu) ve **Q CIKIS** var.
-Madenci takipte sekmeler:
+### Harita uygulaması
+
+- Haritanın kopyası **pocket'ın kendi diskinde** (`/pmap`) durur. Uygulama açıkken kontrolcüye birkaç saniyede bir
+  hangi chunk'ların değiştiğini sorar ve sadece değişen katmanları indirir (sana en yakın chunk'lar önce).
+  Kontrolcü menzil dışındayken ya da kapalıyken harita ve turtle'ların son bilinen yerleri diskten gösterilir.
+  Disk dolmak üzereyse sana en uzak chunk'lar silinir (yaklaşınca yeniden iner). Üst satırda: `12ch` = diskteki
+  chunk sayısı, `senk 3` = inmeyi bekleyen chunk, `KOPUK`/`ARIYOR` = kontrolcüye ulaşılamıyor.
+- Harita seni (GPS, `☻`) ortalar ve senin katını gösterir; üst = kuzey (`K^`). Renkler monitör paneliyle aynı.
+- **Hedef:** bir turtle'a dokun ya da `HEDEF` ile listeden seç (turtle'lar sana yakınlığa göre, karakollar, uyarı noktaları).
+  Hedefe giden noktalı çizgi çizilir; hedef ekran dışındaysa kenarda sarı ok çıkar. Bilgi satırı:
+  `> #12 45 blok KD, 8 asagi`. Hedef turtle'a tekrar dokunmak ayrıntısını açar.
+- **Yol tarifi** (`YOL` ya da bilgi satırına dokun): pusula, yatay mesafe, doğu/batı + kuzey/güney ayrımı ve kaç blok
+  yukarı/aşağı. Biraz yürüyünce ok **yürüdüğün yöne göre** döner (`ILERI`, `SAG`, `GERI`...; "Yonun: SAG ON").
+  Durunca 30 sn son yürüdüğün yön kullanılır, sonra pusula kuzeye döner.
+- Hücreye dokun: blok adı ve koordinatı. Sürükle: kaydır. `-`/`+` kat, `x1/x2/x4` uzaklaştır (her hücre 2x2/4x4 blok,
+  en önemli blok gösterilir), `BEN` seni ortala. Başka kattaki turtle'lar gri harfle görünür.
+
+### Madenci takip
 
 | Sekme | İçerik |
 |---|---|
-| `EKIP` | Her ekip: durum rozeti, son mesaj / dönüş sebebi, rota çubuğu, çevrimiçi sayısı, en düşük yakıt, otomatik kazı katı. Dokun: ekip ayrıntısı (sefer, uyarılar, gruplar, her turtle'ın yakıt çubuğu ve ne yaptığı) |
-| `HARITA` | Kuş bakışı harita (panelle aynı renkler; üst = kuzey). Başka kattaki turtle'lar gri harfle görünür |
+| `EKIP` | Her ekip: durum rozeti, son mesaj / dönüş sebebi, rota çubuğu, çevrimiçi sayısı, en düşük yakıt, otomatik kazı katı (gidiş/dönüş). Dokun: ekip ayrıntısı (sefer, uyarılar, gruplar, her turtle'ın yakıt çubuğu ve ne yaptığı, lidere uzaklığın) |
+| `HARITA` | Harita uygulamasını açar (geri tuşu buraya döner) |
 | `LISTE` | Tüm turtle'lar ekip ekip; kırmızı = kayıp, turuncu = envanter dolu, sarı = görevde. Dokun: turtle ayrıntısı |
-| `!N` / `ok` | Uyarılar (kontrolcünün gözcüsünden) ve karakollar. Dokun: ayrıntı, ne yapmalı, haritada göster |
+| `!N` / `ok` | Uyarılar (kontrolcünün gözcüsünden) ve karakollar. Dokun: ayrıntı, ne yapmalı, haritada göster, yol tarifi |
 
-Turtle ayrıntısı: konum/yön, yakıt, kömür, boş slot, şu anki işi ve süresi, son işin sonucu, art arda hatalar,
-kıpırdamadığı süre, toplam iş (blok, cevher, damar, yol) ve o turtle'ın uyarıları.
-
-**Harita:** sürükle = kaydır, hücreye dokun = blok adı, turtle'a dokun = onu takip et (tekrar dokun: ayrıntı).
-Alt satır: `-` `y..` `+` kat, `x1/x2/x4` uzaklaştır (her hücre 2x2 / 4x4 blok, en önemli blok gösterilir),
-`ORT` ortala, `BEN` kendi GPS konumunu takip et (yürüdükçe harita seninle gelir, `☻` sensin), `T>` sıradaki turtle.
-Bilgi satırı takip edilen turtle'ı gösterir; dokununca ayrıntısı açılır.
+Turtle ayrıntısı: konum/yön, **sana uzaklığı**, yakıt, kömür, boş slot, şu anki işi ve süresi, son işin sonucu,
+art arda hatalar, kıpırdamadığı süre, toplam iş ve uyarıları. `HARITADA GOSTER` haritayı o turtle'a ortalar,
+`YOL TARIFI` doğrudan pusulayı açar (kayıp bir turtle'ı bulmaya giderken).
 
 Klavye (normal pocket için de): `Backspace` geri, `Tab`/`1-4` sekme, yukarı/aşağı seç, `Enter` aç;
-haritada oklar kaydır, `+`/`-` kat, `z` ölçek, `o` ortala, `b` beni takip et.
+haritada oklar kaydır, `+`/`-` kat, `z` ölçek, `b` beni ortala, `h` hedef seç, `y` yol tarifi.
 
 ## Panel renkleri
 
@@ -475,13 +489,13 @@ Turuncu `K` karakol (dock), `Y`/`B` yakıt/boşaltma noktası; kırmızı `X` uy
 | `lib/outpost.lua` | Karakol geometrisi (dock, şerit, park yerleri, noktalar) |
 | `station.lua` | Karakol sunucusu: noktalar + yakıt/genel depo taşıma |
 | `lib/panel.lua` | Monitör arayüzü |
-| `lib/viewsrv.lua` | Cep bilgisayarı için salt okunur durum/harita sunucusu (`hivemind_view` protokolü) |
-| `../personel_computer.lua` | Cep bilgisayarı uygulaması: madenci takip + depo durumu |
+| `lib/viewsrv.lua` | Cep bilgisayarı için salt okunur durum ve harita eşitleme sunucusu (`hivemind_view` protokolü) |
+| `../personel_computer.lua` | Cep bilgisayarı uygulaması: harita (yerel kopya, yol tarifi) + madenci takip + depo durumu |
 | `lib/score.lua` | Sefer istatistikleri, sefer raporu ve puanlar (skor tablosu) |
 | `lib/watch.lua` | Gözcü: kayıp / takılı turtle ve diğer sorunlar için uyarılar |
 | `lib/render3d.lua` | 3B ASCII görüntüleyici (voxel raycaster) |
 | `lib/sched.lua`, `lib/net.lua`, `lib/util.lua`, `lib/config.lua` | Yardımcılar |
-| `tools/sim.lua` | Oyun dışı test simülatörü: otomatik kazan 1 solo + 2 gruplu sürü, panel dokunuşları, kaybolan turtle, cep bilgisayarı (`screen_pocket_*`; sonda cebin hangi protokolle kime mesaj attığı yazılır) (`lua5.4 hivemind/tools/sim.lua`; monitör boyutu `SIM_MON=79x38`, ekran görüntüleri sim klasöründe `screen_*.txt/html`) |
+| `tools/sim.lua` | Oyun dışı test simülatörü: otomatik kazan 1 solo + 2 gruplu sürü, panel dokunuşları, kaybolan turtle, cep bilgisayarı: harita, yol tarifi, yürüme, kontrolcü kapalıyken diskten açılış (`screen_pocket_*`; sonda cebin hangi protokolle kime mesaj attığı yazılır) (`lua5.4 hivemind/tools/sim.lua`; monitör boyutu `SIM_MON=79x38`, ekran görüntüleri sim klasöründe `screen_*.txt/html`) |
 
 ## Bilinen sınırlamalar
 
