@@ -19,7 +19,8 @@ local Blocks = require("lib.blocks")
 local Panel = require("lib.panel")
 local R3 = require("lib.render3d")
 
-local Ctl = { members = {}, units = {}, swarms = {}, outposts = {}, nextCmd = 0, logs = {}, dirty = false }
+local Ctl = { members = {}, units = {}, swarms = {}, outposts = {}, nextCmd = 0, logs = {}, dirty = false,
+  auto = { on = false }, autoInternal = false }
 Ctl.Unit, Ctl.Swarm, Ctl.Blocks, Ctl.Map = Unit, Swarm, Blocks, Map
 
 ---------------------------------------------------------------- log
@@ -33,7 +34,8 @@ end
 
 ---------------------------------------------------------------- kalicilik
 function Ctl.save()
-  local data = { units = {}, swarms = {}, members = {}, blocks = Blocks.export(), mapBounds = Map.bounds, outposts = {} }
+  local data = { units = {}, swarms = {}, members = {}, blocks = Blocks.export(), mapBounds = Map.bounds, outposts = {},
+    auto = Ctl.auto }
   for n, o in pairs(Ctl.outposts) do
     data.outposts[n] = { name = o.name, pos = o.pos, dir = o.dir, server = o.server, points = o.points }
   end
@@ -57,6 +59,10 @@ function Ctl.load()
   if type(data) ~= "table" then return end
   if data.blocks then Blocks.import(data.blocks) end
   if data.mapBounds then Map.bounds = data.mapBounds end
+  if type(data.auto) == "table" then
+    Ctl.auto = data.auto
+    Ctl.auto.failSince = nil   -- zaman damgasi yeniden baslatmada gecersiz
+  end
   for n, o in pairs(data.outposts or {}) do
     Ctl.outposts[n] = { name = n, pos = o.pos, dir = o.dir or 0, server = o.server, points = o.points }
   end
@@ -88,6 +94,8 @@ function Ctl.command(m, op, params)
   return id
 end
 
+function Ctl.send(id, msg) net.send(id, msg) end
+
 -- avoidId verilirse diger turtle'larin durdugu hucrelerden kacinilir (hedef haric)
 function Ctl.path(from, to, max, avoidId)
   if not from or not to then return {}, false end
@@ -118,6 +126,7 @@ function Ctl.handle(id, msg)
     m.kind, m.label, m.pos, m.dir = msg.kind, msg.label, msg.pos, msg.dir
     m.fuel, m.fuelItems, m.free, m.full = msg.fuel, msg.fuelItems, msg.free, msg.full
     m.state, m.ores, m.mined = msg.state, msg.ores, msg.mined
+    m.ver = msg.ver or 1
     m.lastSeen = U.now()
     if msg.t == "hello" then
       net.send(id, { t = "role", swarm = m.unit, slot = m.slot })
@@ -135,6 +144,13 @@ function Ctl.handle(id, msg)
       m.lastDone, m.lastOk, m.lastWhy = msg.id, msg.ok, msg.why
     end
     if m.pending == msg.id then m.pending = nil end
+  elseif msg.t == "updated" then
+    Ctl.log("#" .. id .. " guncellendi (" .. tostring(msg.n) .. " dosya), yeniden basliyor")
+  elseif msg.t == "prog" then
+    -- konvoy ilerlemesi: her adimda yol indeksi + konum
+    m.lastSeen = U.now()
+    if msg.pos then m.pos = msg.pos end
+    m.progId, m.progI = msg.id, msg.i
   elseif msg.t == "blocked" and type(msg.target) == "table" then
     m.lastSeen = U.now()
     if msg.pos then m.pos = msg.pos end
@@ -244,6 +260,7 @@ function Ctl.unassign(m)
 end
 
 function Ctl.delete(e)
+  if Ctl.auto.on and Ctl.auto.target == e.name then return false, "otomatik kazi bunu kullaniyor (once OTO KAPAT)" end
   if Ctl.isSwarm(e) then
     for _, g in ipairs(e:groupList()) do g.parent = nil end
     e.deleted = true
@@ -364,8 +381,14 @@ function Ctl.unitAction(u, act)
       u.autoStart = true
       u:setState("deploying", "Yeniden yerlesip kaziya basliyor")
     elseif st == "ready" or st == "paused" or st == "parked" or st == "error" then
-      if not u.origin then return false, "once deploy edin" end
-      u:setState("mining", "Kazi basladi")
+      if u.origin and u:inFormation() then
+        u:setState("mining", "Kazi basladi")
+      else
+        -- uyeler formasyonda degil (ornegin konvoy yarida durduruldu): once yerles
+        if (u.s or 0) > 0 then u.resumeS = u.s end
+        u.autoStart = true
+        u:setState("deploying", "Formasyon bozuk, once yerlesiliyor (s=" .. tostring(u.s) .. ")")
+      end
     elseif st == "deploying" then
       u.autoStart = true
     end
@@ -388,7 +411,14 @@ function Ctl.unitAction(u, act)
   return true
 end
 
+-- Otomatik kazi acikken elle yonetim kapali (otomatik motorun kendi cagrilari haric)
+function Ctl.locked()
+  return Ctl.auto.on and not Ctl.autoInternal
+end
+local LOCK_MSG = "otomatik kazi acik (once OTO KAPAT / 'auto off')"
+
 function Ctl.action(e, act)
+  if Ctl.locked() then return false, LOCK_MSG end
   if Ctl.isSwarm(e) then return e:action(act) end
   return Ctl.unitAction(e, act)
 end
@@ -413,6 +443,144 @@ function Ctl.originFromLeader(e)
   local ok, err = Ctl.setOrigin(e, L.pos)
   if ok and e.heading == nil then e.heading = L.dir end
   return ok, err
+end
+
+-- Rotayi sifirla: ilerleme (s) ve baslangic silinir; sonraki deploy liderin
+-- o anki konumundan (ornegin karakoldan) bastan baslar. Yon korunur.
+function Ctl.resetRoute(e)
+  if Ctl.locked() then return false, LOCK_MSG end
+  if not Ctl.isSwarm(e) and e.parent then return false, e.name .. " surude; suruyu sifirlayin" end
+  local st = e.state
+  if st == "mining" or st == "deploying" or st == "recalling" then return false, "once durdurun (PAUSE/STOP)" end
+  local list = Ctl.isSwarm(e) and e:groupList() or { e }
+  if Ctl.isSwarm(e) then e.origin = nil end
+  for _, u in ipairs(list) do
+    u.s, u.d, u.resumeS, u.origin = 0, 0, nil, nil
+    u.ops, u.busy, u.queue, u.queued = {}, {}, {}, {}
+  end
+  Ctl.log("Rota sifirlandi: " .. e.name .. " (sonraki deploy liderin konumundan baslar)")
+  Ctl.dirty = true
+  return true
+end
+
+---------------------------------------------------------------- otomatik kazi
+-- Karakolun 5 blok altindan baslar. Her katta dogu, guney, bati, kuzey yonlerinde rota
+-- uzunlugu kadar kazar (her rotadan sonra karakola donup hizmet alir), sonra asagi iner:
+-- solo/grup 3 blok, suru (katman sayisi x katman araligi) blok. Suruda en ust katman
+-- karakolun 5 blok altina denk gelir. Bedrock'a yaklasinca durur.
+Ctl.AUTO_DIRS = { 1, 2, 3, 0 }   -- dogu, guney, bati, kuzey
+
+-- step: kat basina inis, height: en ust katmanin en alt katmana uzakligi
+function Ctl.autoGeometry(e)
+  if Ctl.isSwarm(e) then
+    local n, gap = #e:groupList(), e.cfg.layerGap or 3
+    return n * gap, (n - 1) * gap
+  end
+  return 3, 0
+end
+
+function Ctl.autoStart(name)
+  local e = Ctl.entity(name)
+  if not e then return false, "bulunamadi: " .. tostring(name) end
+  if not Ctl.isSwarm(e) and e.parent then return false, e.name .. " surude; suruyu secin" end
+  if not (e.outpost and Ctl.outposts[e.outpost]) then return false, "once bir karakola baglayin (attach)" end
+  if Ctl.isSwarm(e) then
+    local ok, err = e:validate()
+    if not ok then return false, err end
+  else
+    local ok, err = e:validate()
+    if not ok then return false, err end
+  end
+  local st = e.state
+  if st == "mining" or st == "deploying" or st == "recalling" then return false, "once durdurun (PAUSE/STOP)" end
+  Ctl.auto = { on = true, target = e.name, level = 0, dir = 0, started = false, retries = 0 }
+  Ctl.log("Otomatik kazi acildi: " .. e.name)
+  Ctl.dirty = true
+  return true
+end
+
+function Ctl.autoStop(why)
+  if not Ctl.auto.on then return end
+  Ctl.auto.on = false
+  Ctl.log("Otomatik kazi kapandi" .. (why and (": " .. why) or ""))
+  Ctl.dirty = true
+end
+
+-- Mevcut rotayi (A.level, A.dir) baslat
+local function autoStartJob(e)
+  local A = Ctl.auto
+  local o = Ctl.outposts[e.outpost or ""]
+  if not o then return Ctl.autoStop("karakol bulunamadi") end
+  local step, height = Ctl.autoGeometry(e)
+  local top = o.pos.y - 5 - A.level * step
+  local bottom = top - height
+  if bottom - 1 <= cfg.minY + 2 then return Ctl.autoStop("en alt kata ulasildi, kazi bitti") end
+  local d = Ctl.AUTO_DIRS[A.dir]
+  A.y = top
+  Ctl.autoInternal = true
+  local ok, err = Ctl.resetRoute(e)
+  if ok then
+    e.origin = { x = o.pos.x, y = bottom, z = o.pos.z }   -- suruda katmanlar bundan yukari dizilir
+    e.heading = d
+    if Ctl.isSwarm(e) then ok, err = e:layout() end
+  end
+  if ok then ok, err = Ctl.action(e, "start") end
+  Ctl.autoInternal = false
+  A.jobStarted = ok and true or false
+  Ctl.log(("Oto: kat %d (y=%d) yon %s%s"):format(A.level + 1, top, U.dirName(d), ok and "" or (" BASLAMADI: " .. tostring(err))))
+  Ctl.dirty = true
+  return ok
+end
+
+-- Siradaki rotaya gec (4 yon bitince bir kat asagi) ve baslat
+local function autoNextJob(e)
+  local A = Ctl.auto
+  A.dir = (A.dir or 0) + 1
+  if A.dir > #Ctl.AUTO_DIRS then A.dir = 1; A.level = (A.level or 0) + 1 end
+  A.retries, A.failSince = 0, nil
+  return autoStartJob(e)
+end
+
+function Ctl.autoTick()
+  local A = Ctl.auto
+  if not A.on then return end
+  local e = Ctl.entity(A.target)
+  if not e then return Ctl.autoStop(tostring(A.target) .. " bulunamadi") end
+  if not A.started then
+    A.started = true
+    return autoNextJob(e)
+  end
+  local st = e.state
+  if st == "parked" and A.jobStarted then
+    -- rota bitti ve karakolda hizmet alindi -> siradaki rota
+    return autoNextJob(e)
+  elseif st == "mining" or st == "deploying" or st == "recalling" or st == "ready" then
+    A.failSince = nil
+    if st == "mining" then A.retries = 0 end
+    if st == "ready" then
+      Ctl.autoInternal = true; Ctl.action(e, "start"); Ctl.autoInternal = false
+    end
+  else
+    -- paused / error / idle / baslatilamamis: biraz bekle, tekrar dene; olmazsa bu rotayi atla
+    A.failSince = A.failSince or U.now()
+    if U.now() - A.failSince > 30 then
+      A.failSince = nil
+      A.retries = (A.retries or 0) + 1
+      if A.retries > 3 then
+        Ctl.log("Oto: rota 3 kez basarisiz (" .. tostring(e.msg) .. "), sonrakine geciliyor")
+        return autoNextJob(e)
+      end
+      Ctl.log("Oto: yeniden deneniyor (" .. A.retries .. "/3)")
+      if A.jobStarted then
+        Ctl.autoInternal = true
+        local ok, err = Ctl.action(e, "start")
+        Ctl.autoInternal = false
+        if not ok then Ctl.log("Oto: " .. tostring(err)) end
+      else
+        autoStartJob(e)
+      end
+    end
+  end
 end
 
 function Ctl.setHeading(e, d)
@@ -560,6 +728,9 @@ set <ad> <anahtar> <deger>
   grup: length spread detourMax loaderRadius ...
   suru: length layerGap maxLag
 info <ad>
+reset <ad>               rotayi sifirla (bastan basla)
+auto <ad> | auto off | auto   otomatik kazi (karakol
+  altindan 4 yon, kat kat asagi; acikken tuslar kilitli)
 deploy|start|pause|recall|stop <ad>
 blocks                   focus / good listeleri
 block add <ad> [focus|good] [simge] [renk]
@@ -572,6 +743,7 @@ outpost move|dir|del <ad> ...
 attach <birim|suru> <karakol|none>
 view [ad]                3B ASCII goruntuleyici
 move <id> <x> <y> <z>    bir turtle'i elle gonder
+update [id]              turtle kodunu uzaktan guncelle
 log [n]   save   ores   exit]]
 
 local function getEntity(name)
@@ -693,6 +865,30 @@ CMDS.set = function(a)
   end
   if not ok then error(err, 0) end
   print("Tamam")
+end
+
+CMDS.auto = function(a)
+  local A = Ctl.auto
+  if a[1] == "off" or a[1] == "kapat" then
+    if not A.on then print("Otomatik kazi zaten kapali"); return end
+    Ctl.autoStop("elle kapatildi")
+    print("Kapatildi. Turtle'lar su anki isine devam eder; durdurmak icin STOP/RECALL kullanin.")
+  elseif a[1] then
+    local ok, err = Ctl.autoStart(a[1])
+    if not ok then error(err, 0) end
+    print("Otomatik kazi acildi: " .. a[1])
+  elseif A.on then
+    print(("ACIK: %s  kat %d  yon %s  y=%s  deneme %d"):format(A.target, (A.level or 0) + 1,
+      U.dirName(Ctl.AUTO_DIRS[A.dir or 1]), tostring(A.y), A.retries or 0))
+  else
+    print("Kapali. auto <birim|suru> ile acin")
+  end
+end
+
+CMDS.reset = function(a)
+  local ok, err = Ctl.resetRoute(getEntity(a[1]))
+  if not ok then error(err, 0) end
+  print("Rota sifirlandi; DEPLOY/START liderin konumundan baslar")
 end
 
 CMDS.outposts = function()
@@ -919,6 +1115,40 @@ CMDS.view = function(a)
   term.setCursorPos(1, 1)
 end
 
+-- Uzaktan ajan guncelleme: /hivemind/agent_src/ altindaki dosyalari turtle'lara gonderir
+-- (turtle'da /hivemind/<ayni yol> olarak yazilir, sonra turtle yeniden baslar).
+-- Not: sadece 'ver' >= 2 olan (bu ozelligi bilen) turtle'lar guncellenebilir.
+CMDS.update = function(a)
+  local root = "/hivemind/agent_src"
+  if not fs.isDir(root) then error(root .. " klasoru yok", 0) end
+  local files = {}
+  local function walk(dir, rel)
+    for _, n in ipairs(fs.list(dir)) do
+      local p = fs.combine(dir, n)
+      if fs.isDir(p) then walk(p, rel .. n .. "/")
+      else
+        local f = fs.open(p, "r")
+        files["/hivemind/" .. rel .. n] = f.readAll()
+        f.close()
+      end
+    end
+  end
+  walk(root, "")
+  local only = tonumber(a[1] or "")
+  local n = 0
+  for id, m in pairs(Ctl.members) do
+    if (not only or id == only) and U.online(m) then
+      if (m.ver or 1) < 2 then
+        printError("#" .. id .. " eski ajan: uzaktan guncellenemez, bir kez elle reboot edin")
+      else
+        net.send(id, { t = "update", files = files })
+        n = n + 1
+      end
+    end
+  end
+  print(n .. " turtle'a guncelleme gonderildi")
+end
+
 CMDS.exit = function() Sched.stop() end
 
 local function shellTask()
@@ -953,6 +1183,17 @@ local function receiverTask()
   end
 end
 
+local function autoTask()
+  while true do
+    os.sleep(2)
+    local ok, err = pcall(Ctl.autoTick)
+    if not ok then
+      Ctl.autoInternal = false
+      Ctl.log("Oto hata: " .. tostring(err))
+    end
+  end
+end
+
 local function saverTask()
   while true do
     os.sleep(cfg.saveInterval)
@@ -973,6 +1214,7 @@ net.broadcast({ t = "hello_req" })
 
 Sched.spawn(receiverTask, "net")
 Sched.spawn(saverTask, "save")
+Sched.spawn(autoTask, "auto")
 Sched.spawn(function() Panel.run(Ctl) end, "panel")
 Sched.spawn(shellTask, "shell")
 for name, u in pairs(Ctl.units) do

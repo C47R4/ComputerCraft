@@ -36,7 +36,8 @@ end
 -- passable(x,y,z) -> bool. Baslangic hucresi her zaman gecerlidir.
 -- Donus: path (baslangic haric), hedefe_ulasildi_mi
 -- Hedefe ulasilamazsa hedefe en yakin ulasilabilir hucreye giden yol doner.
-function AStar.find(start, goal, passable, maxNodes)
+-- cost(x,y,z) (istege bagli): hucreye girme maliyeti (>= 1), ornegin kazilacak hucre daha pahali
+function AStar.find(start, goal, passable, maxNodes, cost)
   if not start or not goal then return {}, false end
   maxNodes = maxNodes or 6000
   local sk = start.x .. "," .. start.y .. "," .. start.z
@@ -61,7 +62,7 @@ function AStar.find(start, goal, passable, maxNodes)
         local nx, ny, nz = cur.x + d[1], cur.y + d[2], cur.z + d[3]
         local nk = nx .. "," .. ny .. "," .. nz
         if not closed[nk] and passable(nx, ny, nz) then
-          local ng = cur.g + 1
+          local ng = cur.g + (cost and cost(nx, ny, nz) or 1)
           if not g[nk] or ng < g[nk] then
             g[nk] = ng
             parent[nk] = cur.k

@@ -50,9 +50,15 @@ local cfg = {
     fuelMargin = 150,       -- eve donus icin ekstra yakit payi
     loaderFuelMin = 1200,   -- loader yakiti bunun altina inince onundeki turtle yakit verir
     feedCount = 16,
+    minerFeedMin = 1000,    -- miner yakiti bunun altindaysa ve komuru yoksa baska miner komur verir
     helperDist = 4,         -- yardimci loader kola bu mesafeden fazla uzaklasirsa takip eder
     offlineGrace = 60,      -- (sn) cevrimdisi uye icin beklenecek sure
   },
+
+  -- Konvoy (recall / karakola donus / uzaktan deploy): turtle'lar arasinda kalan bos blok.
+  -- Herkes durmadan ilerler; biri durursa arkasindakiler (ve ondekiler) onu bekler.
+  convoyGap = 2,
+  convoySlack = 2,          -- ondekinin arkadakinden fazladan acilabilecegi blok (gecikme tamponu)
 
   saveInterval = 30,
   mapDir = "/hivemap",

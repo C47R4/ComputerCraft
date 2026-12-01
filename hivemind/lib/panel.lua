@@ -28,13 +28,16 @@ local floor = math.floor
 local function fgFor(bg) return DARK[bg] and colors.white or colors.black end
 
 ---------------------------------------------------------------- cizim yardimcilari
-local function btn(x, y, label, bg, fn)
+-- force: otomatik kazi kilidi acikken de calisan dugme (ornegin OTO KAPAT)
+local function btn(x, y, label, bg, fn, force)
   local mon = P.mon
   mon.setCursorPos(x, y)
   mon.setBackgroundColor(bg)
   mon.setTextColor(fgFor(bg))
   mon.write(label)
-  P.buttons[#P.buttons + 1] = { x1 = x, x2 = x + #label - 1, y = y, fn = fn, label = label }
+  if not P.locked or force then
+    P.buttons[#P.buttons + 1] = { x1 = x, x2 = x + #label - 1, y = y, fn = fn, label = label }
+  end
   mon.setBackgroundColor(colors.black)
   return x + #label + 1
 end
@@ -145,11 +148,39 @@ function P.pick(title, options, cb)
   P.menu(title, items, { backLabel = " IPTAL " })
 end
 
-function P.confirm(question, cb)
+function P.confirm(question, cb, autoSafe)
   P.menu(question, {
     { label = "EVET", bg = colors.lime, fn = function() P.pop(); cb() end },
     { label = "HAYIR", bg = colors.red, fn = P.pop },
-  }, { backLabel = " IPTAL " })
+  }, { backLabel = " IPTAL ", autoSafe = autoSafe })
+end
+
+---------------------------------------------------------------- otomatik kazi
+function P.autoMenu()
+  local ctl = P.ctl
+  local opts = {}
+  local names = {}
+  for n in pairs(ctl.swarms) do names[#names + 1] = n end
+  table.sort(names)
+  for _, n in ipairs(names) do
+    local sw = ctl.swarms[n]
+    opts[#opts + 1] = { label = ("SURU %-10s %d grup  karakol:%s"):format(n, #sw:groupList(), tostring(sw.outpost or "YOK")),
+      value = n, bg = sw.outpost and colors.yellow or colors.gray }
+  end
+  names = {}
+  for n, u in pairs(ctl.units) do if not u.parent then names[#names + 1] = n end end
+  table.sort(names)
+  for _, n in ipairs(names) do
+    local u = ctl.units[n]
+    opts[#opts + 1] = { label = ("%-4s %-10s karakol:%s"):format(u.kind == "solo" and "SOLO" or "GRUP", n, tostring(u.outpost or "YOK")),
+      value = n, bg = u.outpost and colors.lime or colors.gray }
+  end
+  P.pick("Otomatik kazi: kim kazsin?", opts, function(name)
+    local e = ctl.entity(name)
+    local step = ctl.autoGeometry(e)
+    P.confirm(("%s karakolun 5 blok altindan, 4 yon, %d blok kat araligi. Acilsin mi? (tuslar kilitlenir)"):format(name, step),
+      function() try(ctl.autoStart(name)) end)
+  end)
 end
 
 -- Dokunmatik klavye. mode: "text" | "number"
@@ -718,6 +749,9 @@ local function manageButtons(ctl, e, sx, y, canDelete, SW)
     { label = "ATA", bg = colors.lightBlue, fn = function() assignForEntity(e) end },
   }
   if canDelete then
+    items[#items + 1] = { label = "SIFIRLA", bg = colors.orange, fn = function()
+      P.confirm(e.name .. " rotasi sifirlansin mi? (bastan baslar)", function() try(ctl.resetRoute(e)) end)
+    end }
     items[#items + 1] = { label = "SIL", bg = colors.red, fn = function()
       P.confirm(e.name .. " silinsin mi?", function()
         if try(ctl.delete(e)) then P.selName, P.sub = nil, nil end
@@ -812,6 +846,17 @@ local function drawMain(ctl, W, H)
   bar[#bar + 1] = { label = " BLOK ", bg = colors.lightBlue, fn = P.blocksPage }
   bar[#bar + 1] = { label = " KARAKOL ", bg = colors.orange, fn = P.outpostsPage }
   bar[#bar + 1] = { label = " CEVHER ", bg = colors.lightBlue, fn = P.oresPage }
+  local A = ctl.auto or {}
+  if A.on then
+    bar[#bar + 1] = { label = (" OTO: %s kat %d %s y=%s "):format(tostring(A.target), (A.level or 0) + 1,
+      U.dirName(ctl.AUTO_DIRS[A.dir or 1] or 1), tostring(A.y or "?")), text = true, fg = colors.lime }
+    bar[#bar + 1] = { label = " OTO KAPAT ", bg = colors.red, force = true, fn = function()
+      P.confirm("Otomatik kazi kapatilsin mi? (turtle'lar su anki isine devam eder)",
+        function() ctl.autoStop("panelden kapatildi") end, true)
+    end }
+  else
+    bar[#bar + 1] = { label = " OTO ", bg = colors.magenta, fn = P.autoMenu }
+  end
   local barRows = flow(bar, 1, W)
   for r = 1, #barRows do
     mon.setCursorPos(1, r)
@@ -821,7 +866,7 @@ local function drawMain(ctl, W, H)
   for i, row in ipairs(barRows) do
     for _, c in ipairs(row) do
       if c.it.text then text(c.x, i, c.it.label, c.it.fg, nil, colors.gray)
-      else btn(c.x, i, c.it.label, c.it.bg, c.it.fn) end
+      else btn(c.x, i, c.it.label, c.it.bg, c.it.fn, c.it.force) end
     end
   end
   local top = #barRows
@@ -933,7 +978,13 @@ function P.draw(ctl)
   P.buttons = {}
   mon.setBackgroundColor(colors.black)
   mon.clear()
+  -- otomatik kazi acikken sadece kilit-guvenli pencereler (OTO KAPAT onayi) acik kalabilir
+  local auto = ctl.auto and ctl.auto.on
+  if auto then
+    while #P.stack > 0 and not P.stack[#P.stack].autoSafe do P.stack[#P.stack] = nil end
+  end
   local m = P.stack[#P.stack]
+  P.locked = auto and not (m and m.autoSafe)
   if m then
     mon.setCursorPos(1, 1)
     mon.setBackgroundColor(colors.gray)
@@ -965,18 +1016,22 @@ function P.run(ctl)
     return
   end
   if P.mon.setTextScale then P.mon.setTextScale(0.5) end
-  local timer = os.startTimer(1)
-  pcall(P.draw, ctl)
+  -- Not: R3.render cizim sirasinda yield eder (os.pullEvent("hm_render")); o arada gelen
+  -- timer olayi yutulur. Bu yuzden her cizimden SONRA zamanlayici yeniden kurulur.
+  local timer
+  local function redraw()
+    local ok, err = pcall(P.draw, ctl)
+    if not ok then ctl.log("Panel cizim hatasi: " .. tostring(err)) end
+    timer = os.startTimer(1)
+  end
+  redraw()
   while true do
     local ev, a, b, c = os.pullEvent()
     if ev == "timer" and a == timer then
-      local ok, err = pcall(P.draw, ctl)
-      if not ok then ctl.log("Panel cizim hatasi: " .. tostring(err)) end
-      timer = os.startTimer(1)
+      redraw()
     elseif ev == "monitor_touch" then
       P.touch(ctl, b, c)
-      local ok, err = pcall(P.draw, ctl)
-      if not ok then ctl.log("Panel cizim hatasi: " .. tostring(err)) end
+      redraw()
     elseif ev == "monitor_resize" or ev == "peripheral" then
       P.mon = peripheral.find("monitor") or P.mon
     end

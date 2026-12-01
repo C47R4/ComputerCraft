@@ -261,7 +261,7 @@ end
 local function status(t)
   local f = Nav.fuel()
   return {
-    t = t or "hb", kind = A.kind, label = os.getComputerLabel(),
+    t = t or "hb", ver = 3, kind = A.kind, label = os.getComputerLabel(),
     pos = Nav.pos, dir = Nav.dir, fuel = (f == math.huge) and 999999 or f,
     fuelItems = fuelItemCount(), free = Inv.empties(), full = A.full,
     state = A.state, lastDone = A.lastDone, ores = A.ores, mined = A.mined, dropped = A.dropped,
@@ -365,7 +365,10 @@ CMD.vein = function(c)
     if not b then return true end
     return p.x >= b.x1 and p.x <= b.x2 and p.z >= b.z1 and p.z <= b.z2 and p.y >= b.y1 and p.y <= b.y2
   end
-  local ok, why = Nav.goTo(c.ore)
+  -- kontrolcunun verdigi yol (diger turtle'larin etrafindan) varsa once onu izle
+  if c.path and #c.path > 0 then Nav.followPath(c.path) end
+  local ok, why = true, nil
+  if not U.eq(Nav.pos, c.ore) then ok, why = Nav.goTo(c.ore) end
   if not ok then return false, why end
 
   local visited = { [U.key(c.ore)] = true }
@@ -411,12 +414,15 @@ CMD.vein = function(c)
   return true, count
 end
 
--- Arkadaki turtle'a (loader) yakit ver
+-- Yanindaki turtle'a yakit ver. c.dir: yon (0-3) | "up" | "down" | nil (arkadaki, loader zinciri)
 CMD.feed = function(c)
   local d0 = Nav.dir
-  Nav.turnTo(d0 + 2)
+  local inspect, drop = turtle.inspect, turtle.drop
+  if c.dir == "up" then inspect, drop = turtle.inspectUp, turtle.dropUp
+  elseif c.dir == "down" then inspect, drop = turtle.inspectDown, turtle.dropDown
+  else Nav.turnTo(type(c.dir) == "number" and c.dir or d0 + 2) end
   local given = 0
-  local has, data = turtle.inspect()
+  local has, data = inspect()
   if has and Nav.isTurtle(data.name) then
     for i = 1, 16 do
       if given >= (c.count or 16) then break end
@@ -424,7 +430,7 @@ CMD.feed = function(c)
       if d and cfg.fuelItems[d.name] then
         turtle.select(i)
         local n = math.min(d.count, (c.count or 16) - given)
-        if turtle.drop(n) then given = given + n end
+        if drop(n) then given = given + n end
       end
     end
     turtle.select(1)
@@ -539,6 +545,49 @@ CMD.service = function(c)
   return true, ("birakilan %d, yakilan %d, yakit %s"):format(deposited, got, tostring(Nav.fuel()))
 end
 
+-- Konvoy: tum yolu al, kontrolcunun izin verdigi indekse (A.limitN) kadar durmadan yuru.
+-- Indeks 0 = c.start, 1..#path = yol hucreleri. Her adimda ilerleme bildirilir.
+local function waitLimit(i, id)
+  while not (A.limitFor == id and i <= (A.limitN or -1)) do
+    Nav.check()
+    if not Nav.yielding then Nav.pollYield() end
+    local t = os.startTimer(0.5)
+    while true do
+      local e, a = os.pullEvent()
+      if e == "hm_limit" or e == "hm_wake" or (e == "timer" and a == t) then break end
+    end
+  end
+end
+
+CMD.follow = function(c)
+  if A.limitFor ~= c.id then A.limitFor, A.limitN = c.id, c.limit or -1 end
+  local path = c.path or {}
+  local function prog(i) send({ t = "prog", id = c.id, i = i, pos = Nav.pos }) end
+  local at = -1
+  if U.eq(Nav.pos, c.start) then at = 0
+  else
+    for k = #path, 1, -1 do if U.eq(path[k], Nav.pos) then at = k; break end end
+  end
+  if at < 0 then
+    waitLimit(0, c.id)
+    local ok, why = true, nil
+    if c.pre and #c.pre > 0 then ok, why = Nav.followPath(c.pre) end
+    if not U.eq(Nav.pos, c.start) then ok, why = Nav.goTo(c.start) end
+    if not U.eq(Nav.pos, c.start) then return false, why or "baslangica varilamadi" end
+    at = 0
+  end
+  prog(at)
+  local last = math.min(#path, c.last or #path)
+  for i = at + 1, last do
+    waitLimit(i, c.id)
+    local ok, why = Nav.stepTo(path[i])
+    if not ok then return false, why end
+    prog(i)
+  end
+  face(c.face)
+  return true
+end
+
 CMD.stop = function() return true end
 
 CMD.calibrate = function() return Nav.calibrate() end
@@ -606,6 +655,12 @@ local function receiver()
           if msg.swarm and msg.slot then
             os.setComputerLabel("hm-" .. msg.swarm .. "-" .. msg.slot)
           end
+        elseif msg.t == "limit" then
+          -- konvoy izni (komut henuz baslamamis olsa da saklanir)
+          if type(msg.id) == "number" and msg.id >= A.lastAccepted then
+            A.limitFor, A.limitN = msg.id, msg.n
+            os.queueEvent("hm_limit")
+          end
         elseif msg.t == "yield" then
           A.yieldReq = { avoid = msg.avoid, at = os.clock() }
           os.queueEvent("hm_wake")
@@ -614,6 +669,20 @@ local function receiver()
           Blocks.saveFile(LISTS_FILE, Blocks.export())
         elseif msg.t == "ping" then
           send(status())
+        elseif msg.t == "update" and type(msg.files) == "table" then
+          -- uzaktan guncelleme: sadece /hivemind/ altindaki dosyalar, sonra yeniden baslat
+          local n = 0
+          for path, content in pairs(msg.files) do
+            if type(path) == "string" and type(content) == "string"
+              and path:sub(1, 10) == "/hivemind/" and not path:find("%.%.") then
+              local f = fs.open(path, "w")
+              if f then f.write(content); f.close(); n = n + 1 end
+            end
+          end
+          send({ t = "updated", n = n })
+          print("Guncellendi (" .. n .. " dosya), yeniden baslatiliyor...")
+          os.sleep(0.5)
+          os.reboot()
         end
       end
     end

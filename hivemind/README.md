@@ -241,6 +241,8 @@ Metin/sayı gereken her yerde monitörde **dokunmatik klavye** açılır.
 | `AYAR` | Başlangıç (liderin konumu / elle x y z / temizle), yön, tüm sayısal ayarlar |
 | `ATA` | Slot slot turtle ata veya boşalt, `OTOMATIK DOLDUR` |
 | `SIL` | Onay sorarak birimi/sürüyü sil |
+| `SIFIRLA` | Onay sorarak rotayı sıfırla (sonraki START liderin konumundan baştan başlar) |
+| Üst bar `OTO` | Otomatik kazı: birim/sürü seç (karakola bağlı olmalı). Açıkken tüm tuşlar kilitli, sadece `OTO KAPAT` çalışır |
 | Harita | `Y-` `Y+` katman, `TAKIP`, `< ^ v >` kaydır, `ORTALA` |
 
 ### 3B ASCII görüntüleyici
@@ -287,6 +289,29 @@ Renkler: white orange magenta lightBlue yellow lime pink gray lightGray cyan pur
 
 Diğer komutlar: `list` (turtle'lar), `units` (sürü/grup/solo), `info <ad>`, `unassign <id>`,
 `del <ad>`, `log [n]`, `ores` (haritadaki kazılmamış cevherler), `save`, `exit`.
+
+```
+reset <ad>          -- rotayı sıfırla (ilerleme + başlangıç silinir, yön kalır)
+auto <ad>           -- otomatik kazıyı aç
+auto off            -- otomatik kazıyı kapat
+auto                -- otomatik kazı durumu
+update [id]         -- turtle kodunu uzaktan güncelle (/hivemind/agent_src/ içeriğini gönderir)
+```
+
+### Otomatik kazı
+
+Karakola bağlı bir solo, grup veya sürü seçilir. Kazı karakolun 5 blok altından başlar; her katta
+doğu, güney, batı, kuzey yönlerinde rota uzunluğu (`length`) kadar kazılır, her rotadan sonra karakola
+dönülüp hizmet alınır. 4 yön bitince bir kat aşağı inilir: solo/grup 3 blok, sürü
+(katman sayısı × `layerGap`) blok; sürüde en üst katman karakolun 5 blok altına denk gelir.
+Bedrock'a yaklaşınca kendiliğinden kapanır. Takılan rota 30 sn sonra yeniden denenir, 3 denemeden sonra
+atlanır. Açıkken paneldeki tuşlar ve terminaldeki `deploy/start/stop/reset/del` komutları kilitlidir.
+
+### Uzaktan güncelleme
+
+Kontrolcüde `/hivemind/agent_src/` klasörüne turtle dosyalarını (`agent.lua`, `lib/...`) koyun ve
+`update` yazın: dosyalar tüm çevrimiçi turtle'lara gönderilir, turtle'lar yazıp yeniden başlar.
+Sadece bu özelliği bilen (ajan sürüm ≥ 2) turtle'lar güncellenebilir; eskiler bir kez elle reboot edilmeli.
 
 ### Sürü ayarları
 

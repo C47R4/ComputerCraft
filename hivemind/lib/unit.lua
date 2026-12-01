@@ -17,6 +17,7 @@ local cfg = require("lib.config")
 local Map = require("lib.map")
 local Blocks = require("lib.blocks")
 local Outpost = require("lib.outpost")
+local AStar = require("lib.astar")
 
 local Unit = {}
 Unit.__index = Unit
@@ -203,6 +204,16 @@ function Unit:waitAll(ids, timeout, st)
   end
 end
 
+-- Cevrimici tum uyeler formasyondaki yerlerinde (en fazla 1 blok sapma) mi?
+function Unit:inFormation()
+  if not self.origin then return false end
+  for _, slot in ipairs(self:slotList()) do
+    local m = self:member(slot)
+    if U.online(m) and m.pos and U.manhattan(m.pos, self:slotPos(slot)) > 1 then return false end
+  end
+  return true
+end
+
 function Unit:onlineCount()
   local n, total = 0, 0
   for _, s in ipairs(self:slotList()) do
@@ -291,51 +302,8 @@ end
 
 local TRAIN_PRIORITY = { leader = 0, M = 1, S1 = 2, S2 = 3, L1 = 4, R1 = 5, L2 = 6, R2 = 7, L3 = 8, R3 = 9 }
 
--- opts.order: eksen sirasi; opts.approach: hedefe bu yonde (U.DIRS) duz bir son bolumle yaklas
-function Unit:convoy(dest, st, opts)
-  opts = opts or {}
-  local leader = self:member("leader")
-  if not (U.online(leader) and leader.pos) then return false, "lider cevrimici degil" end
-  local P0 = U.copyPos(leader.pos)
-  local order = opts.order or ((dest.y < P0.y) and "yxz" or "xzy")
-  local path
-  if opts.approach then
-    -- hedefe arkadan, duz bir hatla yaklas (trendekiler liderin arkasinda kalsin);
-    -- yaklasma noktasi 2 blok yanda, boylece yol son hatla cakismaz
-    local h = U.DIRS[opts.approach]
-    local rx, rz = -h.z, h.x
-    local back = 14
-    local w2 = { x = dest.x - h.x * back, y = dest.y, z = dest.z - h.z * back }
-    local w1 = { x = w2.x + rx * 2, y = w2.y, z = w2.z + rz * 2 }
-    path = axisPath(P0, w1, order)
-    for _, c in ipairs(axisPath(w1, w2, "xzy")) do path[#path + 1] = c end
-    for _, c in ipairs(axisPath(w2, dest, "xzy")) do path[#path + 1] = c end
-  else
-    path = axisPath(P0, dest, order)
-  end
-  -- tekrar eden hucre varsa aradaki donguyu sil (her hucre yolda bir kez)
-  do
-    local clean, at = {}, { [U.key(P0)] = 0 }
-    for _, c in ipairs(path) do
-      local k = U.key(c)
-      if at[k] then
-        for j = #clean, at[k] + 1, -1 do at[U.key(clean[j])] = nil; clean[j] = nil end
-      else
-        clean[#clean + 1] = c
-        at[k] = #clean
-      end
-    end
-    path = clean
-  end
-  if #path == 0 then return true end
-  local train = {}
-  for _, slot in ipairs(self:slotList()) do
-    local m = self:member(slot)
-    if slot ~= "leader" and U.online(m) and m.pos then train[#train + 1] = slot end
-  end
-  -- loaderlar liderin hemen arkasinda (yuklu alani onden tasirlar, yerlerine ilk onlar gecer)
-  table.sort(train, function(a, b) return TRAIN_PRIORITY[a] < TRAIN_PRIORITY[b] end)
-  table.insert(train, 1, "leader")
+-- Eski (tur tabanli) konvoy: follow komutunu bilmeyen (ver<2) turtle varsa kullanilir.
+local function legacyConvoy(self, train, path, P0, dest, st)
   local n, B = #train, 4
   local idx = { leader = 0 }
   self:log(("Konvoy: %d turtle, %d blok -> %s"):format(n, #path, U.key(dest)))
@@ -421,6 +389,309 @@ function Unit:convoy(dest, st, opts)
   end
 end
 
+-- Konvoy takilirsa turtle'lari ASLA tek tek uzaga gondermeyiz (lider loaderin chunk'indan
+-- cikip donar). Bulunduklari yerden yeniden konvoy kurulur. Lider hedefe yakinsa (near)
+-- tek tek devam guvenlidir. Donus: true | false (yakin, tek tek devam edilebilir) | nil (iptal/vazgecildi)
+function Unit:convoySafe(dest, st, opts, near)
+  near = near or 24
+  for attempt = 1, 10 do
+    local ok, why = self:convoy(dest, st, opts)
+    if ok or ok == nil then return ok end
+    local L = self:member("leader")
+    if L and L.pos and U.manhattan(L.pos, dest) <= near then
+      self:log("Konvoy tamamlanamadi (" .. tostring(why) .. ") ama hedef yakin; tek tek devam")
+      return false
+    end
+    self:log(("Konvoy takildi (%s); grup bir arada, yeniden kuruluyor (%d/10)"):format(tostring(why), attempt))
+    if self.state ~= st then return nil end
+    os.sleep(3)
+    if self.state ~= st then return nil end
+  end
+  self:setState("paused", "Konvoy 10 kez takildi; turtle'lar bir arada bekliyor (elle kontrol edin)")
+  return nil
+end
+
+-- opts.order: eksen sirasi; opts.approach: hedefe bu yonde (U.DIRS) duz bir son bolumle yaklas
+function Unit:convoy(dest, st, opts)
+  opts = opts or {}
+  local leader = self:member("leader")
+  if not (U.online(leader) and leader.pos) then return false, "lider cevrimici degil" end
+  local P0 = U.copyPos(leader.pos)
+  local order = opts.order or ((dest.y < P0.y) and "yxz" or "xzy")
+  local path
+  if opts.approach then
+    -- hedefe arkadan, duz bir hatla yaklas (trendekiler liderin arkasinda kalsin);
+    -- yaklasma noktasi 2 blok yanda, boylece yol son hatla cakismaz
+    local h = U.DIRS[opts.approach]
+    local rx, rz = -h.z, h.x
+    local back = 14
+    local w2 = { x = dest.x - h.x * back, y = dest.y, z = dest.z - h.z * back }
+    local w1 = { x = w2.x + rx * 2, y = w2.y, z = w2.z + rz * 2 }
+    path = axisPath(P0, w1, order)
+    for _, c in ipairs(axisPath(w1, w2, "xzy")) do path[#path + 1] = c end
+    for _, c in ipairs(axisPath(w2, dest, "xzy")) do path[#path + 1] = c end
+  else
+    path = axisPath(P0, dest, order)
+  end
+  -- tekrar eden hucre varsa aradaki donguyu sil (her hucre yolda bir kez)
+  do
+    local clean, at = {}, { [U.key(P0)] = 0 }
+    for _, c in ipairs(path) do
+      local k = U.key(c)
+      if at[k] then
+        for j = #clean, at[k] + 1, -1 do at[U.key(clean[j])] = nil; clean[j] = nil end
+      else
+        clean[#clean + 1] = c
+        at[k] = #clean
+      end
+    end
+    path = clean
+  end
+  -- Yol formasyonun icinden geciyorsa (ornegin geri donuste once M/S1/S2'nin ustunden) lider
+  -- onlara takilir, onlar da lideri bekler: kilitlenme. Yolun turtle'lara yakin ilk kismini
+  -- turtle'larin etrafindan dolasan bir A* yoluyla degistir.
+  do
+    local others = {}
+    for _, m in pairs(self.ctl.members) do
+      if m ~= leader and m.pos and U.online(m) then others[#others + 1] = m.pos end
+    end
+    local k = 0
+    for i = 1, math.min(#path, 16) do
+      for _, p in ipairs(others) do
+        if U.manhattan(p, path[i]) <= 1 then k = i; break end
+      end
+    end
+    if k > 0 and k < #path then
+      local wp = path[k + 1]
+      local pre, reached = self:digPath(leader, wp)
+      if reached then
+        local np = {}
+        for _, c in ipairs(pre) do np[#np + 1] = c end
+        for i = k + 2, #path do np[#np + 1] = path[i] end
+        -- birlestirme dongu yaratmis olabilir: tekrar temizle
+        local clean, at = {}, { [U.key(P0)] = 0 }
+        for _, c in ipairs(np) do
+          local ck = U.key(c)
+          if at[ck] then
+            for j = #clean, at[ck] + 1, -1 do at[U.key(clean[j])] = nil; clean[j] = nil end
+          else
+            clean[#clean + 1] = c
+            at[ck] = #clean
+          end
+        end
+        path = clean
+      end
+    end
+  end
+  if #path == 0 then return true end
+  local train = {}
+  for _, slot in ipairs(self:slotList()) do
+    local m = self:member(slot)
+    if slot ~= "leader" and U.online(m) and m.pos then train[#train + 1] = slot end
+  end
+  -- loaderlar liderin hemen arkasinda (yuklu alani onden tasirlar, yerlerine ilk onlar gecer)
+  table.sort(train, function(a, b) return TRAIN_PRIORITY[a] < TRAIN_PRIORITY[b] end)
+  table.insert(train, 1, "leader")
+  -- eski ajan calistiran turtle varsa (uzaktan guncellenmemis) eski usule don
+  for _, slot in ipairs(train) do
+    if (self:member(slot).ver or 1) < 2 then
+      self:log(slot .. " eski ajan (guncelleyin: 'update'); eski konvoy kullaniliyor")
+      return legacyConvoy(self, train, path, P0, dest, st)
+    end
+  end
+  -- Surekli konvoy: her turtle tum yolu bir kerede alir ("follow") ve kontrolcunun
+  -- gonderdigi "limit" indeksine kadar durmadan yurur. Arkadaki, ondekinin GAP blok
+  -- gerisine kadar gelebilir; ondeki, arkadakinden GAP+SLACK bloktan fazla acilamaz.
+  -- Boylece biri durursa hem arkasi hem onu bekler (kimse loaderlarin chunk'indan kopmaz).
+  local GAP = (cfg.convoyGap or 2) + 1        -- yol indeksi farki (bos blok + 1)
+  local SLACK = cfg.convoySlack or 2
+  local endI, ids = {}, {}
+  for i, slot in ipairs(train) do endI[slot] = #path - (i - 1) end
+  self:log(("Konvoy: %d turtle, %d blok -> %s (aralik %d)"):format(#train, #path, U.key(dest), GAP - 1))
+
+  local function idxOf(slot)
+    local m = self:member(slot)
+    if m and ids[slot] and m.progId == ids[slot] then return m.progI or -1 end
+    return -1
+  end
+  local function active()
+    local r = {}
+    for _, slot in ipairs(train) do
+      if ids[slot] and U.online(self:member(slot)) then r[#r + 1] = slot end
+    end
+    return r
+  end
+  local function stopAll()
+    for slot, id in pairs(ids) do
+      local m = self:member(slot)
+      if m and (m.lastDone or 0) < id then self.ctl.command(m, "stop") end
+    end
+  end
+
+  for _, slot in ipairs(train) do
+    local m = self:member(slot)
+    if endI[slot] >= 0 and U.online(m) and m.pos then
+      local params = { start = P0, path = path, last = endI[slot], limit = -1 }
+      if not U.eq(m.pos, P0) then
+        -- yola katilis: diger turtle'larin icinden degil etrafindan (miner gerekirse kazar)
+        local pre, reached
+        if IS_LOADER[slot] then pre, reached = self:path(m, P0, 8000, true)
+        else pre, reached = self:digPath(m, P0, nil, 4000, true) end
+        if reached then params.pre = pre end
+      end
+      ids[slot] = self.ctl.command(m, "follow", params)
+    end
+  end
+
+  local sent, sentAt = {}, {}
+  local lastSum, lastMove = nil, U.now()
+  while true do
+    if self.state ~= st then stopAll(); return nil, "iptal" end
+    local act = active()
+    if #act == 0 then return false, "konvoyda cevrimici turtle yok" end
+    local all, sum = true, 0
+    for _, slot in ipairs(act) do
+      local m = self:member(slot)
+      if (m.lastDone or 0) >= ids[slot] then
+        if m.lastDone == ids[slot] and m.lastOk == false then
+          stopAll()
+          return false, slot .. ": " .. tostring(m.lastWhy)
+        end
+      else
+        all = false
+      end
+      sum = sum + idxOf(slot)
+    end
+    if all then return true end
+    if sum ~= lastSum then lastSum, lastMove = sum, U.now()
+    elseif U.now() - lastMove > 90 then stopAll(); return false, "konvoy ilerleyemiyor" end
+
+    -- en ondeki yerine vardiysa arkadakiler sikisarak dizilir
+    local headDone = idxOf(act[1]) >= endI[act[1]]
+    local back = headDone and 1 or GAP
+    for k, slot in ipairs(act) do
+      local l = endI[slot]
+      if k > 1 then l = math.min(l, idxOf(act[k - 1]) - back) end
+      if k < #act then l = math.min(l, idxOf(act[k + 1]) + GAP + SLACK) end
+      if sent[slot] ~= l or U.now() - (sentAt[slot] or 0) > 3 then
+        sent[slot], sentAt[slot] = l, U.now()
+        self.ctl.send(self:member(slot).id, { t = "limit", id = ids[slot], n = l })
+      end
+    end
+    os.sleep(0.2)
+  end
+end
+
+---------------------------------------------------------------- paralel yerlesim
+-- Turtle'lari ayni anda yerlerine gotur. Her turda bekleyen her turtle icin A* ile yol
+-- aranir: diger turtle'larin durdugu hucrelerden ve hareket halindekilerin rezerve ettigi
+-- yollardan kacinilir; cakismayan yollar ayni anda yurutulur (yol verme gerekmez).
+-- Miner'lar gerekirse kazar ama bilinen bos hucreleri (tunelleri) tercih eder; loaderlar
+-- sadece bilinen bos hucrelerden gider (yol yoksa lider/kollar actikca tekrar denenir).
+-- plan: { {slot=, targets={pos,...}, face=, side=}, ... } (oncelik sirasina gore)
+-- Donus: true | false, sebep (kalanlar icin eski yontem kullanilir) | nil (iptal)
+local function protectedName(n)
+  for _, pat in ipairs(cfg.protectedPatterns or {}) do if n:find(pat) then return true end end
+  return false
+end
+
+-- Diger turtle'lari (ve res'teki rezerve hucreleri) asarak yol bul. Miner kazabilir ama
+-- bilinen bos hucreleri tercih eder; loader sadece bilinen bos hucrelerden gider.
+-- Donus: path, ulasildi_mi
+-- allowTarget: hedef hucre su an baska bir turtle'in olsa da (o gidecek) yol hedefe ulasabilir
+function Unit:digPath(m, target, res, maxNodes, allowTarget)
+  local occ = {}
+  for _, o in pairs(self.ctl.members) do
+    if o ~= m and o.pos and U.online(o) then occ[U.key(o.pos)] = true end
+  end
+  if allowTarget then occ[U.key(target)] = nil end
+  local miner = m.kind ~= "loader"
+  local function pass(x, y, z)
+    local key = x .. "," .. y .. "," .. z
+    if occ[key] or (res and res[key]) then return false end
+    if Map.passable(x, y, z) then return true end
+    if not miner then return false end
+    local n = Map.get(x, y, z)
+    return not (n and protectedName(n))
+  end
+  local cost = miner and function(x, y, z) return Map.passable(x, y, z) and 1 or 3 end or nil
+  return AStar.find(m.pos, target, pass, maxNodes or 4000, cost)
+end
+
+function Unit:placeAll(plan, st, timeout)
+  local deadline = U.now() + (timeout or 600)
+  local moving, stage, fails = {}, {}, {}
+  local idleSince = U.now()
+  while true do
+    if self.state ~= st then return nil end
+    -- biten hareketler
+    for slot, mv in pairs(moving) do
+      local m = self:member(slot)
+      if not U.online(m) then moving[slot] = nil
+      elseif (m.lastDone or 0) >= mv.id then
+        moving[slot] = nil
+        if m.lastOk == false then fails[slot] = (fails[slot] or 0) + 1 end
+      end
+    end
+    -- bekleyenler
+    local pending, anyMoving = {}, next(moving) ~= nil
+    for _, p in ipairs(plan) do
+      local m = self:member(p.slot)
+      if U.online(m) and m.pos and (fails[p.slot] or 0) < 3 then
+        local k = stage[p.slot]
+        -- zaten son hedefindeyse ara noktalari (ornegin liderin S2'si) atla
+        if not k then k = U.eq(m.pos, p.targets[#p.targets]) and #p.targets + 1 or 1 end
+        if not moving[p.slot] then
+          while p.targets[k] and U.eq(m.pos, p.targets[k]) do k = k + 1 end
+        end
+        stage[p.slot] = k
+        if p.targets[k] then pending[#pending + 1] = p end
+      end
+    end
+    if #pending == 0 and not anyMoving then
+      for slot, n in pairs(fails) do
+        if n >= 3 then return false, slot .. " yerine gidemedi (" .. tostring(self:member(slot).lastWhy) .. ")" end
+      end
+      return true
+    end
+    if U.now() > deadline then return false, "zaman asimi" end
+
+    -- hareket halindekilerin rezerve ettigi hucreler (duranlardan digPath kacinir)
+    local res = {}
+    for _, mv in pairs(moving) do for k in pairs(mv.cells) do res[k] = true end end
+
+    local started = false
+    for _, p in ipairs(pending) do
+      if not moving[p.slot] then
+        local m = self:member(p.slot)
+        local k = stage[p.slot]
+        local tgt = p.targets[k]
+        local path, reached = self:digPath(m, tgt, res)
+        if reached then
+          local cells = { [U.key(m.pos)] = true }
+          for _, c in ipairs(path) do
+            local ck = U.key(c)
+            cells[ck] = true
+            res[ck] = true
+          end
+          local last = (k == #p.targets)
+          local id = self.ctl.command(m, "goto", { pos = tgt, path = path,
+            face = last and p.face or nil, side = last and p.side or nil })
+          moving[p.slot] = { id = id, cells = cells }
+          started = true
+        end
+      end
+    end
+    if started or anyMoving then idleSince = U.now()
+    elseif U.now() - idleSince > 20 then
+      local names = {}
+      for _, p in ipairs(pending) do names[#names + 1] = p.slot end
+      return false, "yol bulunamadi: " .. table.concat(names, ",")
+    end
+    os.sleep(0.3)
+  end
+end
+
 function Unit:deploy()
   local st = "deploying"
   local leader = self:member("leader")
@@ -447,14 +718,35 @@ function Unit:deploy()
 
   -- 0) Uzaksa (ornegin karakoldan) once konvoyla formasyonun arkasina gel
   if self.kind ~= "solo" and U.manhattan(leader.pos, self:slotPos("leader")) > 24 then
-    local okc, whyc = self:convoy(self:worldPos(self.s - 9, self.d), st, { approach = self.heading })
+    local okc = self:convoySafe(self:worldPos(self.s - 9, self.d), st, { approach = self.heading })
     if okc == nil then return end
-    if not okc then self:log("Konvoy tamamlanamadi: " .. tostring(whyc) .. "; tek tek yerlesiliyor") end
   end
 
-  -- 1) Lider loader seridini (S2..M) kazip baslangica gecer (solo dogrudan baslangica)
+  -- 1) Paralel yerlesim: lider loader seridini (S2 -> baslangic) kazarken kollar ayni anda
+  --    kendi yerlerine gider; loaderlar yollari acildikca yerlesir.
+  local plan = {}
+  if self.kind == "solo" then
+    plan[1] = { slot = "leader", targets = { self:slotPos("leader") }, face = self.heading }
+  else
+    plan[1] = { slot = "leader", targets = { self:slotPos("S2"), self:slotPos("leader") }, face = self.heading }
+    for _, s in ipairs(Unit.WINGS) do
+      plan[#plan + 1] = { slot = s, targets = { self:slotPos(s) }, face = self.heading, side = self:sideScan(s) }
+    end
+    for _, s in ipairs(Unit.LOADERS) do
+      plan[#plan + 1] = { slot = s, targets = { self:slotPos(s) }, face = self.heading }
+    end
+  end
+  local okp, whyp = self:placeAll(plan, st, 600)
+  if okp == nil then return end
+  if okp then
+    self:log("Paralel yerlesim tamam")
+  else
+    self:log("Paralel yerlesim tamamlanamadi: " .. tostring(whyp) .. "; kalanlar tek tek")
+  end
+
+  -- 2) Kalanlar icin eski (sirali) yontem; yerinde olanlar icin bir sey yapmaz
   local id
-  if self.kind ~= "solo" then
+  if self.kind ~= "solo" and not U.eq(leader.pos, self:slotPos("leader")) then
     id = self:issue("leader", "goto", { pos = self:slotPos("S2") })
     if not self:waitAll({ leader = id }, 900, st) or leader.lastOk == false then return fail("lider S2 noktasina gidemedi") end
   end
@@ -560,7 +852,10 @@ function Unit:startOp(wing, o)
       end
     end
   end
-  local id = self:issue(wing, "vein", { ore = o.pos, bounds = bounds, max = self.cfg.veinMax })
+  -- cevhere formasyondaki turtle'larin icinden degil, etraflarindan git
+  local wm = self:member(wing)
+  local vpath, vok = self:digPath(wm, o.pos)
+  local id = self:issue(wing, "vein", { ore = o.pos, bounds = bounds, max = self.cfg.veinMax, path = vok and vpath or nil })
   self.busy[wing] = true
   local op = { wing = wing, ore = o.pos, name = o.name, cmd = id, phase = "mining", helper = helper, hcmd = 0, started = U.now() }
   if helper then self.busy[helper] = true end
@@ -605,7 +900,10 @@ end
 function Unit:sendBack(op)
   local m = self:member(op.wing)
   op.phase = "return"
-  op.cmd = self.ctl.command(m, "goto", { pos = self:slotPos(op.wing), face = self.heading, side = self:sideScan(op.wing) })
+  local home = self:slotPos(op.wing)
+  local path, ok = nil, false
+  if m.pos then path, ok = self:digPath(m, home) end
+  op.cmd = self.ctl.command(m, "goto", { pos = home, path = ok and path or nil, face = self.heading, side = self:sideScan(op.wing) })
   if op.helper then
     local h = self:member(op.helper)
     if h and h.pos then
@@ -690,6 +988,73 @@ function Unit:feedLoaders()
   return false
 end
 
+-- Miner -> miner komur aktarimi: yakiti azalan ve elinde komuru olmayan bir miner'a,
+-- komuru fazla olan baska bir miner yanina gelip komur verir (ajan ver >= 3 gerekir).
+local DONOR_KEEP = 8   -- verenin kendine biraktigi en az komur
+
+function Unit:minerDonor(takerSlot)
+  local best, bc
+  for _, s in ipairs(Unit.MINERS) do
+    local g = self:member(s)
+    if s ~= takerSlot and U.online(g) and g.pos and not self.busy[s] and (g.ver or 1) >= 3
+      and (g.fuelItems or 0) >= DONOR_KEEP + 4 then
+      if not bc or g.fuelItems > bc then best, bc = s, g.fuelItems end
+    end
+  end
+  return best
+end
+
+function Unit:feedMiners()
+  if self.kind == "solo" or U.now() - self.lastFeed < 20 then return false end
+  for _, slot in ipairs(Unit.MINERS) do
+    local t = self:member(slot)
+    if U.online(t) and t.pos and not self.busy[slot] and (t.fuelItems or 0) == 0
+      and (t.fuel or 0) < (self.cfg.minerFeedMin or 1000) then
+      local ds = self:minerDonor(slot)
+      local D = ds and self:member(ds)
+      if D then
+        -- alicinin yanindaki bos (bilinen hava) hucrelerden verene en yakini
+        local occ = {}
+        for _, m in pairs(self.ctl.members) do if m.pos then occ[U.key(m.pos)] = true end end
+        local best, bd, bdir
+        local cands = {
+          { 1, 0, 0, 3 }, { -1, 0, 0, 1 }, { 0, 0, 1, 0 }, { 0, 0, -1, 2 }, { 0, 1, 0, "down" }, { 0, -1, 0, "up" },
+        }
+        for _, c in ipairs(cands) do
+          local p = { x = t.pos.x + c[1], y = t.pos.y + c[2], z = t.pos.z + c[3] }
+          if not occ[U.key(p)] and Map.passable(p.x, p.y, p.z) then
+            local d = U.manhattan(p, D.pos)
+            if not bd or d < bd then best, bd, bdir = p, d, c[4] end
+          end
+        end
+        self.lastFeed = U.now()
+        if best then
+          local path, reached = self.ctl.path(D.pos, best, 4000, D.id)
+          if reached then
+            local count = math.min(self.cfg.feedCount or 16, D.fuelItems - DONOR_KEEP)
+            self:log(ds .. " -> " .. slot .. " komur aktariyor (" .. count .. ")")
+            local home = U.copyPos(D.pos)
+            self.busy[ds] = true
+            local id = self:issue(ds, "goto", { pos = best, path = path })
+            local ok = self:waitAll({ [ds] = id }, 60) and U.eq(D.pos, best)
+            if ok then
+              id = self:issue(ds, "feed", { dir = bdir, count = count })
+              self:waitAll({ [ds] = id }, 30)
+            end
+            local back = self.ctl.path(D.pos, home, 4000, D.id)
+            id = self:issue(ds, "goto", { pos = home, path = back })
+            self:waitAll({ [ds] = id }, 60)
+            self.busy[ds] = nil
+            return true
+          end
+        end
+        self:log(slot .. " yakiti az ama " .. ds .. " yanina ulasamiyor")
+      end
+    end
+  end
+  return false
+end
+
 function Unit:recallReason()
   local home = math.abs(self.s) + math.abs(self.d) + 4
   for i, slot in ipairs(self:slotList()) do
@@ -703,8 +1068,8 @@ function Unit:recallReason()
           for ci, cs in ipairs(FEED_CHAIN) do
             if cs == slot then canFeed = self:feederFor(ci) ~= nil end
           end
-        elseif (m.fuelItems or 0) > 0 then
-          canFeed = true
+        elseif (m.fuelItems or 0) > 0 or self:minerDonor(slot) then
+          canFeed = true   -- kendi komuru var ya da baska bir miner verebilir
         end
         if not canFeed then return slot .. " yakiti az (" .. tostring(m.fuel) .. ")" end
       end
@@ -807,7 +1172,7 @@ function Unit:mineTick()
   self:dispatch()
   self:followHelpers()
 
-  if next(self.ops) == nil and self:feedLoaders() then return end
+  if next(self.ops) == nil and (self:feedLoaders() or self:feedMiners()) then return end
 
   local ns, nd = self.s, self.d
   if next(self.ops) then
@@ -933,9 +1298,8 @@ function Unit:returnToOutpost(o, st)
       -- yukari, en son yatay: ust uste katmanlardaki gruplarin yollari kesismez
       local a = (o.dir == 1 or o.dir == 3) and "x" or "z"
       local b = (a == "x") and "z" or "x"
-      local okc, whyc = self:convoy(near, st, { order = a .. "y" .. b })
+      local okc = self:convoySafe(near, st, { order = a .. "y" .. b })
       if okc == nil then return end
-      if not okc then self:log("Konvoy tamamlanamadi: " .. tostring(whyc) .. "; tek tek devam") end
     end
   end
   local leader = self:member("leader")
