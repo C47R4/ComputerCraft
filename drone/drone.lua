@@ -36,9 +36,15 @@ local DEFAULTS = {
   maxClimb = 4,     -- m/s
   kAlt = 0.8,       -- irtifa hatasi -> dikey hiz hedefi
   kpVz = 14, kiVz = 8, iMax = 200, -- dikey hiz -> RPM
-  kpAtt = 1, kdAtt = 1,            -- denge kazanci (hover 100 RPM icin, RPM / derece)
-  maxAtt = 15, attPerTilt = 0.6,   -- egilmeyen eksende govdeyi egerek hareket
+  kpAtt = 1, kdAtt = 1, kiAtt = 0.2, -- denge kazanci (hover 100 RPM icin, RPM / derece)
+  iAttMax = 60,     -- dengesiz yuk (kargo bir kenarda) icin kalici duzeltme siniri (RPM)
+  levelBody = true, -- govde hep duz kalir, sadece kanatlar egilir (kargo dokulmesin)
+  levelTol = 3, levelMax = 10,     -- govde bu kadar egilirse (derece) kanat egimi azaltilir / durur
+  maxAtt = 15, attPerTilt = 0.6,   -- levelBody=false ise: egilmeyen eksende govdeyi egerek hareket
   maxSpeed = 10, kVel = 3, maxTilt = 20, -- yatay hiz (m/s), pervane egimi siniri (derece)
+  accel = 3,        -- yatay hizlanma siniri (m/s^2): yumusak kalkis/durus
+  tiltRate = 15,    -- kanat egimi en fazla bu hizla degisir (derece/sn)
+  kffRate = 0.05, ffMax = 10, -- kanat egiminin govdeyi devirme etkisini ogrenme hizi / siniri
   maxYawRate = 45, kYaw = 0.4, yawSign = 1,
   maxTiltRPM = 24, tiltDeadband = 0.4,
   landSpeed = 1.5,
@@ -52,7 +58,7 @@ local function round(v) return v >= 0 and math.floor(v + 0.5) or -math.floor(-v 
 local function dot(a, b) return a[1] * b[1] + a[2] * b[2] + a[3] * b[3] end
 local function sign(v) return v < 0 and -1 or 1 end
 local function now() return os.epoch("utc") / 1000 end
-M.clamp, M.round = clamp, round
+M.clamp, M.round, M.DEFAULTS = clamp, round, DEFAULTS
 
 function M.vectors(front)
   local f = FRONT[front] or FRONT.north
@@ -92,7 +98,8 @@ function M.control(cfg, st, s, cmd, dt, L)
   local out = { rpm = {}, tilt = {} }
   if not st.armed then
     for _, c in ipairs(L) do out.rpm[c.key] = 0; out.tilt[c.key] = 0 end
-    st.iz, st.altHold, st.prevPitch = 0, nil, nil
+    st.iz, st.altHold, st.prevPitch, st.vfSp, st.vsSp, st.ip, st.ir = 0, nil, nil, 0, 0, 0, 0
+    st.tilt = {}
     return out
   end
   st.iz = st.iz or 0
@@ -122,29 +129,60 @@ function M.control(cfg, st, s, cmd, dt, L)
   local collective = cfg.hoverRPM + st.iz + cfg.kpVz * sc * ez
   st.vzSp = vzSp
 
+  -- duz govde: kanatlarin egilemedigi eksende hareket yok; A/D o zaman donus olur
+  local level = cfg.levelBody ~= false
+  local fwdCmd, sideCmd, yawCmd = cmd.fwd, cmd.side, cmd.yaw
+  if level and not L.tiltS then yawCmd, sideCmd = clamp(yawCmd + sideCmd, -1, 1), 0 end
+  if level and not L.tiltF then fwdCmd = 0 end
+
+  -- yatay hiz hedefi yumusakca degisir (ani hizlanma/fren yok)
+  local step = cfg.accel * dt
+  st.vfSp = (st.vfSp or 0) + clamp(fwdCmd * cfg.maxSpeed - (st.vfSp or 0), -step, step)
+  st.vsSp = (st.vsSp or 0) + clamp(sideCmd * cfg.maxSpeed - (st.vsSp or 0), -step, step)
+
   -- yatay: hiz sensoru varsa hiz kontrolu (birakinca yerinde durur), yoksa dogrudan egim
   local aF, aS
-  if s.vf then aF = cfg.kVel * (cmd.fwd * cfg.maxSpeed - s.vf) else aF = cmd.fwd * cfg.maxTilt end
-  if s.vs then aS = cfg.kVel * (cmd.side * cfg.maxSpeed - s.vs) else aS = cmd.side * cfg.maxTilt end
+  if s.vf then aF = cfg.kVel * (st.vfSp - s.vf) else aF = st.vfSp / cfg.maxSpeed * cfg.maxTilt end
+  if s.vs then aS = cfg.kVel * (st.vsSp - s.vs) else aS = st.vsSp / cfg.maxSpeed * cfg.maxTilt end
   aF, aS = clamp(aF, -cfg.maxTilt, cfg.maxTilt), clamp(aS, -cfg.maxTilt, cfg.maxTilt)
   local fwdTilt, sideTilt, pitchSp, rollSp = 0, 0, 0, 0
-  if L.tiltF then fwdTilt = aF else pitchSp = clamp(-aF * cfg.attPerTilt, -cfg.maxAtt, cfg.maxAtt) end
-  if L.tiltS then sideTilt = aS else rollSp = clamp(aS * cfg.attPerTilt, -cfg.maxAtt, cfg.maxAtt) end
-  local yawEff = clamp(cfg.kYaw * (cmd.yaw * cfg.maxYawRate - s.yawRate), -cfg.maxTilt, cfg.maxTilt)
+  if L.tiltF then fwdTilt = aF elseif not level then pitchSp = clamp(-aF * cfg.attPerTilt, -cfg.maxAtt, cfg.maxAtt) end
+  if L.tiltS then sideTilt = aS elseif not level then rollSp = clamp(aS * cfg.attPerTilt, -cfg.maxAtt, cfg.maxAtt) end
+  -- govde egilmeye baslarsa once duzelt: kanat egimini azalt
+  local lean = math.max(math.abs(s.pitch), math.abs(s.roll))
+  local auth = clamp(1 - (lean - cfg.levelTol) / math.max(cfg.levelMax - cfg.levelTol, 1), 0, 1)
+  fwdTilt, sideTilt = fwdTilt * auth, sideTilt * auth
+  st.auth = auth
+  local yawEff = clamp(cfg.kYaw * (yawCmd * cfg.maxYawRate - s.yawRate), -cfg.maxTilt, cfg.maxTilt)
 
   -- denge: on/arka ve sag/sol itki farki
-  local pitchOut = sc * (cfg.kpAtt * (pitchSp - s.pitch) - cfg.kdAtt * st.pitchRate)
-  local rollOut = sc * (cfg.kpAtt * (s.roll - rollSp) + cfg.kdAtt * st.rollRate)
+  -- integral: kargo bir kenara yigilsa ya da kanat itkisi govdeyi devirmeye calissa da duz kalir
+  local iLim = cfg.iAttMax * sc
+  st.ip = clamp((st.ip or 0) + cfg.kiAtt * sc * (pitchSp - s.pitch) * dt, -iLim, iLim)
+  st.ir = clamp((st.ir or 0) + cfg.kiAtt * sc * (s.roll - rollSp) * dt, -iLim, iLim)
+  -- kanat egimi govdeyi ne kadar deviriyor? ucarken ogrenilir, egimle birlikte onceden karsilanir
+  local fT, sT = st.tilt and st.tilt.__f or 0, st.tilt and st.tilt.__s or 0
+  if cfg.kffRate > 0 then
+    cfg.ffF = clamp((cfg.ffF or 0) + cfg.kffRate * (pitchSp - s.pitch) * fT / cfg.maxTilt * dt, -cfg.ffMax, cfg.ffMax)
+    cfg.ffS = clamp((cfg.ffS or 0) + cfg.kffRate * (s.roll - rollSp) * sT / cfg.maxTilt * dt, -cfg.ffMax, cfg.ffMax)
+  end
+  local pitchOut = st.ip + sc * ((cfg.ffF or 0) * fT + cfg.kpAtt * (pitchSp - s.pitch) - cfg.kdAtt * st.pitchRate)
+  local rollOut = st.ir + sc * ((cfg.ffS or 0) * sT + cfg.kpAtt * (s.roll - rollSp) + cfg.kdAtt * st.rollRate)
 
   for _, c in ipairs(L) do
     local t = 0
     if c.axis == "f" then t = fwdTilt - c.x * yawEff        -- sol ileri + sag geri = saga don
     elseif c.axis == "s" then t = sideTilt + c.y * yawEff end -- on saga + arka sola = saga don
     t = clamp(t, -cfg.maxTilt, cfg.maxTilt)
+    st.tilt = st.tilt or {}
+    local prevT = st.tilt[c.key] or 0
+    t = prevT + clamp(t - prevT, -cfg.tiltRate * dt, cfg.tiltRate * dt)
+    st.tilt[c.key] = t
     out.tilt[c.key] = t
     local lift = collective / math.max(math.cos(math.rad(t)), 0.5)
     out.rpm[c.key] = clamp(lift + pitchOut * c.y + rollOut * c.x, cfg.minRPM, cfg.maxRPM)
   end
+  st.tilt.__f, st.tilt.__s = fwdTilt, sideTilt
   out.collective = collective
   return out
 end
@@ -400,6 +438,8 @@ local function fly()
   local st = { armed = false, mode = "manuel", iz = 0 }
   local saved = loadTable(STATE_PATH)
   local msg = ""
+  if cfg.levelBody ~= false and not L.tiltS then msg = "Govde duz modu: A/D de doner" end
+  if cfg.levelBody ~= false and not L.tiltF then msg = "Govde duz modu: kanatlar ileri egilmiyor, W/S calismaz" end
   local function saveState()
     saveTable(STATE_PATH, { armed = st.armed, mode = st.mode })
     if not st.armed then saveTable(CFG_PATH, cfg) end -- ogrenilen hover RPM'i sakla
@@ -554,7 +594,7 @@ local function fly()
     end
     line("RPM  " .. table.concat(r, " "))
     line("Egim " .. table.concat(t, " "))
-    line(string.format("Hover %.0f  I %+.0f", cfg.hoverRPM, st.iz or 0))
+    line(string.format("Hover %.0f  I %+.0f  kanat %d%%", cfg.hoverRPM, st.iz or 0, round((st.auth or 1) * 100)))
     if s.nav then line(string.format("Hedef %.0fm yon %+.0f", s.nav.dist, s.nav.bearing)) end
     line("")
     line("T kalk/in  KK acil  G oto  Z/X vinc")

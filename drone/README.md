@@ -56,7 +56,7 @@ Hız motoru ana gövdedeyse pod gerekmez; kurulum onu doğrudan bulur.
 |---|---|
 | T | Kalkış (3 blok yükselip asılı kalır) / havadaysa iniş |
 | W / S | İleri / geri |
-| A / D | Sola / sağa kay |
+| A / D | Sola / sağa kay (kanatlar yana eğilmiyorsa: sola / sağa dön) |
 | Q / E | Sola / sağa dön |
 | Space / Shift | Yüksel / alçal (bırakınca o irtifada kalır) |
 | G | Otopilot (navigation table hedefine uçar, varınca iner) |
@@ -72,9 +72,15 @@ Uçarken Ctrl+T programı kapatmaz (önce inin). Bilgisayar uçarken yeniden ba�
   sağ/sol pervanelerin hız farkıyla düz tutulur.
 - **İrtifa:** altitude sensor ile dikey hız kontrolü. Havada asılı kalmak için gereken RPM'i
   (`hoverRPM`) uçarken öğrenir ve kaydeder; ağır kargo takınca kendini ayarlar.
-- **Hareket:** pervaneler eğilerek ileri itilir (gövde düz kalır). Pervanelerin eğilmediği eksende
-  (ör. sadece öne-arkaya eğiliyorsa yanlama) drone gövdesini hafifçe yatırarak gider.
-- **Dönüş:** sol pervaneler öne, sağ pervaneler arkaya eğilir (veya ön/arka sağa-sola).
+- **Gövde hep düz kalır** (`levelBody = true`): drone hiçbir zaman gövdesini yatırarak hareket etmez,
+  sadece kanatlar (swivel'lar) eğilir. Böylece içine konan kargo yerinden oynamaz.
+  - Kanatlar öne-arkaya eğiliyorsa: W/S ileri-geri, Q/E ve **A/D dönüş** (yana kayma yok; dönüp ileri gidin).
+  - Kanatların bir kısmı yana eğiliyorsa yana kayma da çalışır.
+  - Gövde yine de eğilmeye başlarsa (3°'den fazla) kanat eğimi otomatik azaltılır, 10°'de durur.
+  - Kanat eğiminin gövdeyi ne kadar devirdiğini ve kargonun bir kenarda olmasını uçarken öğrenip
+    önceden karşılar (`ffF`, `ffS` olarak kaydeder).
+  - Kalkış, duruş ve kanat eğimi yumuşak yapılır (`accel`, `tiltRate`).
+- **Dönüş:** sol kanatlar öne, sağ kanatlar arkaya eğilir.
 
 ## Ayar (`/drone.cfg`)
 
@@ -82,7 +88,10 @@ Kurulumdan sonra dosyadaki değerleri değiştirebilirsiniz:
 
 | Ayar | Varsayılan | Açıklama |
 |---|---|---|
-| `kpAtt`, `kdAtt` | 1, 1 | Denge. Sallanıyorsa ikisini de düşürün; yavaş toparlıyorsa `kpAtt` artırın |
+| `levelBody` | true | Gövde hep düz. `false` yaparsanız eğilemeyen yönde gövdeyi yatırarak gider |
+| `kpAtt`, `kdAtt`, `kiAtt` | 1, 1, 0.2 | Denge. Sallanıyorsa hepsini düşürün; yavaş toparlıyorsa `kpAtt` artırın |
+| `accel` | 3 | Yatay hızlanma sınırı (m/s²). Kargo için düşük tutun |
+| `tiltRate` | 15 | Kanatların eğilme hızı (derece/sn) |
 | `maxTilt` | 20 | Pervanelerin en fazla eğim açısı (derece) |
 | `maxSpeed` | 10 | Tam tuşta yatay hız (m/s) |
 | `maxClimb` | 4 | Tırmanma/alçalma hızı (m/s) |
