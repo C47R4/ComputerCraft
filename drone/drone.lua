@@ -295,7 +295,7 @@ M.wrap180, M.yawOf, M.qrot = wrap180, yawOf, qrot
 -- oldugu icin sirayla: CC: Sable (konum + yon), Astrocompass, GPS (irtifa sensoruyle dogrulanir).
 -- donus: {x,y,z} veya nil, on tarafin yon acisi (derece) veya nil, kaynak adi
 local function makeLocator(cfg, F, altS, nav)
-  local gpsBad = 0
+  local lastBad
   return function()
     local sl = rawget(_G, "sublevel")
     if type(sl) == "table" and sl.getLogicalPose then
@@ -316,19 +316,20 @@ local function makeLocator(cfg, F, altS, nav)
       if ok and type(a) == "table" then a, b, c = a.x or a[1], a.y or a[2], a.z or a[3] end
       if ok and type(a) == "number" then return { x = a, y = b, z = c }, hdg, "astrocompass" end
     end
-    if gpsBad < 3 and gps then
-      local x, y, z = gps.locate(0.5)
-      if x then
-        if altS and math.abs(y - altS.getHeight()) > 8 then
-          gpsBad = gpsBad + 1 -- gemi ici koordinat: GPS burada ise yaramiyor
-        else
-          gpsBad = 0
-          return { x = x, y = y, z = z }, hdg, "gps"
-        end
+    -- GPS: cevap yoksa "gps_yok"; yukseklik irtifa sensoruyle tutmuyorsa "gps_hatali".
+    -- Hicbir zaman kalici kapatilmaz: acilista sensor henuz hazir olmayabilir.
+    if gps then
+      local x, y, z = gps.locate(1)
+      if not x then return nil, hdg, "gps_yok" end
+      local ok, h = pcall(altS and altS.getHeight or function() return nil end)
+      if ok and type(h) == "number" and h ~= 0 and math.abs(y - h) > 8 then
+        lastBad = string.format("GPS y=%d, irtifa=%d", round(y), round(h))
+        return nil, hdg, "gps_hatali"
       end
+      return { x = x, y = y, z = z }, hdg, "gps"
     end
-    return nil, hdg, gpsBad >= 3 and "gps_hatali" or nil
-  end
+    return nil, hdg, "gps_yok"
+  end, function() return lastBad end
 end
 
 -- cagri / eve donus: hedefe ucus komutu (cmd.speed, cmd.yaw, st.altHold doldurur)
@@ -628,6 +629,7 @@ local function fly()
     end
   end
 
+  local locate, locBad = makeLocator(cfg, F, altS, nav)
   local s = {}
   local function readSensors()
     local g, w = gimbal.getGravity(), gimbal.getAngularRates()
@@ -686,7 +688,12 @@ local function fly()
         if type(arg) ~= "table" or type(arg.x) ~= "number" then msg = "Cagri: konum gelmedi"; return end
         g = { x = arg.x, y = arg.y, z = arg.z, kind = "call" }
       end
-      if not st.pos then msg = "Drone kendi konumunu bilmiyor (drone konum)"; return end
+      if not st.pos then
+        msg = ({ gps_yok = "Drone GPS cevabi alamiyor (modem/GPS menzili?)",
+          gps_hatali = "Drone'un GPS konumu tutmuyor: " .. tostring(locBad and locBad() or "") })[st.posSrc or ""]
+          or "Drone kendi konumunu bilmiyor (drone konum)"
+        return
+      end
       -- cagirana degil, biraz yanina in
       g.sx, g.sz = g.x, g.z
       if g.kind == "call" then
@@ -813,7 +820,7 @@ local function fly()
       line(string.format("Konum %d %d %d (%s) yon %s", round(st.pos.x), round(st.pos.y), round(st.pos.z),
         st.posSrc or "?", st.hdg and tostring(round(st.hdg)) or "?"))
     else
-      line("Konum yok" .. (st.posSrc == "gps_hatali" and " (GPS gemide calismiyor, README)" or ""))
+      line("Konum yok: " .. (({ gps_hatali = tostring(locBad()), gps_yok = "GPS cevap yok" })[st.posSrc or ""] or "?"))
     end
     line("")
     line("T kalk/in  KK acil  G oto  H eve don  Z/X vinc")
@@ -822,7 +829,6 @@ local function fly()
   end
 
   -- konum ve yon: ayri bir dongude (bazi kaynaklar bir tick bekletir)
-  local locate = makeLocator(cfg, F, altS, nav)
   local navBad = 0
   local function posLoop()
     local hist = {}
@@ -1025,7 +1031,7 @@ local function locateCmd(saveHome)
   local F = M.vectors(cfg.front)
   local altS = cfg.alt and peripheral.wrap(cfg.alt)
   local nav = cfg.nav and peripheral.wrap(cfg.nav)
-  local locate = makeLocator(cfg, F, altS, nav)
+  local locate, locBad = makeLocator(cfg, F, altS, nav)
   local p, hdg, src
   for _ = 1, 4 do
     p, hdg, src = locate()
@@ -1036,7 +1042,10 @@ local function locateCmd(saveHome)
   if not p then
     print("Konum alinamadi.")
     if src == "gps_hatali" then
-      print("GPS gemideki bilgisayara plot koordinati veriyor.")
+      print("GPS yanlis yer veriyor: " .. tostring(locBad()))
+    elseif src == "gps_yok" then
+      print("GPS cevap vermiyor: modem acik mi, GPS")
+      print("bilgisayarlari calisiyor/menzilde mi?")
     end
     print("Cozum: 'CC: Sable' modunu kurun (onerilen)")
     print("veya Astrocompass modu.")
