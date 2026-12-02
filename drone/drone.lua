@@ -51,7 +51,7 @@ local DEFAULTS = {
   maxAtt = 15, attPerTilt = 0.6,   -- levelBody=false ise: egilmeyen eksende govdeyi egerek hareket
   maxSpeed = 10, kVel = 3, maxTilt = 20, -- yatay hiz (m/s), pervane egimi siniri (derece)
   accel = 3,        -- yatay hizlanma siniri (m/s^2): yumusak kalkis/durus
-  tiltRate = 15,    -- kanat egimi en fazla bu hizla degisir (derece/sn)
+  tiltRate = 8,     -- kanat egimi en fazla bu hizla degisir (derece/sn); hizli egim govdeyi sallar
   kffRate = 0.2, ffMax = 10, -- kanat egiminin govdeyi devirme etkisini ogrenme hizi / siniri
   maxYawRate = 45, kYaw = 0.4, yawSign = 1,
   maxTiltRPM = 24, tiltDeadband = 0.4,
@@ -66,9 +66,9 @@ local DEFAULTS = {
   travelClimb = 5,      -- yolculukta tirmanma hizi (m/s)
   callOffset = 5,       -- cagirana bu kadar blok uzaga iner (ustune degil)
   descendDist = 15,     -- hedefe bu kadar kala alcalmaya baslar
-  travelBrake = 5,      -- yolculukta fren (m/s^2): durabilecegi en son anda yavaslar
+  travelBrake = 2.5,    -- yolculukta fren (m/s^2): durabilecegi en son anda yavaslar
   travelDescent = 3,    -- hedefin ustunde alcalma hizi (m/s), son 6 blok yavas
-  arriveDist = 3,       -- hedefe bu kadar yaklasinca varmis sayilir
+  arriveDist = 6,       -- hedefe bu kadar yaklasinca varmis sayilir
   useNavHeading = true, -- yon icin navigation table getHeading kullan
   winchRPM = 32,
 }
@@ -271,7 +271,7 @@ local function saveTable(path, t)
 end
 -- Ayar surumu: varsayilanlar degisince eski kayitli ayarlar yenileriyle degistirilir
 -- (ogrenilen hover RPM korunur)
-local TUNE_VERSION = 3
+local TUNE_VERSION = 4
 local function loadCfg()
   local cfg = loadTable(CFG_PATH) or {}
   if next(cfg) ~= nil and (cfg.tuneVersion or 1) < TUNE_VERSION then
@@ -379,10 +379,12 @@ function M.travel(cfg, st, s, cmd, tnow)
   local dx, dz = g.sx - p.x, g.sz - p.z
   local dist = math.sqrt(dx * dx + dz * dz)
   st.goalDist = dist
-  if dist <= cfg.arriveDist then
+  -- hedefin ustunden gectiyse (hedef arkada kaldi) geri donmeye ugrasma: oldugu yere in
+  local behind = st.hdg and math.abs(wrap180(yawOf({ dx, 0, dz }) - st.hdg)) > 100
+  if dist <= cfg.arriveDist or (dist < 25 and behind and (s.vf or 0) > -1) then
     st.goal = nil
     st.mode, st.landT, st.landStill = "land", 0, 0
-    st.landFastTo = g.y + 6 -- buraya kadar hizli, sonra yavas inis
+    st.landFastTo = g.y + 4 -- buraya kadar hizli, sonra yavas inis
     return "Varildi, iniliyor", true
   end
   local msg
@@ -409,10 +411,12 @@ function M.travel(cfg, st, s, cmd, tnow)
     return "Yon belirleniyor (ileri gidiliyor)", false
   end
   local err = wrap180(yawOf({ dx, 0, dz }) - st.hdg)
-  cmd.yaw = clamp(-err / 50, -1, 1) -- saga donus aciyi kucultur
+  -- saga donus aciyi kucultur; hedefe cok yakinken aci hizla degisir, sakin don
+  cmd.yaw = clamp(-err / 50, -1, 1) * clamp(dist / 20, 0.3, 1)
   if not cmd.speed then
     -- son ana kadar tam hiz; durabilecegi en son mesafede fren
     local vmax = math.min(cfg.cruiseSpeed, math.sqrt(2 * cfg.travelBrake * 0.8 * math.max(dist - cfg.arriveDist, 0)))
+    vmax = math.min(vmax, math.max(2, dist * 0.35)) -- son metrelerde yavas yaklas
     local align = math.cos(math.rad(math.min(math.abs(err), 90)))
     cmd.speed = math.abs(err) < 45 and vmax * align * align or 0
     msg = string.format("%s: %d blok", g.kind == "home" and "Eve" or "Cagirana", round(dist))
