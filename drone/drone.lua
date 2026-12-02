@@ -45,12 +45,14 @@ local DEFAULTS = {
   minLift = 0.6,    -- havadayken toplam itki hover'in bu oranindan asla dusmez (motor kapanmaz)
   propFloor = 0.35, -- tek pervane hover'in bu oranindan asagi inmez
   liftRate = 40,    -- kalkista pervanelerin hizlanma hizi (RPM/sn, hover 100 icin)
-  kpAtt = 0.5, kdAtt = 1, kiAtt = 0.4, -- denge kazanci (hover 100 RPM icin, RPM / derece)
+  kpAtt = 0.5, kdAtt = 2, kiAtt = 0.2, -- denge kazanci (hover 100 RPM icin, RPM / derece)
   iAttMax = 60,     -- dengesiz yuk (kargo bir kenarda) icin kalici duzeltme siniri (RPM)
+  trimP = 0, trimR = 0, -- agirlik dengesizligi icin ogrenilen on/arka, sag/sol RPM farki (hover 100 icin)
   levelBody = true, -- govde hep duz kalir, sadece kanatlar egilir (kargo dokulmesin)
   levelTol = 3, levelMax = 10,     -- govde bu kadar egilirse (derece) kanat egimi azaltilir / durur
   maxAtt = 15, attPerTilt = 0.6,   -- levelBody=false ise: egilmeyen eksende govdeyi egerek hareket
   maxSpeed = 10, kVel = 3, maxTilt = 20, -- yatay hiz (m/s), pervane egimi siniri (derece)
+  dragK = 0,        -- hizi korumak icin gereken kanat egimi (derece / m/s); ucarken ogrenilir
   accel = 3,        -- yatay hizlanma siniri (m/s^2): yumusak kalkis/durus
   tiltRate = 8,     -- kanatlar birlikte (ileri/geri) en fazla bu hizla egilir (derece/sn)
   yawTiltRate = 30, -- donus icin ters egilme hizi (derece/sn)
@@ -60,7 +62,7 @@ local DEFAULTS = {
   landSpeed = 0.8,
   cruiseHeight = 20, autoArrive = 4, autoLand = true, -- nav table otopilotu
   -- cagirma / eve donus (uzak yol)
-  cruiseSpeed = 30,     -- en yuksek seyir hizi (m/s)
+  cruiseSpeed = 40,     -- en yuksek seyir hizi (m/s)
   cruiseTilt = 35,      -- seyirde kanatlarin en fazla egimi (derece)
   travelHeight = 40,    -- baslangic ve hedefin yuksek olanindan bu kadar yukarida ucar
   travelAltMin = -1000, -- seyir irtifasi en az bu olsun (dagliksa ornek 150)
@@ -117,26 +119,54 @@ function M.layout(cfg)
 end
 
 -- ---------------------------------------------------------------- kontrol
+-- Gimbal'in acisal hiz olcumu (gyro) burun/yatis hizini gecikmesiz verir; aciyi iki kare
+-- arasinda farklayip suzmek ~0.15 sn gecikir ve sonumlemeyi zayiflatir. Ama gyro'nun
+-- ekseni/isareti/birimi bilinmiyor: ucarken aci farkiyla karsilastirilir, tutarsa (yuksek
+-- korelasyon) olcegiyle birlikte kullanilir, tutmazsa eski yontem.
+function M.gyroCheck(st, ax, fd, g, dt)
+  st.gyro = st.gyro or {}
+  local G = st.gyro[ax] or { xy = 0, xx = 0, yy = 0, ok = false, k = 1 }
+  st.gyro[ax] = G
+  local a = clamp(dt / 3, 0, 1)
+  G.xy = G.xy + a * (fd * g - G.xy)
+  G.xx = G.xx + a * (g * g - G.xx)
+  G.yy = G.yy + a * (fd * fd - G.yy)
+  if G.yy > 1 and G.xx > 1e-9 then -- yeterince hareket var (~1 derece/sn)
+    local corr = G.xy / math.sqrt(G.xx * G.yy)
+    G.k = G.xy / G.xx
+    if math.abs(corr) > 0.9 then G.ok = true elseif math.abs(corr) < 0.7 then G.ok = false end
+  end
+  return G
+end
+
 -- s: sensor verisi, cmd: {fwd, side, up, yaw} (-1..1), st: kalici durum
 -- donus: out.rpm[k] (itki RPM, isaretsiz), out.tilt[k] (derece; + = ileri/saga iter)
 function M.control(cfg, st, s, cmd, dt, L)
   local out = { rpm = {}, tilt = {} }
   if not st.armed then
     for _, c in ipairs(L) do out.rpm[c.key] = 0; out.tilt[c.key] = 0 end
-    st.iz, st.altHold, st.prevPitch, st.vfSp, st.vsSp, st.ip, st.ir = 0, nil, nil, 0, 0, 0, 0
+    st.iz, st.altHold, st.prevPitch, st.vfSp, st.vsSp, st.ip, st.ir = 0, nil, nil, 0, 0, nil, nil
     st.vzSp, st.coll, st.spinUp, st.groundAlt, st.takeoff = 0, 0, true, nil, true
     st.landFastTo = nil
     st.tilt, st.tc = {}, nil
     return out
   end
   st.iz = st.iz or 0
-  st.pitchRate, st.rollRate = st.pitchRate or 0, st.rollRate or 0
+  st.fdP, st.fdR = st.fdP or 0, st.fdR or 0
   if st.prevPitch and dt > 0 then
+    local fdP, fdR = (s.pitch - st.prevPitch) / dt, (s.roll - st.prevRoll) / dt
     local a = clamp(dt / 0.15, 0, 1)
-    st.pitchRate = st.pitchRate + a * ((s.pitch - st.prevPitch) / dt - st.pitchRate)
-    st.rollRate = st.rollRate + a * ((s.roll - st.prevRoll) / dt - st.rollRate)
+    st.fdP = st.fdP + a * (fdP - st.fdP)
+    st.fdR = st.fdR + a * (fdR - st.fdR)
+    -- gyro'yu ayni aralikla karsilastir (iki olcumun ortalamasi)
+    if s.gp and st.prevGp then M.gyroCheck(st, "p", fdP, (s.gp + st.prevGp) / 2, dt) end
+    if s.gr and st.prevGr then M.gyroCheck(st, "r", fdR, (s.gr + st.prevGr) / 2, dt) end
   end
-  st.prevPitch, st.prevRoll = s.pitch, s.roll
+  st.prevPitch, st.prevRoll, st.prevGp, st.prevGr = s.pitch, s.roll, s.gp, s.gr
+  local gp, gr = st.gyro and st.gyro.p, st.gyro and st.gyro.r
+  st.pitchRate = (gp and gp.ok and s.gp) and s.gp * gp.k or st.fdP
+  st.rollRate = (gr and gr.ok and s.gr) and s.gr * gr.k or st.fdR
+  st.gyroUsed = (gp and gp.ok or false) or (gr and gr.ok or false)
 
   -- dikey: irtifa tut / tirman / in
   local vzTarget
@@ -218,6 +248,16 @@ function M.control(cfg, st, s, cmd, dt, L)
   local aF, aS
   if s.vf then aF = cfg.kVel * (st.vfSp - s.vf) else aF = st.vfSp / cfg.maxSpeed * cfg.maxTilt end
   if s.vs then aS = cfg.kVel * (st.vsSp - s.vs) else aS = st.vsSp / cfg.maxSpeed * cfg.maxTilt end
+  -- Surukleme telafisi: sadece hiz farkina gore egilen kanat, hedef hiza hic ulasamaz
+  -- (fark kuculdukce egim azalir; ornek: 30 hedefte 26'da takiliyordu). Hedef hiz icin
+  -- gereken egim (dragK x hiz) ucarken ogrenilir ve dogrudan eklenir.
+  if s.vf then
+    local v = st.vfSp
+    if math.abs(v) > 3 and math.abs(v - vf0) < 0.3 * dt and (st.auth or 1) > 0.99 and math.abs(aF) < maxT then
+      cfg.dragK = clamp((cfg.dragK or 0) + cfg.kVel * (v - s.vf) / v * dt / 5, 0, 2)
+    end
+    aF = aF + (cfg.dragK or 0) * v
+  end
   aF, aS = clamp(aF, -maxT, maxT), clamp(aS, -cfg.maxTilt, cfg.maxTilt)
   local fwdTilt, sideTilt, pitchSp, rollSp = 0, 0, 0, 0
   if L.tiltF then fwdTilt = aF elseif not level then pitchSp = clamp(-aF * cfg.attPerTilt, -cfg.maxAtt, cfg.maxAtt) end
@@ -242,6 +282,8 @@ function M.control(cfg, st, s, cmd, dt, L)
   -- denge: on/arka ve sag/sol itki farki
   -- integral: kargo bir kenara yigilsa ya da kanat itkisi govdeyi devirmeye calissa da duz kalir
   local iLim = cfg.iAttMax * sc
+  -- agirlik dengesizligi: integral her kalkista sifirdan degil, ogrenilmis degerden baslar
+  if st.ip == nil then st.ip, st.ir = (cfg.trimP or 0) * sc, (cfg.trimR or 0) * sc end
   st.ip = clamp((st.ip or 0) + cfg.kiAtt * sc * (pitchSp - s.pitch) * dt, -iLim, iLim)
   st.ir = clamp((st.ir or 0) + cfg.kiAtt * sc * (s.roll - rollSp) * dt, -iLim, iLim)
   -- kanat egimi govdeyi ne kadar deviriyor? ucarken ogrenilir, egimle birlikte onceden karsilanir
@@ -286,12 +328,12 @@ local function saveTable(path, t)
 end
 -- Ayar surumu: varsayilanlar degisince eski kayitli ayarlar yenileriyle degistirilir
 -- (ogrenilen hover RPM korunur)
-local TUNE_VERSION = 4
+local TUNE_VERSION = 5
 local function loadCfg()
   local cfg = loadTable(CFG_PATH) or {}
   if next(cfg) ~= nil and (cfg.tuneVersion or 1) < TUNE_VERSION then
     -- ogrenilen / drone'a ozgu degerler korunur
-    local keep = { hoverRPM = true, yawSign = true }
+    local keep = { hoverRPM = true, yawSign = true, trimP = true, trimR = true, dragK = true }
     for k, v in pairs(DEFAULTS) do if not keep[k] then cfg[k] = v end end
   end
   cfg.tuneVersion = TUNE_VERSION
@@ -753,6 +795,13 @@ local function fly()
     s.nav = r.nav
     if crit then error(crit, 0) end
     s.pitch, s.roll, s.yawRate = M.attitude(cfg, r.g, r.w, F, R)
+    -- gyro'nun burun/yatis eksenleri (dogrulugu ucarken kontrol edilir, bkz. M.gyroCheck)
+    local w = r.w
+    if type(w) == "table" and type(w[1]) == "number" and type(w[3]) == "number" then
+      s.gp, s.gr = dot(w, R), dot(w, F)
+    else
+      s.gp, s.gr = nil, nil
+    end
     s.alt, s.vz = r.alt, r.vz
   end
 
@@ -774,7 +823,7 @@ local function fly()
   local logF, logN, logT0 = nil, 0, 0
   local LOG_COLS = "t,mode,armed,alt,altHold,vz,vzSp,pitch,roll,pitchRate,rollRate,yawRate,vf,vs," ..
     "cFwd,cSide,cUp,cYaw,cSpeed,coll,iz,ip,ir,auth,hover,ffF," ..
-    "rpmFL,rpmFR,rpmBL,rpmBR,tiltFL,tiltFR,tiltBL,tiltBR,angFL,angFR,angBL,angBR,goalDist,hdg,loopMs"
+    "rpmFL,rpmFR,rpmBL,rpmBR,tiltFL,tiltFR,tiltBL,tiltBR,angFL,angFR,angBL,angBR,goalDist,hdg,loopMs,gyroP,gyroR,trimP,trimR"
   local function logStop(why, keep)
     if logF then logF.close(); logF = nil; msg = "Kayit bitti (" .. logN .. " satir) " .. (why or "") end
     if not keep then st.logging = false end
@@ -823,6 +872,9 @@ local function fly()
     for _, k in ipairs(ORDER) do row[#row + 1] = f(out.tilt[k]) end
     for _, k in ipairs(ORDER) do row[#row + 1] = f(s.ang and s.ang[k]) end
     row[#row + 1] = f(st.goalDist); row[#row + 1] = f(st.hdg); row[#row + 1] = f((st.loopDt or 0) * 1000)
+    local gp, gr = st.gyro and st.gyro.p, st.gyro and st.gyro.r
+    row[#row + 1] = f(gp and gp.ok and s.gp and s.gp * gp.k); row[#row + 1] = f(gr and gr.ok and s.gr and s.gr * gr.k)
+    row[#row + 1] = f(cfg.trimP); row[#row + 1] = f(cfg.trimR)
     logF.writeLine(table.concat(row, ","))
     logN = logN + 1
     if logN % 20 == 0 then
@@ -992,8 +1044,8 @@ local function fly()
     line(string.format("Irtifa %.1f hedef %s  Vz %+.1f", s.alt or 0,
       st.altHold and string.format("%.1f", st.altHold) or "-", s.vz or 0))
     line(string.format("Burun %+.1f Yatis %+.1f Donus %+.0f", s.pitch or 0, s.roll or 0, s.yawRate or 0))
-    line(string.format("Hiz ileri %s yan %s",
-      s.vf and string.format("%+.1f", s.vf) or "-", s.vs and string.format("%+.1f", s.vs) or "-"))
+    line(string.format("Hiz ileri %s yan %s  surukleme %.2f",
+      s.vf and string.format("%+.1f", s.vf) or "-", s.vs and string.format("%+.1f", s.vs) or "-", cfg.dragK or 0))
     local r, t = {}, {}
     for _, k in ipairs(ORDER) do
       r[#r + 1] = string.format("%s%4d", k, round(out.rpm[k] or 0))
@@ -1003,6 +1055,9 @@ local function fly()
     line("Egim " .. table.concat(t, " "))
     line(string.format("Hover %.0f  I %+.0f  kanat %d%%  dongu %d ms", cfg.hoverRPM, st.iz or 0,
       round((st.auth or 1) * 100), round((st.loopDt or 0) * 1000)))
+    -- denge: agirlik dengesizligini karsilamak icin tutulan RPM farki (+ = on/sag fazla)
+    line(string.format("Denge on/arka %+d sag/sol %+d RPM  sonum:%s", round(st.ip or 0), round(st.ir or 0),
+      st.gyroUsed and "gyro" or "aci farki"))
     if s.nav then line(string.format("Hedef %.0fm yon %+.0f", s.nav.dist, s.nav.bearing)) end
     if st.pos then
       line(string.format("Konum %d %d %d (%s) yon %s", round(st.pos.x), round(st.pos.y), round(st.pos.z),
@@ -1061,7 +1116,7 @@ local function fly()
 
   local function controlLoop()
     local prev = now()
-    local frame, sensorErr, hoverT, telT, stateT = 0, 0, 0, 0, 0
+    local frame, sensorErr, hoverT, telT, stateT, trimT = 0, 0, 0, 0, 0, 0
     local out, cmd, primed, idle = { rpm = {}, tilt = {} }, currentCmd(), false, false
     while true do
       -- hicbir cagri tick beklemediyse bilgisayari kilitlememek icin bekle
@@ -1138,6 +1193,20 @@ local function fly()
           end
         else
           hoverT = 0
+        end
+        -- agirlik dengesizligi (trim) ogrenme: havada, manevra yokken integralin tuttugu
+        -- on/arka - sag/sol farki yavasca kaydedilir; sonraki kalkis bundan baslar
+        if st.armed and st.mode ~= "land" and st.takeoff == false and st.ip
+            and math.abs(st.vfSp or 0) < 0.5 and math.abs(st.vsSp or 0) < 0.5 and math.abs(cmd.yaw) == 0 then
+          trimT = trimT + dt
+          if trimT > 1 then
+            trimT = 0
+            local sc = math.max(cfg.hoverRPM + (st.iz or 0), 20) / 100
+            cfg.trimP = (cfg.trimP or 0) + 0.05 * (st.ip / sc - (cfg.trimP or 0))
+            cfg.trimR = (cfg.trimR or 0) + 0.05 * (st.ir / sc - (cfg.trimR or 0))
+          end
+        else
+          trimT = 0
         end
       else
         sensorErr = sensorErr + dt

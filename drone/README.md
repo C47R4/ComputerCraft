@@ -138,6 +138,12 @@ navigation table'dan ya da uçarken gittiği rotadan bulunur.
   - Kanat eğiminin gövdeyi ne kadar devirdiğini ve kargonun bir kenarda olmasını uçarken öğrenip
     önceden karşılar (`ffF`, `ffS` olarak kaydeder).
   - Kalkış, duruş ve kanat eğimi yumuşak yapılır (`accel`, `tiltRate`).
+- **Hız:** kanatlar hız farkına göre eğilir, ayrıca o hızı korumak için gereken eğim uçarken
+  öğrenilir (`dragK`, ekranda `surukleme`). Böylece drone hedef hıza tam ulaşır, altında takılmaz.
+- **Ağırlık dengesizliği:** kargo bir tarafa ağırsa gereken pervane farkı öğrenilip kaydedilir
+  (`trimP`/`trimR`, ekranda `Denge`); sonraki kalkış dengeli başlar.
+- **Sönümleme:** gimbal'in açısal hız ölçümü, uçarken açı değişimiyle tutarlı bulunursa
+  kullanılır (ekranda `sonum:gyro`); daha az gecikme = daha az sallanma. Tutarsızsa açı farkı kullanılır.
 - **Dönüş:** sol kanatlar öne, sağ kanatlar arkaya eğilir.
 
 ## Ayar (`/drone.cfg`)
@@ -155,12 +161,14 @@ drone ayar kdAtt varsayilan
 | Ayar | Varsayılan | Açıklama |
 |---|---|---|
 | `levelBody` | true | Gövde hep düz. `false` yaparsanız eğilemeyen yönde gövdeyi yatırarak gider |
-| `kpAtt`, `kdAtt`, `kiAtt` | 0.5, 1, 0.4 | Denge. Sallanıyorsa `kpAtt` düşürün / `kdAtt` artırın; yavaş toparlıyorsa `kpAtt` artırın |
+| `kpAtt`, `kdAtt`, `kiAtt` | 0.5, 2, 0.2 | Denge. Sallanıyorsa `kpAtt` düşürün / `kdAtt` artırın; yavaş toparlıyorsa `kpAtt` artırın |
 | `accel` | 3 | Yatay hızlanma sınırı (m/s²). Kargo için düşük tutun |
 | `tiltRate` | 8 | Kanatların birlikte (ileri/geri) eğilme hızı (derece/sn) |
 | `yawTiltRate` | 30 | Dönüş için kanatların ters eğilme hızı (derece/sn) |
 | `maxTilt` | 20 | Pervanelerin en fazla eğim açısı (derece) |
 | `maxSpeed` | 10 | Tam tuşta yatay hız (m/s) |
+| `dragK` | 0 (öğrenilir) | Hızı korumak için gereken kanat eğimi (derece / m/s). Uçarken öğrenilir, güncellemede korunur |
+| `trimP`, `trimR` | 0 (öğrenilir) | Ağırlık dengesizliği için ön/arka, sağ/sol RPM farkı. Uçarken öğrenilir; kargo çok değiştiyse `drone ayar trimP 0` |
 | `maxClimb`, `maxDescent` | 3, 1.5 | Tırmanma / alçalma hızı (m/s) |
 | `landSpeed` | 0.8 | İniş hızı (m/s) |
 | `minLift` | 0.6 | Alçalırken pervaneler asılı kalma hızının bu oranından aşağı inmez; motorlar kapanıp açılmaz, drone süzülerek iner |
@@ -168,7 +176,7 @@ drone ayar kdAtt varsayilan
 | `maxYawRate`, `yawSign` | 45, 1 | Dönüş hızı. Drone kendi kendine giderek hızlanan bir dönüşe giriyorsa `yawSign = -1` (güncellemede korunur) |
 | `cruiseHeight` | 20 | Otopilotta hedefin kaç blok üstünden uçacağı |
 | `autoLand` | true | Otopilot hedefe varınca insin mi |
-| `cruiseSpeed` | 30 | Çağrı / eve dönüşte en yüksek hız (m/s) |
+| `cruiseSpeed` | 40 | Çağrı / eve dönüşte en yüksek hız (m/s) |
 | `cruiseTilt` | 35 | Yolculukta kanatların en fazla eğimi (derece) |
 | `travelHeight` | 40 | Başlangıç ve hedefin yükseğinden kaç blok yukarıda uçsun |
 | `travelAltMin` | -1000 | Yolculuk irtifası en az bu olsun (dağlıkta örn. 150) |
