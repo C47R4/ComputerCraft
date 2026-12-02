@@ -1070,8 +1070,25 @@ end
 function Ctl.attach(e, name)
   if name and not Ctl.outposts[name] then return false, "karakol yok: " .. tostring(name) end
   if not Ctl.isSwarm(e) and e.parent then return false, e.name .. " surude; karakolu suruye baglayin" end
+  if e.outpost == name then return true end
+  local st = e.state
+  if st == "mining" or st == "deploying" or st == "recalling" or (e.auto and e.auto.on) then
+    return false, e.name .. " calisiyor; karakol degistirmek icin once DURDUR"
+  end
   e.outpost = name
-  if Ctl.isSwarm(e) then for _, g in ipairs(e:groupList()) do g.outpost = name end end
+  local list = Ctl.isSwarm(e) and e:groupList() or { e }
+  for _, g in ipairs(list) do g.outpost = name end
+  -- Karakol degisti: eski karakoldaki ilerleme yeni karakolda anlamsiz. Rota (s, baslangic) ve
+  -- otomatik kazinin kat/yon kaydi sifirlanir; sonraki BASLAT yeni karakolun siradaki katindan baslar.
+  if Ctl.isSwarm(e) then e.origin = nil end
+  for _, u in ipairs(list) do
+    u.s, u.d, u.resumeS, u.origin, u.routeDone, u.chainNext = 0, 0, nil, nil, nil, nil
+    u.ops, u.busy, u.queue, u.queued = {}, {}, {}, {}
+    u.autoResume = false
+    if u.auto then u.auto.band, u.auto.dir, u.auto.jobStarted = nil, nil, false end
+  end
+  if e.auto then e.auto.band, e.auto.dir, e.auto.jobStarted = nil, nil, false end
+  Ctl.log(e.name .. " -> karakol " .. tostring(name or "yok") .. " (ilerleme sifirlandi)")
   Ctl.dirty = true
   return true
 end
@@ -1511,7 +1528,7 @@ CMDS.info = function(a)
   print(("s=%d d=%d damar=%d atlanan=%d adim=%d"):format(e.s, e.d, e.stats.veins, e.stats.skipped, e.stats.steps))
   if e.auto then
     local I = Ctl.autoInfo(e)
-    print(("Otomatik: %s  y=%s yon %s  biten rota %d"):format(I.on and "ACIK" or "kapali", tostring(I.y), tostring(I.dirName), I.routes))
+    print(("Otomatik: %s  y=%s yon %s  biten rota %d"):format(I.on and "ACIK" or "kapali", tostring(I.y or "-"), tostring(I.dirName or "-"), I.routes))
   end
   print(cfgLine(e.cfg))
   for _, slot in ipairs(e:slotList()) do

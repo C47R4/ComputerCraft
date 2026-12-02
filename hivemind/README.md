@@ -141,6 +141,7 @@ outpost depth base -20             -- otomatik kazı y=-20 katından başlasın 
 outpost del base
 outposts                           -- listele (bağlı birimlerle)
 attach alpha base                  -- sürüyü/birimi karakola bağla (none: ayır)
+                                   -- karakol değişince ilerleme sıfırlanır (çalışırken önce DURDUR)
 ```
 **Panel:** `MENU > KARAKOLLAR` → `+ YENI KARAKOL` (ad, koordinat: elle ya da **bir turtle'ın durduğu yer**, park yönü).
 Karakola dokununca koordinat/yön değiştirme ve silme. Ekibin `AYAR` menüsünde `Karakol:` satırından bağlanır (ya da `BASLAT` bağlı değilse sorar).
