@@ -207,15 +207,30 @@ local function makeComputer(opts)
     h:close()
     return r
   end
-  fsapi.getFreeSpace = function() return opts.freeSpace or 1000000 end
+  -- disk kotasi: SIM_DISK=bayt (sadece kontrolcu) -> doluyken yazma "Out of space" hatasi verir
+  local quota = opts.diskQuota
+  local function used()
+    local h = io.popen("du -sb '" .. c.files .. "' 2>/dev/null")
+    local n = tonumber((h:read("a") or ""):match("^(%d+)")) or 0
+    h:close()
+    return n
+  end
+  fsapi.getFreeSpace = function()
+    if quota then return math.max(0, quota - used()) end
+    return opts.freeSpace or 1000000
+  end
+  fsapi.getSize = function(p) local f = io.open(rp(p), "rb"); if not f then error("no such file", 0) end; local n = f:seek("end"); f:close(); return n end
+  fsapi.move = function(a, b) os.execute("mv '" .. rp(a) .. "' '" .. rp(b) .. "'") end
+  fsapi.isDir = function(p) return os.execute("test -d '" .. rp(p) .. "'") == true end
   fsapi.getDir = function(p) return p:match("^(.*)/[^/]*$") or "" end
   fsapi.open = function(p, mode)
     if mode == "w" or mode == "a" then os.execute("mkdir -p '" .. rp(fsapi.getDir(p)) .. "'") end
     local f = io.open(rp(p), mode)
     if not f then return nil end
+    local function chk(n) if quota and used() + n > quota then error("Out of space", 0) end end
     return {
-      write = function(s) f:write(s) end,
-      writeLine = function(s) f:write(s, "\n") end,
+      write = function(s) chk(#s); f:write(s); f:flush() end,
+      writeLine = function(s) chk(#s + 1); f:write(s, "\n"); f:flush() end,
       readAll = function() return f:read("a") end,
       readLine = function() return f:read("l") end,
       close = function() f:close() end,
@@ -636,7 +651,8 @@ if os.getenv("SIM_SCEN") == "veins" then
   TOUCHES, SCREENS = {}, {}
   NO_EVENTS = true
 end
-local ctl = makeComputer({ program = "controller.lua", label = "ctl", script = script, monitor = true, verbose = true })
+local ctl = makeComputer({ program = "controller.lua", label = "ctl", script = script, monitor = true, verbose = true,
+  diskQuota = tonumber(os.getenv("SIM_DISK") or "") })
 local station = makeComputer({ program = "station.lua", label = "karakol", wired = WIRED, verbose = true, script = {
   { 0.5, "name base" }, { 0.7, "dock 20 60 2" }, { 0.9, "dir east" },
   { 1.1, "point add deposit 21 60 1 down minecraft:chest_1" },

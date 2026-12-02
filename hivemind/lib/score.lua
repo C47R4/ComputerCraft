@@ -166,8 +166,19 @@ end
 
 function S.save()
   if not fs then return end
-  local f = fs.open(S.FILE, "w")
-  if f then f.write(textutils.serialize({ reports = S.reports, unseen = S.unseen })); f.close() end
+  -- gecici dosyaya yaz, basariliysa yerine koy (disk doluysa eski dosya bozulmaz)
+  local tmp = S.FILE .. ".tmp"
+  local ok = pcall(function()
+    local text = textutils.serialize({ reports = S.reports, unseen = S.unseen })
+    local f = fs.open(tmp, "w")
+    if not f then error("acilamadi", 0) end
+    local wok, werr = pcall(f.write, text)
+    f.close()
+    if not wok then error(werr, 0) end
+    if fs.exists(S.FILE) then fs.delete(S.FILE) end
+    fs.move(tmp, S.FILE)
+  end)
+  if not ok then pcall(fs.delete, tmp) end
 end
 
 function S.load()

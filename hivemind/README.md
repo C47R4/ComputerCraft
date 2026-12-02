@@ -466,6 +466,25 @@ art arda hatalar, kıpırdamadığı süre, toplam iş ve uyarıları. `HARITADA
 Klavye (normal pocket için de): `Backspace` geri, `Tab`/`1-4` sekme, yukarı/aşağı seç, `Enter` aç;
 haritada oklar kaydır, `+`/`-` kat, `z` ölçek, `b` beni ortala, `h` hedef seç, `y` yol tarifi.
 
+## Kontrolcü diski
+
+ComputerCraft bilgisayarlarının diski varsayılan olarak **1 MB**'tır. Kontrolcü bu alanı şöyle idare eder:
+
+- Harita sıkıştırılmış ikili biçimde saklanır (eski metin biçiminden yaklaşık 4-5 kat küçük). Eski harita
+  dosyaları ilk açılışta kendiliğinden çevrilir.
+- `log.txt` en fazla 48 KB olur; dolunca `log.old.txt`'ye taşınır.
+- Kayıt (`state.db`, `reports.db`) önce geçici dosyaya yazılır; disk dolup yazma yarıda kalırsa eski kayıt
+  bozulmaz (`state.db.bak` yedeği de tutulur).
+- Boş yer 96 KB'ın altına inince haritadan, hiçbir turtle'ın/karakolun yakınında olmayan eski katların
+  taş/hava kayıtları silinir (en fazla 10 dakikada bir). Listedeki bloklar (cevherler) her zaman kalır.
+- Disk dolmak üzereyken ya da yazılamıyorsa uyarı çıkar.
+
+**Disket (disk drive) pek işe yaramaz**: bir disket yalnızca ~125 KB'tır. Daha fazla yer için oyunun ayar
+dosyasında (`<dünya>/serverconfig/computercraft-server.toml`, tek oyunculu dünyada da) şu değeri artırın:
+```
+computer_space_limit = 10000000   # bayt, varsayilan 1000000
+```
+
 ## Panel renkleri
 
 Gri = boş/kazılmış, açık gri = taş, siyah = bilinmiyor. Listedeki bloklar kendi simge ve rengiyle

@@ -28,12 +28,64 @@ Ctl.Unit, Ctl.Swarm, Ctl.Blocks, Ctl.Map, Ctl.Score, Ctl.Watch = Unit, Swarm, Bl
 local ACTIVE = { mining = true, deploying = true, recalling = true }
 
 ---------------------------------------------------------------- log
+-- log.txt en fazla LOG_MAX bayt; dolunca log.old.txt olur (diski doldurmasin).
+-- Disk dolu olsa bile log yazmak hicbir gorevi cokertmez.
+local LOG_FILE, LOG_OLD, LOG_MAX = "/hivemind/log.txt", "/hivemind/log.old.txt", 48 * 1024
+
 function Ctl.log(msg)
   local line = os.date("%H:%M:%S") .. " " .. msg
   Ctl.logs[#Ctl.logs + 1] = line
   if #Ctl.logs > 100 then table.remove(Ctl.logs, 1) end
-  local f = fs.open("/hivemind/log.txt", "a")
-  if f then f.writeLine(line); f.close() end
+  pcall(function()
+    if Ctl.logSize == nil then Ctl.logSize = fs.exists(LOG_FILE) and fs.getSize(LOG_FILE) or 0 end
+    if Ctl.logSize > LOG_MAX then
+      if fs.exists(LOG_OLD) then fs.delete(LOG_OLD) end
+      fs.move(LOG_FILE, LOG_OLD)
+      Ctl.logSize = 0
+    end
+    local f = fs.open(LOG_FILE, "a")
+    if f then
+      Ctl.logSize = Ctl.logSize + #line + 1
+      local ok = pcall(f.writeLine, line)
+      f.close()
+      if not ok then Ctl.diskErr = "log yazilamadi (disk dolu?)" end
+    end
+  end)
+end
+
+-- Disk dolmak uzereyse haritadan eski katlari sil: hicbir turtle'in/karakolun yakininda olmayan
+-- katlarin tas/hava kayitlari gider; listedeki bloklar (cevherler) her zaman kalir.
+Ctl.PRUNE_FREE, Ctl.PRUNE_KEEP_Y = 96 * 1024, 10
+
+function Ctl.pruneMapIfFull()
+  local free = Ctl.freeSpace()
+  if not free or free >= Ctl.PRUNE_FREE then return end
+  if Ctl.prunedAt and U.now() - Ctl.prunedAt < 600 then return end
+  Ctl.prunedAt = U.now()
+  local ys = {}
+  for _, m in pairs(Ctl.members) do if m.pos then ys[#ys + 1] = m.pos.y end end
+  for _, o in pairs(Ctl.outposts) do if o.pos then ys[#ys + 1] = o.pos.y end end
+  for _, e in ipairs(Ctl.autoEntities()) do
+    local I = Ctl.autoInfo(e)
+    if I and I.y then ys[#ys + 1] = I.y end
+  end
+  local before = Map.known
+  local n = Map.prune(function(y, name)
+    if name and Blocks.find(name) then return true end
+    for _, yy in ipairs(ys) do if math.abs(y - yy) <= Ctl.PRUNE_KEEP_Y then return true end end
+    return false
+  end)
+  if n > 0 then
+    Ctl.log(("Disk doluyordu (%d KB bos): haritadan uzak eski katlar silindi (%d / %d hucre). Cevherler korundu.")
+      :format(math.floor(free / 1024), n, before))
+  end
+end
+
+-- Kontrolcu diskinde bos yer (bayt) ya da nil
+function Ctl.freeSpace()
+  if not fs.getFreeSpace then return nil end
+  local ok, n = pcall(fs.getFreeSpace, "/hivemind")
+  return ok and n or nil
 end
 
 ---------------------------------------------------------------- kalicilik
@@ -48,18 +100,50 @@ function Ctl.save()
     data.members[id] = { id = id, label = m.label, kind = m.kind, pos = m.pos, dir = m.dir, acc = m.acc,
       raw_mined = m.raw_mined, raw_ores = m.raw_ores }
   end
-  local f = fs.open(cfg.stateFile, "w")
-  f.write(textutils.serialize(data))
+  -- Once gecici dosyaya yaz; basarili olursa eskisini yedekle ve yerine koy. Disk dolup yazma yarida
+  -- kalirsa eski kayit bozulmaz.
+  local text = textutils.serialize(data)
+  local tmp, bak = cfg.stateFile .. ".tmp", cfg.stateFile .. ".bak"
+  local ok, err = pcall(function()
+    local f = fs.open(tmp, "w")
+    if not f then error("acilamadi", 0) end
+    local wok, werr = pcall(f.write, text)
+    f.close()
+    if not wok then error(werr, 0) end
+    if fs.getSize and fs.getSize(tmp) < #text then error("eksik yazildi", 0) end
+    if fs.exists(bak) then fs.delete(bak) end
+    if fs.exists(cfg.stateFile) then fs.move(cfg.stateFile, bak) end
+    fs.move(tmp, cfg.stateFile)
+  end)
+  if not ok then pcall(fs.delete, tmp) end
+  Ctl.pruneMapIfFull()
+  local mok, merr = Map.save()
+  if not ok or not mok then
+    local why = "kayit yazilamadi: " .. tostring(not ok and err or merr)
+    if Ctl.diskErr ~= why then Ctl.diskErr = why; Ctl.log("UYARI: " .. why) end
+  else
+    Ctl.diskErr = nil
+    Ctl.dirty = false
+  end
+end
+
+local function readState(path)
+  if not fs.exists(path) then return nil end
+  local f = fs.open(path, "r")
+  if not f then return nil end
+  local text = f.readAll()
   f.close()
-  Map.save()
-  Ctl.dirty = false
+  local ok, data = pcall(textutils.unserialize, text or "")
+  return ok and type(data) == "table" and data or nil
 end
 
 function Ctl.load()
-  if not fs.exists(cfg.stateFile) then return end
-  local f = fs.open(cfg.stateFile, "r")
-  local data = textutils.unserialize(f.readAll())
-  f.close()
+  local data = readState(cfg.stateFile)
+  if not data then
+    -- kayit bozuk/eksik (ornegin disk doluyken yazildi): yedekten ac
+    data = readState(cfg.stateFile .. ".bak")
+    if data then print("Kayit dosyasi bozuk, yedekten acildi") end
+  end
   if type(data) ~= "table" then return end
   if data.blocks then Blocks.import(data.blocks) end
   if data.mapBounds then Map.bounds = data.mapBounds end

@@ -1,6 +1,11 @@
 -- 3 boyutlu harita deposu (kontrolcu).
 -- Chunk bazli seyrek tablo; her chunk /hivemap/<cx>_<cz>.dat dosyasina yazilir.
 -- Blok adlari palete (palette.txt) kaydedilir, hucrelerde sadece numara tutulur.
+--
+-- Dosya bicimi (HM2, ikili): ardisik ayni bloklar tek kayit olarak yazilir:
+--   "HM2\n" + { varint(bosluk), varint(uzunluk), varint(paletId) }...
+-- Tunel ve tarama duvarlari uzun ayni-blok dizileri oldugu icin eski metin bicimine gore
+-- kat kat kucuktur (bilgisayarin 1 MB diski dolmasin). Eski metin dosyalari acilista cevrilir.
 local U = require("lib.util")
 
 local Map = {
@@ -16,6 +21,106 @@ local Map = {
   stamps = {},
   dirtyStamps = false,
 }
+
+local MAGIC = "HM2\n"
+
+local function encode(cells)
+  local idx = {}
+  for i in pairs(cells) do idx[#idx + 1] = i end
+  table.sort(idx)
+  local out, buf = {}, {}
+  local char, floor = string.char, math.floor
+  local function varint(n)
+    while n >= 128 do buf[#buf + 1] = char(n % 128 + 128); n = floor(n / 128) end
+    buf[#buf + 1] = char(n)
+  end
+  local prev, k = 0, 1
+  while k <= #idx do
+    local start = idx[k]
+    local id = cells[start]
+    local j = k
+    while idx[j + 1] == idx[j] + 1 and cells[idx[j + 1]] == id do j = j + 1 end
+    varint(start - prev); varint(j - k + 1); varint(id)
+    prev = idx[j] + 1
+    k = j + 1
+    if #buf > 4096 then out[#out + 1] = table.concat(buf); buf = {} end
+  end
+  out[#out + 1] = table.concat(buf)
+  return MAGIC .. table.concat(out)
+end
+
+-- data -> cells; donus: hucre sayisi
+local function decode(data, cells)
+  local n = 0
+  if data:sub(1, #MAGIC) == MAGIC then
+    local p, len, byte = #MAGIC + 1, #data, string.byte
+    local function rd()
+      local v, mul = 0, 1
+      while true do
+        local b = byte(data, p)
+        p = p + 1
+        if not b then return nil end
+        if b >= 128 then v = v + (b - 128) * mul; mul = mul * 128 else return v + b * mul end
+      end
+    end
+    local pos = 0
+    while p <= len do
+      local d, l, id = rd(), rd(), rd()
+      if not (d and l and id) then break end
+      local s = pos + d
+      for i = s, s + l - 1 do cells[i] = id end
+      n = n + l
+      pos = s + l
+    end
+  else
+    -- eski metin bicimi: "i=id i=id ..."
+    for i, id in data:gmatch("(%d+)=(%d+)") do
+      cells[tonumber(i)] = tonumber(id)
+      n = n + 1
+    end
+  end
+  return n
+end
+
+local function readFile(path)
+  local f = fs.open(path, "rb")
+  if not f then return nil end
+  local data = f.readAll() or ""
+  f.close()
+  return data
+end
+
+local function writeFile(path, data)
+  local f = fs.open(path, "wb")
+  if not f then error("yazilamadi: " .. path, 0) end
+  local ok, err = pcall(f.write, data)
+  f.close()
+  if not ok then error(err, 0) end
+end
+
+-- Eski metin bicimindeki chunk dosyalarini ikili bicime cevir (yer acar)
+local function convertOld()
+  if not fs.list then return end
+  local n, saved = 0, 0
+  for _, name in ipairs(fs.list(Map.dir)) do
+    if name:match("^%-?%d+_%-?%d+%.dat$") then
+      local path = fs.combine(Map.dir, name)
+      local data = readFile(path)
+      if data and data ~= "" and data:sub(1, #MAGIC) ~= MAGIC then
+        local cells = {}
+        decode(data, cells)
+        local enc = encode(cells)
+        local ok = pcall(writeFile, path, enc)
+        if ok then
+          n = n + 1
+          saved = saved + #data - #enc
+        end
+        if n % 10 == 0 then os.queueEvent("hm_yield"); os.pullEvent("hm_yield") end
+      end
+    end
+  end
+  if n > 0 then print(("Harita yeni bicime cevrildi: %d dosya, %d KB yer acildi"):format(n, math.floor(saved / 1024))) end
+end
 
 function Map.init(dir)
   Map.dir = dir or Map.dir
@@ -49,6 +154,7 @@ function Map.init(dir)
       if k and not Map.stamps[k] then Map.stamps[k] = 1; Map.dirtyStamps = true end
     end
   end
+  convertOld()
 end
 
 local function palId(name)
@@ -75,13 +181,8 @@ local function getChunk(cx, cz)
   ch = { cells = {}, dirty = false }
   local path = fs.combine(Map.dir, k .. ".dat")
   if fs.exists(path) then
-    local f = fs.open(path, "r")
-    local data = f.readAll() or ""
-    f.close()
-    for i, id in data:gmatch("(%d+)=(%d+)") do
-      ch.cells[tonumber(i)] = tonumber(id)
-      Map.known = Map.known + 1
-    end
+    local data = readFile(path)
+    if data then Map.known = Map.known + decode(data, ch.cells) end
   end
   Map.chunks[k] = ch
   return ch
@@ -159,31 +260,62 @@ function Map.passable(x, y, z)
   return n ~= nil and U.PASSABLE[n] == true
 end
 
+-- Donus: true | false, hata (disk dolu olabilir; yazilamayan chunk'lar bellekte kalir, sonra tekrar denenir)
 function Map.save()
-  if Map.dirtyStamps then
-    local parts = {}
-    for k, t in pairs(Map.stamps) do parts[#parts + 1] = k .. "=" .. string.format("%d", t) end
-    local f = fs.open(fs.combine(Map.dir, "stamps.txt"), "w")
-    f.write(table.concat(parts, "\n"))
-    f.close()
-    Map.dirtyStamps = false
+  local firstErr
+  local function try(fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok and not firstErr then firstErr = tostring(err) end
+    return ok
   end
   if Map.dirtyPal then
-    local f = fs.open(fs.combine(Map.dir, "palette.txt"), "w")
-    for _, n in ipairs(Map.pal) do f.writeLine(n) end
-    f.close()
-    Map.dirtyPal = false
+    if try(writeFile, fs.combine(Map.dir, "palette.txt"), table.concat(Map.pal, "\n") .. "\n") then Map.dirtyPal = false end
   end
   for k, ch in pairs(Map.chunks) do
     if ch.dirty then
-      local parts = {}
-      for i, id in pairs(ch.cells) do parts[#parts + 1] = i .. "=" .. id end
-      local f = fs.open(fs.combine(Map.dir, k .. ".dat"), "w")
-      f.write(table.concat(parts, " "))
-      f.close()
-      ch.dirty = false
+      if try(writeFile, fs.combine(Map.dir, k .. ".dat"), encode(ch.cells)) then ch.dirty = false end
     end
   end
+  if Map.dirtyStamps then
+    local parts = {}
+    for k, t in pairs(Map.stamps) do parts[#parts + 1] = k .. "=" .. string.format("%d", t) end
+    if try(writeFile, fs.combine(Map.dir, "stamps.txt"), table.concat(parts, "\n")) then Map.dirtyStamps = false end
+  end
+  if firstErr then return false, firstErr end
+  return true
+end
+
+-- Disk dolarken yer acmak icin: keep(y, ad) false donen hucreleri tum chunk'lardan sil.
+-- Donus: silinen hucre sayisi
+function Map.prune(keep)
+  if fs.list then
+    for _, name in ipairs(fs.list(Map.dir)) do
+      local cx, cz = name:match("^(%-?%d+)_(%-?%d+)%.dat$")
+      if cx then getChunk(tonumber(cx), tonumber(cz)) end
+    end
+  end
+  local removed = 0
+  -- anahtarlari once kopyala: arada yield edilirken baska gorevler yeni chunk ekleyebilir
+  local keys = {}
+  for k in pairs(Map.chunks) do keys[#keys + 1] = k end
+  for _, k in ipairs(keys) do
+    local ch = Map.chunks[k]
+    local n = 0
+    for i, id in pairs(ch.cells) do
+      if not keep(math.floor(i / 256) - 64, Map.pal[id]) then ch.cells[i] = nil; n = n + 1 end
+    end
+    if n > 0 then
+      ch.dirty = true
+      removed = removed + n
+      Map.known = Map.known - n
+      local t = os.epoch("utc")
+      ch.stamp, ch.ys = t, {}
+      Map.stamps[k] = t
+      Map.dirtyStamps = true
+    end
+    os.queueEvent("hm_yield"); os.pullEvent("hm_yield")
+  end
+  return removed
 end
 
 -- Haritadaki cevherleri say (yuklu chunklar icin)

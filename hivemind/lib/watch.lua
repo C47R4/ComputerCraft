@@ -197,6 +197,17 @@ local function collect(ctl)
     end
   end
 
+  ------------------------------------------------ kontrolcu diski
+  local free = ctl.freeSpace and ctl.freeSpace()
+  local diskHint = "Kontrolcunun diski doluyor. Kalici cozum: oyun ayari computercraft-server.toml icinde computer_space_limit degerini artirin (varsayilan 1 MB). Hemen yer acmak icin: /hivemind/log.old.txt silinebilir."
+  if ctl.diskErr then
+    add("disk", "crit", "Kontrolcu diske yazamiyor: " .. ctl.diskErr, { hint = diskHint })
+  elseif free and free < 16 * 1024 then
+    add("disk", "crit", ("Kontrolcu diski neredeyse dolu (%d KB bos)"):format(math.floor(free / 1024)), { hint = diskHint })
+  elseif free and free < 80 * 1024 then
+    add("disk", "warn", ("Kontrolcu diski doluyor (%d KB bos)"):format(math.floor(free / 1024)), { hint = diskHint })
+  end
+
   ------------------------------------------------ karakollar
   local used = {}
   for _, u in pairs(ctl.units) do if u.outpost then used[u.outpost] = true end end
