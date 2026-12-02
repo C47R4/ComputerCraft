@@ -255,8 +255,13 @@ local function loadTable(path)
   local f = fs.open(path, "r"); local d = f.readAll(); f.close()
   return textutils.unserialize(d)
 end
+-- Disk doluysa (ucus kaydi vb.) program cokmesin: yazamazsa false doner
 local function saveTable(path, t)
-  local f = fs.open(path, "w"); f.write(textutils.serialize(t)); f.close()
+  return pcall(function()
+    local f = fs.open(path, "w")
+    if not f then error("acilamadi") end
+    f.write(textutils.serialize(t)); f.close()
+  end)
 end
 -- Ayar surumu: varsayilanlar degisince eski kayitli ayarlar yenileriyle degistirilir
 -- (ogrenilen hover RPM korunur)
@@ -703,14 +708,29 @@ local function fly()
     if logF then logF.close(); logF = nil; msg = "Kayit bitti (" .. logN .. " satir) " .. (why or "") end
     if not keep then st.logging = false end
   end
+  local LOG_MIN_FREE = 96 * 1024 -- kayit diskte en az bu kadar yer birakir (program/ayarlar icin)
+  local logAt = 0
   local function logStart(resume)
-    if resume and fs.exists("/flightlog.csv") then
-      -- bilgisayar yeniden basladi (chunk vb.): ayni kayda devam
-      logF = fs.open("/flightlog.csv", "a")
-      logF.writeLine("# yeniden baslatildi")
-    else
-      logF = fs.open("/flightlog.csv", "w")
-      logF.writeLine(LOG_COLS)
+    if fs.getFreeSpace("/") < LOG_MIN_FREE * 1.5 then
+      if not resume then msg = "Diskte yer yok: once 'rm flightlog.csv'" end
+      st.logging = false
+      return
+    end
+    local ok = pcall(function()
+      if resume and fs.exists("/flightlog.csv") then
+        -- bilgisayar yeniden basladi (chunk vb.): ayni kayda devam
+        logF = fs.open("/flightlog.csv", "a")
+        logF.writeLine("# yeniden baslatildi")
+      else
+        logF = fs.open("/flightlog.csv", "w")
+        logF.writeLine(LOG_COLS)
+      end
+    end)
+    if not ok or not logF then
+      if logF then pcall(logF.close) end
+      logF, st.logging = nil, false
+      msg = "Kayit acilamadi (disk dolu?)"
+      return
     end
     logN, logT0 = 0, now()
     st.logging = true
@@ -719,8 +739,12 @@ local function fly()
   if saved and saved.logging then logStart(true) end
   local function logRow(out, cmd)
     if not logF then return end
-    local function f(v) return v == nil and "" or (type(v) == "number" and string.format("%.2f", v) or tostring(v)) end
-    local row = { f(now() - logT0), st.mode, st.armed and 1 or 0, f(s.alt), f(st.altHold), f(s.vz), f(st.vzSp),
+    -- saniyede 10 satir yeter (dosya kucuk kalsin)
+    local tn = now()
+    if tn - logAt < 0.095 then return end
+    logAt = tn
+    local function f(v) return v == nil and "" or (type(v) == "number" and string.format("%.1f", v) or tostring(v)) end
+    local row = { string.format("%.2f", tn - logT0), st.mode, st.armed and 1 or 0, f(s.alt), f(st.altHold), f(s.vz), f(st.vzSp),
       f(s.pitch), f(s.roll), f(st.pitchRate), f(st.rollRate), f(s.yawRate), f(s.vf), f(s.vs),
       f(cmd.fwd), f(cmd.side), f(cmd.up), f(cmd.yaw), f(cmd.speed), f(out.collective), f(st.iz), f(st.ip), f(st.ir),
       f(st.auth), f(cfg.hoverRPM), f(cfg.ffF) }
@@ -730,8 +754,10 @@ local function fly()
     row[#row + 1] = f(st.goalDist); row[#row + 1] = f(st.hdg)
     logF.writeLine(table.concat(row, ","))
     logN = logN + 1
-    if logN % 20 == 0 then logF.flush() end
-    if logN >= 6000 then logStop("(sinir)") end
+    if logN % 20 == 0 then
+      logF.flush()
+      if fs.getFreeSpace("/") < LOG_MIN_FREE then logStop("(disk doldu)") end
+    end
   end
 
   local function action(a, arg)

@@ -167,8 +167,10 @@ Kurulumdan sonra dosyadaki değerleri değiştirebilirsiniz:
 ## Uçuş kaydı (ayar yapmak için)
 
 Uçarken **L**'ye basınca drone tüm değerlerini (irtifa, eğim, hızlar, pervane RPM'leri, kanat
-açıları, kontrolcü hedefleri) saniyede ~10 kez `/flightlog.csv` dosyasına yazar. Tekrar **L**
-kaydı bitirir. Her yeni kayıt eskisinin üstüne yazar; en fazla ~10 dakika kaydeder.
+açıları, kontrolcü hedefleri) saniyede 10 kez `/flightlog.csv` dosyasına yazar. Tekrar **L**
+kaydı bitirir. Her yeni kayıt eskisinin üstüne yazar. Bilgisayar yeniden başlarsa aynı kayda
+devam eder. Bilgisayarın diski küçüktür (~1 MB): disk dolmak üzereyken kayıt kendiliğinden
+durur (~8 dakika). Kaydı aldıktan sonra `rm flightlog.csv` ile silin.
 
 Dosya tek oyunculu dünyada şurada:
 `.minecraft/saves/<dünya>/computercraft/computer/<drone bilgisayar ID>/flightlog.csv`
