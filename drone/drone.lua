@@ -52,7 +52,7 @@ local DEFAULTS = {
   maxSpeed = 10, kVel = 3, maxTilt = 20, -- yatay hiz (m/s), pervane egimi siniri (derece)
   accel = 3,        -- yatay hizlanma siniri (m/s^2): yumusak kalkis/durus
   tiltRate = 15,    -- kanat egimi en fazla bu hizla degisir (derece/sn)
-  kffRate = 0.05, ffMax = 10, -- kanat egiminin govdeyi devirme etkisini ogrenme hizi / siniri
+  kffRate = 0.2, ffMax = 10, -- kanat egiminin govdeyi devirme etkisini ogrenme hizi / siniri
   maxYawRate = 45, kYaw = 0.4, yawSign = 1,
   maxTiltRPM = 24, tiltDeadband = 0.4,
   landSpeed = 0.8,
@@ -61,7 +61,9 @@ local DEFAULTS = {
   cruiseSpeed = 30,     -- en yuksek seyir hizi (m/s)
   cruiseTilt = 35,      -- seyirde kanatlarin en fazla egimi (derece)
   travelHeight = 40,    -- baslangic ve hedefin yuksek olanindan bu kadar yukarida ucar
-  travelAltMin = 0,     -- seyir irtifasi en az bu olsun (dagliksa ornek 150)
+  travelAltMin = -1000, -- seyir irtifasi en az bu olsun (dagliksa ornek 150)
+  travelClearance = 10, -- kalkista once bu kadar dik yuksel, sonra yukselirken yola cik
+  travelClimb = 5,      -- yolculukta tirmanma hizi (m/s)
   callOffset = 5,       -- cagirana bu kadar blok uzaga iner (ustune degil)
   descendDist = 15,     -- hedefe bu kadar kala alcalmaya baslar
   travelBrake = 5,      -- yolculukta fren (m/s^2): durabilecegi en son anda yavaslar
@@ -145,7 +147,7 @@ function M.control(cfg, st, s, cmd, dt, L)
     st.altHold = nil
   else
     if not st.altHold then st.altHold = s.alt + s.vz * 0.5 end
-    vzTarget = clamp(cfg.kAlt * (st.altHold - s.alt), -(cmd.descent or cfg.maxDescent), cfg.maxClimb)
+    vzTarget = clamp(cfg.kAlt * (st.altHold - s.alt), -(cmd.descent or cfg.maxDescent), cmd.climb or cfg.maxClimb)
   end
   local vstep = cfg.vAccel * dt
   st.vzSp = (st.vzSp or 0) + clamp(vzTarget - (st.vzSp or 0), -vstep, vstep)
@@ -258,7 +260,7 @@ local function saveTable(path, t)
 end
 -- Ayar surumu: varsayilanlar degisince eski kayitli ayarlar yenileriyle degistirilir
 -- (ogrenilen hover RPM korunur)
-local TUNE_VERSION = 2
+local TUNE_VERSION = 3
 local function loadCfg()
   local cfg = loadTable(CFG_PATH) or {}
   if next(cfg) ~= nil and (cfg.tuneVersion or 1) < TUNE_VERSION then
@@ -382,8 +384,13 @@ function M.travel(cfg, st, s, cmd, tnow)
   end
   cmd.maxTilt = cfg.cruiseTilt
   cmd.brake = cfg.travelBrake
-  if dist > cfg.descendDist and s.alt < g.cruise - 5 then
-    cmd.speed = 0 -- once yuksel
+  cmd.climb = cfg.travelClimb
+  -- kalkista once biraz dik yuksel (engellerden kurtul), sonra yukselirken yola cik.
+  -- Seyirde irtifa biraz dusse bile durmaz (eskiden durup tekrar hizlaniyordu).
+  g.startAlt = g.startAlt or (g.cruise - cfg.travelHeight)
+  if not g.climbed and s.alt >= math.min(g.startAlt + cfg.travelClearance, g.cruise - 5) then g.climbed = true end
+  if dist > cfg.descendDist and not g.climbed then
+    cmd.speed = 0
     msg = string.format("Yukseliyor (%d / %d)", round(s.alt), round(g.cruise))
   end
   if not st.hdg then
@@ -391,7 +398,7 @@ function M.travel(cfg, st, s, cmd, tnow)
     return "Yon belirleniyor (ileri gidiliyor)", false
   end
   local err = wrap180(yawOf({ dx, 0, dz }) - st.hdg)
-  cmd.yaw = clamp(-err / 30, -1, 1) -- saga donus aciyi kucultur
+  cmd.yaw = clamp(-err / 50, -1, 1) -- saga donus aciyi kucultur
   if not cmd.speed then
     -- son ana kadar tam hiz; durabilecegi en son mesafede fren
     local vmax = math.min(cfg.cruiseSpeed, math.sqrt(2 * cfg.travelBrake * 0.8 * math.max(dist - cfg.arriveDist, 0)))
@@ -638,7 +645,7 @@ local function fly()
   end
   local function writeState()
     estFold(now())
-    saveTable(STATE_PATH, { armed = st.armed, mode = st.mode, est = est, goal = st.goal })
+    saveTable(STATE_PATH, { armed = st.armed, mode = st.mode, est = est, goal = st.goal, logging = st.logging })
   end
   local function saveState()
     writeState()
@@ -692,15 +699,24 @@ local function fly()
   local LOG_COLS = "t,mode,armed,alt,altHold,vz,vzSp,pitch,roll,pitchRate,rollRate,yawRate,vf,vs," ..
     "cFwd,cSide,cUp,cYaw,cSpeed,coll,iz,ip,ir,auth,hover,ffF," ..
     "rpmFL,rpmFR,rpmBL,rpmBR,tiltFL,tiltFR,tiltBL,tiltBR,angFL,angFR,angBL,angBR,goalDist,hdg"
-  local function logStop(why)
+  local function logStop(why, keep)
     if logF then logF.close(); logF = nil; msg = "Kayit bitti (" .. logN .. " satir) " .. (why or "") end
+    if not keep then st.logging = false end
   end
-  local function logStart()
-    logF = fs.open("/flightlog.csv", "w")
-    logF.writeLine(LOG_COLS)
+  local function logStart(resume)
+    if resume and fs.exists("/flightlog.csv") then
+      -- bilgisayar yeniden basladi (chunk vb.): ayni kayda devam
+      logF = fs.open("/flightlog.csv", "a")
+      logF.writeLine("# yeniden baslatildi")
+    else
+      logF = fs.open("/flightlog.csv", "w")
+      logF.writeLine(LOG_COLS)
+    end
     logN, logT0 = 0, now()
+    st.logging = true
     msg = "Ucus kaydi basladi (L ile durdur)"
   end
+  if saved and saved.logging then logStart(true) end
   local function logRow(out, cmd)
     if not logF then return end
     local function f(v) return v == nil and "" or (type(v) == "number" and string.format("%.2f", v) or tostring(v)) end
@@ -758,6 +774,7 @@ local function fly()
         if d > 1 then g.sx, g.sz = g.x + dx / d * cfg.callOffset, g.z + dz / d * cfg.callOffset end
       end
       g.cruise = math.max(cfg.travelAltMin, math.max(s.alt or g.y, g.y) + cfg.travelHeight)
+      g.startAlt = s.alt or g.y
       st.goal = g
       if not st.armed then
         st.armed, st.iz, st.landT, st.landStill = true, 0, 0, 0
@@ -767,6 +784,7 @@ local function fly()
       saveState()
     elseif a == "log" then
       if logF then logStop() else logStart() end
+      writeState()
     elseif a == "sethome" then
       if not st.pos then msg = "Konum yok, ev kaydedilemedi"; return end
       cfg.home = { x = st.pos.x, y = s.alt or st.pos.y, z = st.pos.z }
@@ -816,11 +834,17 @@ local function fly()
   end
 
   local last = { rpm = {}, tilt = {}, podAt = {}, winch = nil }
+  -- Motorlar sadece tam sayi RPM alir. Pervaneler az RPM'de asili kaliyorsa 1 RPM buyuk bir
+  -- itki farki demek; kesirli kismi biriktirip sirayla yukari/asagi yuvarlayarak (titresim gibi)
+  -- ortalamada istenen kesirli RPM elde edilir. Pervanenin ataleti bunu yumusatir.
+  local dither = {}
   local function writeOutputs(out, cmd)
     local jobs = {}
     for _, k in ipairs(ORDER) do
       local r, c = rt[k], rt[k].cfg
-      local rpm = round(out.rpm[k] * (c.speedSign or 1))
+      local want = out.rpm[k] * (c.speedSign or 1)
+      local rpm = round(want + (dither[k] or 0))
+      dither[k] = clamp((dither[k] or 0) + want - rpm, -1, 1)
       if c.speed.pod then
         if rpm ~= last.rpm[k] or now() - (last.podAt[k] or 0) > 0.3 then
           rednet.send(c.speed.pod, { t = "spd", v = rpm }, POD_PROTO)
@@ -1031,7 +1055,7 @@ local function fly()
   end
 
   parallel.waitForAny(inputLoop, controlLoop, posLoop)
-  logStop()
+  logStop(nil, false)
   -- cikis (sadece yerdeyken): her seyi durdur
   for _, k in ipairs(ORDER) do
     local r = rt[k]
