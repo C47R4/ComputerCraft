@@ -21,6 +21,7 @@ local R3 = require("lib.render3d")
 local Score = require("lib.score")
 local Watch = require("lib.watch")
 local ViewSrv = require("lib.viewsrv")
+local Outpost = require("lib.outpost")
 
 local Ctl = { members = {}, units = {}, swarms = {}, outposts = {}, nextCmd = 0, logs = {}, dirty = false,
   autoInternal = false }
@@ -92,7 +93,7 @@ end
 function Ctl.save()
   local data = { units = {}, swarms = {}, members = {}, blocks = Blocks.export(), mapBounds = Map.bounds, outposts = {} }
   for n, o in pairs(Ctl.outposts) do
-    data.outposts[n] = { name = o.name, pos = o.pos, dir = o.dir, server = o.server, points = o.points, autoNext = o.autoNext }
+    data.outposts[n] = { name = o.name, pos = o.pos, dir = o.dir, server = o.server, points = o.points, autoNext = o.autoNext, floor = o.floor }
   end
   for name, u in pairs(Ctl.units) do data.units[name] = u:serialize() end
   for name, sw in pairs(Ctl.swarms) do data.swarms[name] = sw:serialize() end
@@ -148,7 +149,7 @@ function Ctl.load()
   if data.blocks then Blocks.import(data.blocks) end
   if data.mapBounds then Map.bounds = data.mapBounds end
   for n, o in pairs(data.outposts or {}) do
-    Ctl.outposts[n] = { name = n, pos = o.pos, dir = o.dir or 0, server = o.server, points = o.points, autoNext = o.autoNext }
+    Ctl.outposts[n] = { name = n, pos = o.pos, dir = o.dir or 0, server = o.server, points = o.points, autoNext = o.autoNext, floor = o.floor }
   end
   for id, m in pairs(data.members or {}) do
     Ctl.members[id] = { id = id, label = m.label, kind = m.kind, pos = m.pos, dir = m.dir, lastDone = 0, acc = m.acc,
@@ -196,17 +197,66 @@ end
 
 function Ctl.send(id, msg) net.send(id, msg) end
 
+---------------------------------------------------------------- karakol zeminleri
+-- Sunuculu karakollarin zemin bolgeleri (bkz. lib/outpost.lua). Turtle'lara da gonderilir;
+-- turtle zemin bolgesindeki hicbir blogu kazmaz, oraya sadece delikten (dock sutunu) girer.
+local floorCache, floorAt = nil, 0
+function Ctl.floors()
+  if floorCache and U.now() - floorAt < 2 then return floorCache end
+  local list = {}
+  local names = {}
+  for n in pairs(Ctl.outposts) do names[#names + 1] = n end
+  table.sort(names)
+  for _, n in ipairs(names) do
+    local o = Ctl.outposts[n]
+    local cnt = 0
+    for _, u in pairs(Ctl.units) do if u.outpost == n then cnt = cnt + 1 end end
+    local f = Outpost.floorZone(o, cnt)
+    if f then list[#list + 1] = f end
+  end
+  floorCache, floorAt = list, U.now()
+  local ks = {}
+  for i, f in ipairs(list) do ks[i] = f.x .. "," .. f.y .. "," .. f.z .. "," .. f.r end
+  floorCache.key = table.concat(ks, ";")
+  return list
+end
+
+function Ctl.floorOf(o)
+  for _, f in ipairs(Ctl.floors()) do
+    if o and o.pos and f.x == o.pos.x and f.z == o.pos.z and f.y == o.pos.y - 1 then return f end
+  end
+  return nil
+end
+
+function Ctl.isFloor(x, y, z)
+  for _, f in ipairs(Ctl.floors()) do
+    if Outpost.inFloor(f, x, y, z) then return true end
+  end
+  return false
+end
+
+-- Turtle'in bildigi zemin listesi eskiyse gonder
+local function syncFloors(m)
+  local fl = Ctl.floors()
+  if m.floorsKey ~= fl.key and (m.ver or 1) >= 5 then
+    local list = {}
+    for i, f in ipairs(fl) do list[i] = f end
+    net.send(m.id, { t = "floors", list = list })
+    m.floorsKey = fl.key
+  end
+end
+
 -- avoidId verilirse diger turtle'larin durdugu hucrelerden kacinilir (hedef haric)
 function Ctl.path(from, to, max, avoidId)
   if not from or not to then return {}, false end
-  local pass = Map.passable
+  local pass = function(x, y, z) return Map.passable(x, y, z) and not Ctl.isFloor(x, y, z) end
   if avoidId then
     local occ = {}
     for id, m in pairs(Ctl.members) do
       if id ~= avoidId and m.pos and U.online(m) then occ[U.key(m.pos)] = true end
     end
     occ[U.key(to)] = nil
-    pass = function(x, y, z) return not occ[x .. "," .. y .. "," .. z] and Map.passable(x, y, z) end
+    pass = function(x, y, z) return not occ[x .. "," .. y .. "," .. z] and Map.passable(x, y, z) and not Ctl.isFloor(x, y, z) end
   end
   return AStar.find(from, to, pass, max or cfg.astarMax)
 end
@@ -255,6 +305,7 @@ function Ctl.handle(id, msg)
     m.ver = msg.ver or 1
     m.lastSeen = now
     if msg.t == "hello" then
+      m.floorsKey = nil
       if m.unit and wasOff then
         Ctl.log("#" .. id .. " (" .. tostring(m.unit) .. "/" .. tostring(m.slot) .. ") yeniden baglandi")
       end
@@ -262,6 +313,7 @@ function Ctl.handle(id, msg)
       net.send(id, { t = "lists", entries = Blocks.export() })
       if m.pending and m.lastCmd then net.send(id, m.lastCmd) end
     end
+    syncFloors(m)
   elseif not m then
     net.send(id, { t = "hello_req" })
   elseif msg.t == "ack" then
@@ -995,7 +1047,9 @@ function Ctl.onStation(id, msg)
     Ctl.log("Karakol " .. msg.name .. " artik sunucu #" .. id .. " tarafindan yonetiliyor")
   end
   local changed = not U.eq(o.pos, msg.dock) or o.dir ~= msg.dir or #(o.points or {}) ~= #(msg.points or {})
+  if (o.floor ~= false) ~= (msg.floor ~= false) then changed = true end
   o.pos, o.dir, o.server = msg.dock, msg.dir or 0, id
+  o.floor = msg.floor ~= false
   o.points = msg.points or {}
   o.status = msg.status
   o.lastSeen = U.now()

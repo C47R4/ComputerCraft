@@ -625,9 +625,11 @@ function Unit:digPath(m, target, res, maxNodes, allowTarget)
   end
   if allowTarget then occ[U.key(target)] = nil end
   local miner = m.kind ~= "loader"
+  local isFloor = self.ctl.isFloor
   local function pass(x, y, z)
     local key = x .. "," .. y .. "," .. z
     if occ[key] or (res and res[key]) then return false end
+    if isFloor and isFloor(x, y, z) then return false end
     if Map.passable(x, y, z) then return true end
     if not miner then return false end
     local n = Map.get(x, y, z)
@@ -733,6 +735,13 @@ function Unit:deploy()
 
   local function fail(why)
     if self.state == st then self:setState("paused", "Deploy basarisiz: " .. why) end
+  end
+
+  -- karakolda park etmislerse zemini kazmadan dock sutunundan in
+  do
+    local o = self.outpost and self.ctl.outposts[self.outpost]
+    local f = o and self.ctl.floorOf and self.ctl.floorOf(o)
+    if f and self:leaveOutpost(o, f, st) == nil then return end
   end
 
   -- 0) Uzaksa (ornegin karakoldan) once konvoyla formasyonun arkasina gel
@@ -1364,6 +1373,242 @@ function Unit:cruiseVia(m, target, k)
   }
 end
 
+---------------------------------------------------------------- karakol zemini
+-- Sunuculu karakolda zemin katmani (dock.y-1) sadece dock sutunundan gecilir (bkz. lib/outpost.lua).
+-- Gelis: lider galeriyi (y-3, seridin alti) ve sutunu kazar; diger miner'lar kendi katlarinda
+-- gelip kendi ceplerine (galerinin yani, k. park yerinin alti) cikar, sirayla galeriden sutuna,
+-- oradan dock'a ve park yerine gider. Gidis: tersi (park -> dock -> sutun -> galeri -> cep).
+local function cat(...)
+  local r = {}
+  for _, t in ipairs({ ... }) do for _, c in ipairs(t) do r[#r + 1] = c end end
+  return r
+end
+
+-- Galeride dock sutunundan her loader cebine ugrayip dock sutununa donen yol (baslangic haric)
+local function loaderTour(o, ks)
+  local G = Outpost.galleryY(o)
+  local p, cur = {}, 0
+  table.sort(ks)
+  for _, k in ipairs(ks) do
+    if k > cur then
+      for _, c in ipairs(Outpost.underRun(o, cur + 1, k, G)) do p[#p + 1] = c end
+      cur = k
+    end
+    p[#p + 1] = Outpost.pocket(o, k, G)
+    p[#p + 1] = Outpost.under(o, k, G)
+  end
+  if cur > 0 then
+    for _, c in ipairs(Outpost.underRun(o, cur - 1, 0, G)) do p[#p + 1] = c end
+  end
+  return p
+end
+
+-- Karakolda (zeminin ustunde) duran turtle'in dock'a yolu; bilinmeyen yerdeyse nil
+local function toDock(o, pos)
+  local where, j = Outpost.locate(o, pos)
+  if where == "dock" then return {} end
+  if where == "lane" then return Outpost.route(o, { pos = pos, j = j }, { pos = Outpost.lane(o, 0), j = 0 }) end
+  if where == "park" then return Outpost.pathToDock(o, j) end
+  return nil
+end
+
+-- Dock'tan asagi, k. turtle'in galerideki cebine. Baslangic haric.
+local function exitPath(o, k)
+  local G = Outpost.galleryY(o)
+  return cat(Outpost.column(o, o.pos.y - 1, G), Outpost.underRun(o, 1, k, G), { Outpost.pocket(o, k, G) })
+end
+
+-- Galerideki cepten dock'a. Baslangic haric.
+local function entryPath(o, k)
+  local G = Outpost.galleryY(o)
+  return cat(Outpost.underRun(o, k, 0, G), Outpost.column(o, G + 1, o.pos.y))
+end
+
+local function aboveFloor(f, p)
+  return p and p.y > f.y and math.abs(p.x - f.x) <= f.r and math.abs(p.z - f.z) <= f.r
+end
+
+-- Karakolda (zeminin ustunde) duran uyeleri dock sutunundan zeminin altina indir.
+-- only: verilirse sadece bu slotlar. Donus: true | nil (iptal)
+function Unit:leaveOutpost(o, f, st, only)
+  local base = self:outpostBase(o)
+  local miners, loaders, k = {}, {}, {}
+  local n = 0
+  for _, slot in ipairs(self:slotList()) do
+    local m = self:member(slot)
+    if U.online(m) and m.pos then
+      n = n + 1
+      k[slot] = base + n
+      if aboveFloor(f, m.pos) and (not only or only[slot]) then
+        if IS_LOADER[slot] then loaders[#loaders + 1] = slot else miners[#miners + 1] = slot end
+      end
+    end
+  end
+  if #miners + #loaders == 0 then return true end
+  self:log(("Karakoldan dock sutunuyla iniliyor (%d turtle)"):format(#miners + #loaders))
+  local ks = {}
+  for _, ls in ipairs(loaders) do ks[#ks + 1] = k[ls] end
+  -- Herkes ayni yone gider (park -> serit -> dock -> sutun -> galeri -> cep): tren gibi ayni anda.
+  -- Sadece ilk miner loader ceplerini kazarken galeride geri doner; o once tek basina iner.
+  local function cmdFor(slot, out)
+    local m = self:member(slot)
+    local pre, via = toDock(o, m.pos), nil
+    if not pre then
+      if IS_LOADER[slot] then
+        local reached
+        pre, reached = self:path(m, Outpost.lane(o, 0), 20000, true)
+        if not reached then
+          self:log(slot .. " dock'a bilinen yol yok; yerlesirken tekrar denenecek")
+          return nil
+        end
+      else
+        pre, via = {}, { Outpost.lane(o, 0) }
+      end
+    end
+    return { pos = out[#out], path = cat(pre, out), via = via }
+  end
+  local function run(list)
+    if not self:lockDock(o, st) then return nil end
+    local ids, dest = {}, {}
+    for _, e in ipairs(list) do
+      local c = cmdFor(e.slot, e.out)
+      if c then ids[e.slot] = self:issue(e.slot, "goto", c); dest[e.slot] = c.pos end
+    end
+    if next(ids) then self:waitAll(ids, 900, st) end
+    if o.lockedBy == self.name then o.lockedBy = nil end
+    if self.state ~= st then return nil end
+    for slot, p in pairs(dest) do
+      local m = self:member(slot)
+      if not U.eq(m.pos, p) then self:log(slot .. " karakoldan inemedi: " .. tostring(m.lastWhy)) end
+    end
+    return true
+  end
+  local batch = {}
+  for i, slot in ipairs(miners) do
+    if i == 1 and #ks > 0 then
+      local G = Outpost.galleryY(o)
+      local out = cat(Outpost.column(o, o.pos.y - 1, G), loaderTour(o, ks),
+        Outpost.underRun(o, 1, k[slot], G), { Outpost.pocket(o, k[slot], G) })
+      if run({ { slot = slot, out = out } }) == nil then return nil end
+    else
+      batch[#batch + 1] = { slot = slot, out = exitPath(o, k[slot]) }
+    end
+  end
+  for _, slot in ipairs(loaders) do batch[#batch + 1] = { slot = slot, out = exitPath(o, k[slot]) } end
+  if #batch > 0 and run(batch) == nil then return nil end
+  return true
+end
+
+-- Zeminli karakola gelis (lider + miner'lar). Donus: true | nil (iptal / basarisiz)
+function Unit:floorArrive(o, f, st, idx, order, maxK, fail)
+  local Y, G = o.pos.y, Outpost.galleryY(o)
+  local function atPark(slot)
+    local m = self:member(slot)
+    return m and m.pos and U.eq(m.pos, Outpost.park(o, idx[slot]))
+  end
+  -- karakolda ama kendi park yerinde olmayanlar once asagi insin
+  local stray = {}
+  local any = false
+  for _, slot in ipairs(order) do
+    if not atPark(slot) and aboveFloor(f, self:member(slot).pos) then stray[slot] = true; any = true end
+  end
+  if any and self:leaveOutpost(o, f, st, stray) == nil then return nil end
+
+  -- 1) Lider: galeri (seridin sonundan dock sutununa), sutun, serit, loader park yerleri ve cepleri
+  local leader = self:member("leader")
+  if U.online(leader) and idx.leader and not atPark("leader") then
+    local far = Outpost.under(o, maxK + 2, G)
+    local id = self:issue("leader", "goto", { pos = far })
+    if not self:waitAll({ leader = id }, 1800, st) or not U.eq(leader.pos, far) then
+      return fail("lider karakolun altina varamadi (" .. tostring(leader.lastWhy) .. ")")
+    end
+    if not self:lockDock(o, st) then return nil end
+    id = self:issue("leader", "goto", { pos = Outpost.lane(o, 0),
+      path = cat(Outpost.underRun(o, maxK + 1, 0, G), Outpost.column(o, G + 1, Y)) })
+    if not self:waitAll({ leader = id }, 600, st) or not U.eq(leader.pos, Outpost.lane(o, 0)) then
+      return fail("lider dock sutunundan cikamadi (" .. tostring(leader.lastWhy) .. ")")
+    end
+    local dock0 = { pos = Outpost.lane(o, 0), j = 0 }
+    if maxK >= 1 then
+      local endL = { pos = Outpost.lane(o, maxK), j = maxK }
+      id = self:issue("leader", "goto", { pos = endL.pos, path = Outpost.route(o, dock0, endL) })
+      if not self:waitAll({ leader = id }, 300, st) then return fail("lider seridi kazamadi") end
+      id = self:issue("leader", "goto", { pos = dock0.pos, path = Outpost.route(o, endL, dock0) })
+      if not self:waitAll({ leader = id }, 300, st) then return fail("lider dock'a donemedi") end
+    end
+    local ks = {}
+    for _, ls in ipairs(Unit.LOADERS) do
+      if idx[ls] then
+        ks[#ks + 1] = idx[ls]
+        id = self:issue("leader", "goto", { pos = Outpost.park(o, idx[ls]), path = Outpost.pathFromDock(o, idx[ls]) })
+        if not self:waitAll({ leader = id }, 300, st) then return fail("loader park yeri kazilamadi") end
+        id = self:issue("leader", "goto", { pos = dock0.pos, path = Outpost.pathToDock(o, idx[ls]) })
+        if not self:waitAll({ leader = id }, 300, st) then return fail("lider dock'a donemedi") end
+      end
+    end
+    if #ks > 0 then
+      -- loaderlarin karakoldan inerken kullanacagi galeri cepleri
+      id = self:issue("leader", "goto", { pos = dock0.pos,
+        path = cat(Outpost.column(o, Y - 1, G), loaderTour(o, ks), Outpost.column(o, G + 1, Y)) })
+      if not self:waitAll({ leader = id }, 600, st) then return fail("loader cepleri kazilamadi") end
+    end
+    id = self:issue("leader", "goto", { pos = Outpost.park(o, idx.leader), path = Outpost.pathFromDock(o, idx.leader), face = o.dir })
+    if not self:waitAll({ leader = id }, 300, st) then return fail("lider park edemedi") end
+    if o.lockedBy == self.name then o.lockedBy = nil end
+  end
+
+  -- 2) Diger miner'lar: kendi katlarinda gelip galerideki ceplerine (ayni anda), sonra sirayla
+  --    galeriden sutuna ve park yerine
+  local ids, wait = {}, {}
+  for _, slot in ipairs(order) do
+    if slot ~= "leader" and not IS_LOADER[slot] and not atPark(slot) then
+      local m = self:member(slot)
+      local k = idx[slot]
+      local cy = Outpost.layerY(o, k)
+      local pk = Outpost.pocket(o, k, G)
+      wait[#wait + 1] = slot
+      ids[slot] = self:issue(slot, "goto", { pos = pk,
+        via = { { x = m.pos.x, y = cy, z = m.pos.z }, { x = pk.x, y = cy, z = pk.z } } })
+    end
+  end
+  if next(ids) and not self:waitAll(ids, 1800, st) and self.state ~= st then return nil end
+  -- cepten park yerine: hepsi ayni yone (galeri -> sutun -> dock -> serit -> park), ayni anda
+  for _ = 1, 3 do
+    local ids, any = {}, false
+    if not self:lockDock(o, st) then return nil end
+    for _, slot in ipairs(wait) do
+      local m = self:member(slot)
+      local k = idx[slot]
+      local pocket = Outpost.pocket(o, k, G)
+      if U.online(m) and m.pos and not atPark(slot) then
+        any = true
+        if U.eq(m.pos, pocket) then
+          ids[slot] = self:issue(slot, "goto", { pos = Outpost.park(o, k), face = o.dir,
+            path = cat(entryPath(o, k), Outpost.pathFromDock(o, k)) })
+        end
+      end
+    end
+    if next(ids) then self:waitAll(ids, 900, st) end
+    if o.lockedBy == self.name then o.lockedBy = nil end
+    if self.state ~= st then return nil end
+    if not any then break end
+    -- cebine varamamis olanlar tekrar cebe
+    ids = {}
+    for _, slot in ipairs(wait) do
+      local m = self:member(slot)
+      local pocket = Outpost.pocket(o, idx[slot], G)
+      if U.online(m) and m.pos and not atPark(slot) and not U.eq(m.pos, pocket) then
+        ids[slot] = self:issue(slot, "goto", { pos = pocket })
+      end
+    end
+    if next(ids) and not self:waitAll(ids, 600, st) and self.state ~= st then return nil end
+  end
+  for _, slot in ipairs(wait) do
+    if not atPark(slot) then self:log(slot .. " park yerine varamadi: " .. tostring(self:member(slot).lastWhy)) end
+  end
+  return true
+end
+
 function Unit:returnToOutpost(o, st)
   self:log("Karakola donuluyor: " .. o.name .. " @" .. U.key(o.pos))
   local base = self:outpostBase(o)
@@ -1397,47 +1642,53 @@ function Unit:returnToOutpost(o, st)
     if self.state == st then self:setState("paused", "Karakola donus basarisiz: " .. why) end
   end
 
-  -- 1) Lider seridi (en uzaktan dock'a) ve loaderlarin park yerlerini kazar
-  if U.online(leader) then
-    local id = self:issue("leader", "goto", { pos = Outpost.lane(o, maxK), via = self:cruiseVia(leader, Outpost.lane(o, maxK), idx.leader) })
-    if not self:waitAll({ leader = id }, 1800, st) then return fail("lider karakola varamadi") end
-    -- serit ve dock'u kullanirken kilitle (baska turtle hizmet almasin)
-    if not self:lockDock(o, st) then return end
-    id = self:issue("leader", "goto", { pos = Outpost.lane(o, 0) })
-    if not self:waitAll({ leader = id }, 300, st) then return fail("lider seridi kazamadi") end
-    for _, ls in ipairs(Unit.LOADERS) do
-      if idx[ls] then
-        id = self:issue("leader", "goto", { pos = Outpost.park(o, idx[ls]), path = Outpost.pathFromDock(o, idx[ls]) })
-        if not self:waitAll({ leader = id }, 300, st) then return fail("loader park yeri kazilamadi") end
-        id = self:issue("leader", "goto", { pos = Outpost.lane(o, 0), path = Outpost.pathToDock(o, idx[ls]) })
-        if not self:waitAll({ leader = id }, 300, st) then return fail("lider dock'a donemedi") end
+  local floor = self.ctl.floorOf and self.ctl.floorOf(o)
+  if floor then
+    if not self:floorArrive(o, floor, st, idx, order, maxK, fail) then return end
+  else
+    -- 1) Lider seridi (en uzaktan dock'a) ve loaderlarin park yerlerini kazar
+    if U.online(leader) then
+      local id = self:issue("leader", "goto", { pos = Outpost.lane(o, maxK), via = self:cruiseVia(leader, Outpost.lane(o, maxK), idx.leader) })
+      if not self:waitAll({ leader = id }, 1800, st) then return fail("lider karakola varamadi") end
+      -- serit ve dock'u kullanirken kilitle (baska turtle hizmet almasin)
+      if not self:lockDock(o, st) then return end
+      id = self:issue("leader", "goto", { pos = Outpost.lane(o, 0) })
+      if not self:waitAll({ leader = id }, 300, st) then return fail("lider seridi kazamadi") end
+      for _, ls in ipairs(Unit.LOADERS) do
+        if idx[ls] then
+          id = self:issue("leader", "goto", { pos = Outpost.park(o, idx[ls]), path = Outpost.pathFromDock(o, idx[ls]) })
+          if not self:waitAll({ leader = id }, 300, st) then return fail("loader park yeri kazilamadi") end
+          id = self:issue("leader", "goto", { pos = Outpost.lane(o, 0), path = Outpost.pathToDock(o, idx[ls]) })
+          if not self:waitAll({ leader = id }, 300, st) then return fail("lider dock'a donemedi") end
+        end
       end
+      id = self:issue("leader", "goto", { pos = Outpost.park(o, idx.leader), path = Outpost.pathFromDock(o, idx.leader), face = o.dir })
+      if not self:waitAll({ leader = id }, 300, st) then return fail("lider park edemedi") end
+      o.lockedBy = nil
     end
-    id = self:issue("leader", "goto", { pos = Outpost.park(o, idx.leader), path = Outpost.pathFromDock(o, idx.leader), face = o.dir })
-    if not self:waitAll({ leader = id }, 300, st) then return fail("lider park edemedi") end
-    o.lockedBy = nil
-  end
 
-  -- 2) Diger miner'lar park yerlerine (kazarak)
-  local ids = {}
-  for _, slot in ipairs(order) do
-    if slot ~= "leader" and not IS_LOADER[slot] then
-      local m = self:member(slot)
-      ids[slot] = self:issue(slot, "goto", { pos = Outpost.park(o, idx[slot]), face = o.dir,
-        via = self:cruiseVia(m, Outpost.park(o, idx[slot]), idx[slot]) })
-    end
-  end
-  if not self:waitAll(ids, 1800, st) and self.state ~= st then return end
-  -- varamayanlari tek tek tekrar gonder
-  for _, slot in ipairs(order) do
-    if slot ~= "leader" and not IS_LOADER[slot] then
-      local m = self:member(slot)
-      for _ = 1, 3 do
-        if not (U.online(m) and m.pos) or U.eq(m.pos, Outpost.park(o, idx[slot])) then break end
-        local id = self:issue(slot, "goto", { pos = Outpost.park(o, idx[slot]), face = o.dir })
-        if not self:waitAll({ [slot] = id }, 300, st) and self.state ~= st then return end
+    -- 2) Diger miner'lar park yerlerine (kazarak)
+    local ids = {}
+    for _, slot in ipairs(order) do
+      if slot ~= "leader" and not IS_LOADER[slot] then
+        local m = self:member(slot)
+        ids[slot] = self:issue(slot, "goto", { pos = Outpost.park(o, idx[slot]), face = o.dir,
+          via = self:cruiseVia(m, Outpost.park(o, idx[slot]), idx[slot]) })
       end
     end
+    if not self:waitAll(ids, 1800, st) and self.state ~= st then return end
+    -- varamayanlari tek tek tekrar gonder
+    for _, slot in ipairs(order) do
+      if slot ~= "leader" and not IS_LOADER[slot] then
+        local m = self:member(slot)
+        for _ = 1, 3 do
+          if not (U.online(m) and m.pos) or U.eq(m.pos, Outpost.park(o, idx[slot])) then break end
+          local id = self:issue(slot, "goto", { pos = Outpost.park(o, idx[slot]), face = o.dir })
+          if not self:waitAll({ [slot] = id }, 300, st) and self.state ~= st then return end
+        end
+      end
+    end
+
   end
 
   -- 3) Loaderlar (bilinen hava uzerinden, gerekirse eskortla); serit kullanilabilecegi icin kilitli

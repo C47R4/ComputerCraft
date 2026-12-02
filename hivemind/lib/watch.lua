@@ -143,7 +143,7 @@ local function collect(ctl)
             { ent = ent, pos = m.pos, after = 20, mid = id,
               hint = "Chunk yuklu degilse turtle donar. loaderRadius ayari Advanced Peripherals ayariyla ayni mi?" })
         end
-        if (m.ver or 1) < 4 then
+        if (m.ver or 1) < 5 then
           add("ver:" .. id, "info", label(m) .. " eski ajan surumu (" .. tostring(m.ver) .. "): 'update' ile guncelleyin",
             { ent = ent, mid = id })
         end

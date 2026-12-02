@@ -76,7 +76,9 @@ Karakola bir bilgisayar koyup `station.lua` çalıştırırsan karakol bir sunuc
   **boşaltma noktası** (turtle sandığa bırakır). Birden fazla olabilir; turtle'lar farklı noktalarda **aynı anda** hizmet alır.
 - Sunucunun tek işi: boşaltma sandıklarındaki her eşyaya bakar; **yakıtsa yakıt noktalarının sandığına**,
   değilse **genel depoya** taşır. Temizlik/ayıklama yapmaz (genel depoyu sonradan kendi sistemin, ör. trenle toplar).
-- Bir noktaya atanmamış her sandık **genel depodur**.
+- Bir noktaya atanmamış her sandık **genel depodur**. Sandık yerine Create **item vault** da olur
+  (karışık da kullanılabilir); her vault'a **tek** kablolu modem takın, iki modem aynı vault'u iki depo gösterir.
+  Turtle'lar sandık, varil, vault, shulker ve ComputerCraft bloklarını (bilgisayar, modem, kablo) asla kazmaz.
 - Yakıt stoğu ve depo doluluğu kontrolcüye bildirilir (panel `MENU > KARAKOLLAR`, terminal `outposts`).
   Yakıt noktası boşsa ya da genel depo doluysa uyarı düşer; turtle'lar stoğu olan yakıt noktasını tercih eder.
 
@@ -91,11 +93,15 @@ wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hivemind/ins
 name base                                        -- karakol adı (kontrolcüde bu adla görünür)
 dock 20 60 2                                     -- şeridin başı
 dir east                                         -- şerit ve park sırası yönü
-chests                                           -- kablolu ağdaki sandıklar ve rolleri
-point add deposit 21 60 1 down minecraft:chest_1 -- turtle (21,60,1)'de durur, altındaki sandığa bırakır
-point add fuel    22 60 1 up   minecraft:chest_2 -- turtle (22,60,1)'de durur, üstündeki sandıktan yakıt çeker
+chests                         -- kablolu ağdaki sandıklar (numaralı) ve rolleri
+point add deposit 21 60 1 down 1   -- turtle (21,60,1)'de durur, altındaki 1 numaralı sandığa bırakır
+point add fuel    22 60 1 up   2   -- turtle (22,60,1)'de durur, üstündeki 2 numaralı sandıktan yakıt çeker
 points / point del <id> / status
+floor on|off                   -- dock'un altı zemin (varsayılan on, aşağıya bakın)
 ```
+- Sandık numara (`chests` listesindeki sıra) ya da adıyla (`minecraft:chest_1`) verilebilir. Numara, kablolu ağa
+  sandık eklenince/çıkarılınca değişebilir; nokta eklemeden hemen önce `chests` ile bakın.
+- Konsolda yazamadığınız karakter varsa **Ctrl+V** ile yapıştırabilirsiniz (sadece ilk satır); **yukarı ok** önceki komutu getirir.
 - Turtle'ın durduğu nokta hücresi **şeride bitişik** olmalı (şeridin sol yanı, üstü ya da altı; sağ taraf park sırası)
   ve dock'tan en az 1 blok ileride. Sunucu geçersiz noktayı reddeder.
 - Sonra kontrolcüde birimi bağla: `attach alpha base`. Karakolun ayarları sunucudan yönetilir.
@@ -106,6 +112,23 @@ points / point del <id> / status
    [D]  [L1][L2][L3]...        <- şerit (sadece yürürken kilitlenir)
         [P1][P2][P3]...        <- park yerleri
 ```
+
+**Zemin** (`floor on`, varsayılan): dock'un altındaki blok katmanı (`dock.y - 1`) zemindir. Turtle'lar bu katmana
+**sadece dock'un x,z sütunundan** girer; katmanın başka hiçbir bloğunu kazmaz, oradan geçmez. Karakolun her yerine
+zemin döşeyebilirsiniz; tek delik dock'un tam altıdır (turtle'lar ilk gelişte açar).
+```
+ yandan görünüm (dir east)
+   y     [D][L1][L2][L3]...     dock + şerit (park sırası bir yanda)
+   y-1   ##[ ]##########...     ZEMİN: sadece dock'un altı delik
+   y-2   ##[ ]##########...     sütun
+   y-3   ##[ ][ ][ ][ ][ ]...   galeri (şeridin altı); yanında her turtle'ın cebi (park yerinin altı)
+```
+- Gelirken: lider galeriyi ve sütunu kazar, şeride çıkar; diğerleri kendi katlarından ceplerine gelir, sonra
+  hep birlikte galeri → sütun → dock → şerit → park yeri.
+- Giderken tersi: park → şerit → dock → sütun → galeri → cep; kazı oradan başlar.
+- Zemin bölgesi dock'un etrafında en az 32 blok (bağlı ekip arttıkça büyür). Dock'un 2-3 blok altını boş
+  bırakın (sütun ve galeri), oraya bir şey kurmayın.
+- Turtle'ların zemini bilmesi için ajanın güncel olması gerekir (`update`; eski ajan için panelde uyarı çıkar).
 
 ### Basit karakol (sunucusuz)
 

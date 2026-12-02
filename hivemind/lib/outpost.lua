@@ -83,6 +83,70 @@ function O.laneIndex(o, p)
   return j
 end
 
+---------------------------------------------------------------- zemin
+-- Sunuculu karakolda dock'un altindaki blok katmani (y = dock.y - 1) zemindir: turtle'lar bu
+-- katmana sadece dock'un x,z sutunundan (delik) girer, katmanin baska hicbir blogunu kazmaz.
+-- Karakola alttan gelen her turtle bu sutundan dock'a cikar, giderken ayni sutundan iner.
+--
+--   y        dock + serit + park sirasi
+--   y-1      ZEMIN (sadece dock sutunu delik)
+--   y-2      sutun
+--   y-3      galeri: seridin altinda, dock sutunundan seridin sonuna; yaninda (k. park yerinin
+--            altinda) her turtle'in cebi. Karakoldan inen turtle cebinde bekler.
+--   y-2-k    k. turtle'in karakola gelirken kullandigi kat (yollar kesismez), cebinin altindan cikar
+
+-- Zemin bolgesi: { y, x, z (delik), r (yatay yaricap) } ya da nil (sunucusuz / kapali)
+function O.floorZone(o, nUnits)
+  if not (o and o.server and o.pos) or o.floor == false then return nil end
+  local maxJ = 0
+  for _, p in ipairs(o.points or {}) do
+    local j = p.pos and O.laneIndex(o, p.pos)
+    if j and j > maxJ then maxJ = j end
+  end
+  local ext = O.PER_UNIT * math.max(1, nUnits or 1) + maxJ + 8
+  return { y = o.pos.y - 1, x = o.pos.x, z = o.pos.z, r = math.max(32, ext) }
+end
+
+-- Hucre zemin bolgesinde mi (delik haric)?
+function O.inFloor(f, x, y, z)
+  return f ~= nil and y == f.y and x ~= nil and math.abs(x - f.x) <= f.r and math.abs(z - f.z) <= f.r
+    and not (x == f.x and z == f.z)
+end
+
+function O.galleryY(o) return o.pos.y - 3 end
+function O.layerY(o, k) return o.pos.y - 2 - k end
+
+-- Seridin j. hucresinin / k. park yerinin altinda, y yuksekliginde
+function O.under(o, j, y) local p = O.lane(o, j); p.y = y; return p end
+function O.pocket(o, k, y) local p = O.park(o, k); p.y = y; return p end
+
+-- Dock sutunu: y1'den y2'ye (ikisi dahil, sirayla)
+function O.column(o, y1, y2)
+  local p, s = {}, (y2 >= y1) and 1 or -1
+  for y = y1, y2, s do p[#p + 1] = { x = o.pos.x, y = y, z = o.pos.z } end
+  return p
+end
+
+-- Seridin altinda j1'den j2'ye (ikisi dahil)
+function O.underRun(o, j1, j2, y)
+  local p, s = {}, (j2 >= j1) and 1 or -1
+  for j = j1, j2, s do p[#p + 1] = O.under(o, j, y) end
+  return p
+end
+
+-- Bir konum karakolda nerede: "dock" | "lane", j | "park", k | nil
+function O.locate(o, p)
+  if not (p and o.pos) or p.y ~= o.pos.y then return nil end
+  local h = U.DIRS[o.dir or 0]
+  local hx, hz, rx, rz = h.x, h.z, -h.z, h.x
+  local dx, dz = p.x - o.pos.x, p.z - o.pos.z
+  local j, lat = dx * hx + dz * hz, dx * rx + dz * rz
+  if j == 0 and lat == 0 then return "dock", 0 end
+  if j >= 1 and lat == 0 then return "lane", j end
+  if j >= 1 and lat == 1 then return "park", j end
+  return nil
+end
+
 -- Seritte bir yerden digerine yol (baslangic haric).
 -- from/to: { pos=, j= } ; pos serit hucresi degilse once/sonra seride girilir
 function O.route(o, from, to)

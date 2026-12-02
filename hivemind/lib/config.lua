@@ -17,7 +17,7 @@ local cfg = {
   invCheckEvery = 40,       -- her N harekette tam envanter kontrolu (gozden kacanlari atar)
 
   -- Asla kirilmayacak bloklar (tam isme pattern)
-  protectedPatterns = { "bedrock", "^computercraft:", "chest", "spawner", "shulker", "barrel" },
+  protectedPatterns = { "bedrock", "^computercraft:", "chest", "spawner", "shulker", "barrel", "vault" },
 
   -- Yakit sayilan esyalar
   fuelItems = {

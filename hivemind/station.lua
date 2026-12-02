@@ -15,14 +15,15 @@ local net = require("lib.net")
 local Outpost = require("lib.outpost")
 
 local CFG_FILE = "/hivemind/station.cfg"
-local S = { name = nil, dock = nil, dir = 0, points = {}, nextId = 1 }
+local S = { name = nil, dock = nil, dir = 0, points = {}, nextId = 1, floor = true }
 local status = { fuel = 0, storageFree = 0, storageSlots = 0, pending = 0, moved = 0, warn = nil }
 local controller = nil
 
 ---------------------------------------------------------------- kayit
 local function save()
   local f = fs.open(CFG_FILE, "w")
-  f.write(textutils.serialize({ name = S.name, dock = S.dock, dir = S.dir, points = S.points, nextId = S.nextId }))
+  if not f then printError("Ayarlar kaydedilemedi (disk dolu?)"); return end
+  f.write(textutils.serialize({ name = S.name, dock = S.dock, dir = S.dir, points = S.points, nextId = S.nextId, floor = S.floor }))
   f.close()
 end
 
@@ -33,6 +34,7 @@ local function load()
   f.close()
   if type(d) == "table" then
     S.name, S.dock, S.dir, S.points, S.nextId = d.name, d.dock, d.dir or 0, d.points or {}, d.nextId or 1
+    S.floor = d.floor ~= false
   end
 end
 
@@ -51,6 +53,17 @@ local function inventories()
   end
   table.sort(r)
   return r
+end
+
+-- Sandik: numara ('chests' listesindeki sira) ya da modem adi
+local function resolveChest(a)
+  local i = tonumber(a)
+  if i then
+    local list = inventories()
+    if not list[i] then error("sandik #" .. a .. " yok ('chests' ile bakin)", 0) end
+    return list[i]
+  end
+  return a
 end
 
 local function pointOfChest(n)
@@ -142,7 +155,7 @@ local function announce()
   for _, p in ipairs(S.points) do
     pts[#pts + 1] = { id = p.id, type = p.type, pos = p.pos, side = p.side, stock = p.stock }
   end
-  local msg = { t = "station", name = S.name, dock = S.dock, dir = S.dir, points = pts, status = status }
+  local msg = { t = "station", name = S.name, dock = S.dock, dir = S.dir, points = pts, status = status, floor = S.floor }
   if controller then net.send(controller, msg) else net.broadcast(msg) end
 end
 
@@ -171,11 +184,13 @@ local HELP = [[
 name <ad>                     karakol adi
 dock <x> <y> <z>              serit baslangici (dock)
 dir north|east|south|west     serit/park yonu
-chests                        bagli sandiklar
+chests                        bagli sandiklar (numarali)
 point add fuel|deposit <x> <y> <z> <up|down> <sandik>
    turtle'in duracagi hucre + sandigin o hucreye gore
-   yonu + sandigin modem adi (chests listesinden)
+   yonu + sandigin numarasi ya da adi (chests listesi)
 point del <id>     points     status     exit
+floor on|off       dock'un alti zemin: turtle'lar zemin
+   katina sadece dock sutunundan girer (varsayilan on)
 Noktalar seride bitisik olmali (sol, ust ya da alt),
 dock'tan en az 1 blok ileride. Atanmamis sandiklar
 genel depodur.]]
@@ -200,12 +215,12 @@ CMDS.dir = function(a)
   save(); print("Tamam")
 end
 CMDS.chests = function()
-  for _, n in ipairs(inventories()) do
+  for i, n in ipairs(inventories()) do
     local p = pointOfChest(n)
     local inv = peripheral.wrap(n)
     local used = 0
     for _ in pairs(inv.list()) do used = used + 1 end
-    print(("%-24s %-18s %d/%d"):format(n, p and (p.type .. " #" .. p.id) or "genel depo", used, inv.size()))
+    print(("%2d %-22s %-14s %d/%d"):format(i, n, p and (p.type .. " #" .. p.id) or "genel depo", used, inv.size()))
   end
 end
 CMDS.point = function(a)
@@ -215,8 +230,9 @@ CMDS.point = function(a)
     local x, y, z = tonumber(a[3]), tonumber(a[4]), tonumber(a[5])
     local side, chest = a[6], a[7]
     if not (x and y and z) or (side ~= "up" and side ~= "down") or not chest then
-      error("point add fuel|deposit <x> <y> <z> <up|down> <sandik>", 0)
+      error("point add fuel|deposit <x> <y> <z> <up|down> <sandik no>", 0)
     end
+    chest = resolveChest(chest)
     if not S.dock then error("once dock ayarlayin", 0) end
     if not isInventory(chest) then error("sandik bulunamadi: " .. chest .. " ('chests' ile bakin)", 0) end
     if pointOfChest(chest) then error("bu sandik zaten bir noktada", 0) end
@@ -226,7 +242,7 @@ CMDS.point = function(a)
     S.points[#S.points + 1] = { id = S.nextId, type = kind, pos = pos, side = side, chest = chest }
     S.nextId = S.nextId + 1
     save(); announce()
-    print("Nokta eklendi (serit " .. j .. ")")
+    print("Nokta eklendi: #" .. (S.nextId - 1) .. " " .. kind .. " -> " .. chest .. " (serit " .. j .. ")")
   elseif a[1] == "del" then
     local id = tonumber(a[2])
     for i, p in ipairs(S.points) do
@@ -237,6 +253,11 @@ CMDS.point = function(a)
     error("point add|del", 0)
   end
 end
+CMDS.floor = function(a)
+  if a[1] == "on" then S.floor = true elseif a[1] == "off" then S.floor = false
+  else print("Zemin: " .. (S.floor and "on" or "off")); return end
+  save(); announce(); print("Tamam")
+end
 CMDS.points = function()
   for _, p in ipairs(S.points) do
     print(("#%d %-7s %s %s %s%s"):format(p.id, p.type, U.key(p.pos), p.side, p.chest,
@@ -245,7 +266,7 @@ CMDS.points = function()
 end
 CMDS.status = function()
   print("Karakol: " .. tostring(S.name) .. "  dock: " .. (S.dock and U.key(S.dock) or "-") .. " " .. U.dirName(S.dir))
-  print("Kontrolcu: " .. tostring(controller))
+  print("Kontrolcu: " .. tostring(controller) .. "   Zemin: " .. (S.floor and "on" or "off"))
   print(("Yakit stogu: %d   Genel depo: %d/%d bos slot"):format(status.fuel, status.storageFree, status.storageSlots))
   print(("Bekleyen: %d   Tasinan toplam: %d"):format(status.pending, status.moved))
   if status.warn then printError("Uyari: " .. status.warn) end

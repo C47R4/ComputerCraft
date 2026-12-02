@@ -450,6 +450,7 @@ local function makeComputer(opts)
       if PASS[b] then return false, "Nothing to dig here" end
       if b == "minecraft:bedrock" or occupied(x, y, z) then return false, "Unbreakable" end
       World.set(x, y, z, "minecraft:air")
+      if y == 59 and os.getenv("SIM_FLOORLOG") then print(string.format("[%7.2f] ZEMIN KAZILDI %d,%d,%d by #%d (%s) at %d,%d,%d", NOW, x, y, z, c.id, c.label or "?", c.pos.x, c.pos.y, c.pos.z)) end
       if oreCells[K(x, y, z)] then oreCells[K(x, y, z)] = nil; World.oresMined = (World.oresMined or 0) + 1 end
       addItem(DROPS[b] or b, 1)
       return true
@@ -656,7 +657,7 @@ local ctl = makeComputer({ program = "controller.lua", label = "ctl", script = s
 local station = makeComputer({ program = "station.lua", label = "karakol", wired = WIRED, verbose = true, script = {
   { 0.5, "name base" }, { 0.7, "dock 20 60 2" }, { 0.9, "dir east" },
   { 1.1, "point add deposit 21 60 1 down minecraft:chest_1" },
-  { 1.3, "point add fuel 22 60 1 up minecraft:chest_2" },
+  { 1.3, "point add fuel 22 60 1 up 2" },   -- numarayla (chests listesi)
   { 1.5, "point add fuel 20 61 2 up minecraft:chest_3" },  -- dock bitisigi: reddedilmeli
   { 1.7, "chests" },
   { 600, "status" },
@@ -945,6 +946,19 @@ local function dump(name)
   print(name, table.concat(t, ","))
 end
 for _, n in ipairs({ "minecraft:chest_1", "minecraft:chest_2", "minecraft:chest_3", "minecraft:chest_4" }) do dump(n) end
+-- karakol zemini (dock 20,60,2 -> zemin y=59): dock sutunu disinda kazilan zemin bloklari.
+-- Not: sim gps'i x/z'ye +0.5 ekler, turtle'lar konumu bir blok kaymis gorur; dock sutunu
+-- dunyada (19,1)'dir.
+do
+  local holes = {}
+  for x = -20, 80 do for z = -40, 40 do
+    if not (x == 19 and z == 1) then
+      local b = World.blocks[K(x, 59, z)]
+      if b == "minecraft:air" and gen(x, 59, z) ~= "minecraft:air" then holes[#holes + 1] = x .. "," .. z end
+    end
+  end end
+  print("karakol zemininde acilan delik (dock haric):", #holes, table.concat(holes, " ", 1, math.min(#holes, 30)))
+end
 for _, t in ipairs(tlist) do
   local inv = {}
   for i = 1, 16 do local it = t.inv[i]; if it then inv[#inv + 1] = it.name:gsub("minecraft:", "") .. "x" .. it.count end end

@@ -46,6 +46,53 @@ local function isProtected(name)
   return U.matchAny(name, cfg.protectedPatterns)
 end
 
+---------------------------------------------------------------- karakol zemini
+-- Kontrolcu sunuculu karakollarin zemin bolgelerini gonderir: { {y,x,z,r}, ... }.
+-- Bolgedeki (y katmaninda, x,z'ye r uzakliktaki) hucrelere girilmez ve kazilmaz;
+-- sadece (x,z) sutunu (dock'un alti, delik) gecilebilir.
+Nav.floors = {}
+local FLOOR_FILE = "/hivemind/floors.txt"
+
+function Nav.setFloors(list)
+  Nav.floors = type(list) == "table" and list or {}
+  local f = fs.open(FLOOR_FILE, "w")
+  if f then f.write(textutils.serialize(Nav.floors)); f.close() end
+end
+
+function Nav.loadFloors()
+  if not fs.exists(FLOOR_FILE) then return end
+  local f = fs.open(FLOOR_FILE, "r")
+  local d = textutils.unserialize(f.readAll())
+  f.close()
+  if type(d) == "table" then Nav.floors = d end
+end
+
+local function floorZone(f, x, z)
+  return math.abs(x - f.x) <= f.r and math.abs(z - f.z) <= f.r
+end
+
+-- Hucre zemin bolgesinde mi (delik haric)?
+function Nav.isFloor(p)
+  for _, f in ipairs(Nav.floors) do
+    if p.y == f.y and floorZone(f, p.x, p.z) and not (p.x == f.x and p.z == f.z) then return true end
+  end
+  return false
+end
+
+-- Eksen sirasiyla a'dan t'ye giderken zemin katmani deligin disindan gecilecekse o zemini dondur
+local function floorCrossing(a, t, order)
+  if a.y == t.y then return nil end
+  local yi = order:find("y") or 1
+  local xi, zi = order:find("x") or 4, order:find("z") or 4
+  local cx = (xi < yi) and t.x or a.x
+  local cz = (zi < yi) and t.z or a.z
+  local lo, hi = math.min(a.y, t.y), math.max(a.y, t.y)
+  for _, f in ipairs(Nav.floors) do
+    if lo <= f.y and hi >= f.y and floorZone(f, cx, cz) and not (cx == f.x and cz == f.z) then return f end
+  end
+  return nil
+end
+
 function Nav.remember(p, name)
   local k = U.key(p)
   if Nav.seen[k] == nil then
@@ -128,6 +175,7 @@ function Nav.step(m)
   local tries = 0
   local turtleWaits = 0
   local unloaded = 0
+  if Nav.isFloor(Nav.offset(m)) then return false, "zemin" end
   while true do
     Nav.check()
     if Nav.fuel() <= 0 then return false, "fuel" end
@@ -185,7 +233,7 @@ function Nav.stepTo(p)
 end
 
 -- Eksen eksen hedefe git. Inerken once Y, cikarken en son Y.
-function Nav.goTo(t, order)
+local function rawGoTo(t, order)
   if not order then order = (t.y < Nav.pos.y) and "yxz" or "xzy" end
   local lastWhy
   for _ = 1, 3 do
@@ -211,6 +259,19 @@ function Nav.goTo(t, order)
     if U.eq(Nav.pos, t) then return true end
   end
   return false, lastWhy or "unreachable"
+end
+
+-- Karakol zemini varsa zemin katmanini sadece delikten (dock sutunu) gec:
+-- bulundugun katta deligin sutununa git, sutundan hedefin katina gec, sonra hedefe.
+function Nav.goTo(t, order)
+  if not order then order = (t.y < Nav.pos.y) and "yxz" or "xzy" end
+  local f = floorCrossing(Nav.pos, t, order)
+  if not f or Nav.isFloor(t) then return rawGoTo(t, order) end
+  local ok, why = rawGoTo({ x = f.x, y = Nav.pos.y, z = f.z }, "xzy")
+  if not ok then return false, why end
+  ok, why = rawGoTo({ x = f.x, y = t.y, z = f.z }, "y")
+  if not ok then return false, why end
+  return rawGoTo(t, "xzy")
 end
 
 -- Kontrolcunun A* ile hesapladigi yolu izle (loaderlar icin, kazmadan)
@@ -256,7 +317,7 @@ function Nav.yield(avoid)
     local used
     for _, c in ipairs(cands) do
       local p = cellOf(c)
-      if not (avoid and U.eq(p, avoid)) then
+      if not (avoid and U.eq(p, avoid)) and not Nav.isFloor(p) then
         local m = (c == "u" or c == "d") and c or "f"
         if m == "f" then Nav.turnTo(dirOf(c)) end
         local has, data = API[m].inspect()
@@ -314,12 +375,18 @@ function Nav.calibrate()
     return false, "yakit yok: envantere komur koyun"
   end
   local blockers = {}
+  -- yon henuz bilinmiyor: zemin katmanindaysak (delikte) yanlari hic kazma
+  local floorLayer = false
+  for _, f in ipairs(Nav.floors) do
+    if p.y == f.y and math.abs(p.x - f.x) <= f.r + 1 and math.abs(p.z - f.z) <= f.r + 1 then floorLayer = true end
+  end
   for _ = 1, 4 do
     local moved = turtle.forward()
     if not moved then
       local has, data = turtle.inspect()
       if has then
-        if Nav.canDig and not isTurtle(data.name) and not isProtected(data.name) then
+        if Nav.canDig and not isTurtle(data.name) and not isProtected(data.name)
+          and not floorLayer then
           local dug, why = turtle.dig()
           if dug then moved = turtle.forward()
           else blockers[#blockers + 1] = "kazilamadi (" .. tostring(why) .. ")" end

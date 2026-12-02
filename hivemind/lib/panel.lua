@@ -385,6 +385,8 @@ local function outpostEditor(o)
       local items = {
         { label = ("Sunucu #%d  %s"):format(o.server, on and "cevrimici" or "CEVRIMDISI"), fg = on and colors.lime or colors.red },
         { label = "Dock: " .. U.key(o.pos) .. "  park yonu: " .. U.dirName(o.dir), fg = colors.lightGray },
+        { label = "Zemin (y=" .. (o.pos.y - 1) .. "): " .. (o.floor == false and "kapali" or "sadece dock sutunundan gecilir"),
+          fg = colors.lightGray },
         { label = ("Yakit stogu: %s   Genel depo: %s/%s bos slot"):format(tostring(st.fuel or "?"),
           tostring(st.storageFree or "?"), tostring(st.storageSlots or "?")), fg = colors.white },
         { label = ("Bosaltmada bekleyen: %s   Tasinan: %s"):format(tostring(st.pending or "?"), tostring(st.moved or "?")), fg = colors.white },

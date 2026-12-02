@@ -138,6 +138,7 @@ local function dumpToChest()
     if Inv.name[i] and cfg.dumpChests[Inv.name[i]] then slot = i; break end
   end
   if not slot then return false end
+  if Nav.isFloor(Nav.offset("u")) then return false end
   if turtle.detectUp() and not turtle.digUp() then return false end
   turtle.select(slot)
   if not turtle.placeUp() then turtle.select(1); return false end
@@ -261,7 +262,7 @@ end
 local function status(t)
   local f = Nav.fuel()
   return {
-    t = t or "hb", ver = 4, kind = A.kind, label = os.getComputerLabel(),
+    t = t or "hb", ver = 5, kind = A.kind, label = os.getComputerLabel(),
     pos = Nav.pos, dir = Nav.dir, fuel = (f == math.huge) and 999999 or f,
     fuelItems = fuelItemCount(), free = Inv.empties(), full = A.full,
     state = A.state, lastDone = A.lastDone, ores = A.ores, mined = A.mined, dropped = A.dropped,
@@ -361,7 +362,7 @@ end
 CMD.vein = function(c)
   local b = c.bounds
   local function allowed(p)
-    if p.y <= cfg.minY then return false end
+    if p.y <= cfg.minY or Nav.isFloor(p) then return false end
     if not b then return true end
     return p.x >= b.x1 and p.x <= b.x2 and p.z >= b.z1 and p.z <= b.z2 and p.y >= b.y1 and p.y <= b.y2
   end
@@ -667,6 +668,8 @@ local function receiver()
         elseif msg.t == "lists" then
           Blocks.import(msg.entries)
           Blocks.saveFile(LISTS_FILE, Blocks.export())
+        elseif msg.t == "floors" then
+          Nav.setFloors(msg.list)
         elseif msg.t == "ping" then
           send(status())
         elseif msg.t == "update" and type(msg.files) == "table" then
@@ -724,6 +727,7 @@ print("Hivemind ajani basliyor...")
 net.open()
 A.kind = detectKind()
 Nav.canDig = (A.kind ~= "loader")
+Nav.loadFloors()
 local saved = Blocks.loadFile(LISTS_FILE)
 if saved then Blocks.import(saved) end
 Blocks.learned = Blocks.loadFile(LEARN_FILE) or {}
