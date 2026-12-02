@@ -1110,7 +1110,9 @@ function Unit:feedMiners()
         end
         self.lastFeed = U.now()
         if best then
-          local path, reached = self.ctl.path(D.pos, best, 4000, D.id)
+          -- veren miner gerekirse kazarak gelir (kol araligi > 1 iken tuneller arasinda duvar vardir;
+          -- bilinen tunellerden dolasmak yerine kisa bir gecit acar)
+          local path, reached = self:digPath(D, best, nil, 4000)
           if reached then
             local count = math.min(self.cfg.feedCount or 16, D.fuelItems - DONOR_KEEP)
             self:log(ds .. " -> " .. slot .. " komur aktariyor (" .. count .. ")")
@@ -1122,14 +1124,17 @@ function Unit:feedMiners()
               id = self:issue(ds, "feed", { dir = bdir, count = count })
               self:waitAll({ [ds] = id }, 30)
             end
-            local back = self.ctl.path(D.pos, home, 4000, D.id)
+            local back = self:digPath(D, home, nil, 4000, true)
             id = self:issue(ds, "goto", { pos = home, path = back })
             self:waitAll({ [ds] = id }, 60)
             self.busy[ds] = nil
+            if ok and self.feedFail then self.feedFail[slot] = nil end
             return true
           end
         end
         self:log(slot .. " yakiti az ama " .. ds .. " yanina ulasamiyor")
+        self.feedFail = self.feedFail or {}
+        self.feedFail[slot] = U.now()
       end
     end
   end
@@ -1153,8 +1158,9 @@ function Unit:recallReason()
           for ci, cs in ipairs(FEED_CHAIN) do
             if cs == slot then canFeed = self:feederFor(ci) ~= nil end
           end
-        elseif (m.fuelItems or 0) > 0 or self:minerDonor(slot) then
-          canFeed = true   -- kendi komuru var ya da baska bir miner verebilir
+        elseif (m.fuelItems or 0) > 0
+          or (self:minerDonor(slot) and U.now() - ((self.feedFail or {})[slot] or -1e9) > 120) then
+          canFeed = true   -- kendi komuru var ya da baska bir miner verebilir (son denemede ulasabildiyse)
         end
         if not canFeed then return slot .. " yakiti az (" .. tostring(m.fuel) .. ")" end
       end
