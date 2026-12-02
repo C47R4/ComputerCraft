@@ -13,7 +13,7 @@ Her köşede bir **kanat seti** var:
 | Parça | Neden | Zorunlu mu |
 |---|---|---|
 | **Create: Avionics** modu | Aeronautics bloklarını ComputerCraft'a bağlar (Minecraft 1.21.1 NeoForge, Simulated 1.2.1+) | evet |
-| Avionics Controller + kablo/wired modem → bilgisayar | Gemideki tüm sensör ve motorları bilgisayara `ship_...` adlarıyla bağlar | evet |
+| Avionics Controller, bilgisayara kabloyla | Gemideki tüm sensör ve motorları bilgisayara `ship_...` adlarıyla bağlar. Bilgisayarda wired modem, controller'a ise **düz kablo** değmeli (controller'a takılan modem çalışmaz) | evet |
 | Gimbal Sensor | Burun/yatış açısı (denge) | evet |
 | Altitude Sensor | İrtifa ve dikey hız (irtifa tutma) | evet |
 | 2 × Velocity Sensor (biri ileri, biri yan eksende) | Tuşu bırakınca drone yerinde durur; yoksa rüzgârda kayar | şiddetle önerilir |
@@ -96,7 +96,7 @@ Kurulumdan sonra dosyadaki değerleri değiştirebilirsiniz:
 - **Kalkışta bir köşe çöküyor / takla atıyor:** o köşenin pervanesi havayı yukarı itiyordur.
   `drone setup`'ı tekrar çalıştırıp doğru cevaplayın veya propeller bearing'in thrust yönünü (scroll ayarı) çevirin.
 - **Pervaneler eğilmiyor:** swivel bearing'in kilit (locking) ayarını kontrol edin.
-- **"Sensorlere ulasilamiyor":** bilgisayar Avionics Controller'a kablo + wired modem ile bağlı mı? Drone monte edilmiş (uçan gemi) mi? Yerde controller hiçbir şeyi bağlamaz.
+- **`peripherals` listesinde `ship_` adları yok / "Sensorlere ulasilamiyor":** controller'a modem değil düz kablo değiyor mu? (Controller'a takılan wired modem ağı controller'a bağlamaz, sadece controller'ı tek başına paylaşır.) Bilgisayardaki modem kırmızı mı? Drone monte edilmiş (uçan gemi) mi? Yerde controller hiçbir şeyi bağlamaz.
 - **Kumanda bağlanmıyor:** iki tarafta da ender modem olsun; cep bilgisayarının ID'si setup'ta girilen listede olsun.
 - **Drone ağır kargoda yavaş kalkıyor:** `hoverRPM` öğrenilene kadar normaldir; ilk uçuşta birkaç saniye bekleyin.
 
