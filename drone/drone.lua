@@ -152,11 +152,13 @@ function M.control(cfg, st, s, cmd, dt, L)
   local vstep = cfg.vAccel * dt
   st.vzSp = (st.vzSp or 0) + clamp(vzTarget - (st.vzSp or 0), -vstep, vstep)
   local vzSp = st.vzSp
-  -- kazanclar hover RPM'ine oranlanir: agir drone (yuksek hover RPM) ayni tepkiyi verir
-  local sc = math.max(cfg.hoverRPM, 20) / 100
-  local ez = vzSp - s.vz
   -- hoverEst: su an asili kalmak icin gereken tahmini RPM (integral ile surekli duzelir)
   local hoverEst = math.max(cfg.hoverRPM + st.iz, 1)
+  -- kazanclar GERCEK hover RPM'ine oranlanir (kayitli deger eskiyse, ornegin disli
+  -- degistiyse, kontrol zayif kalip drone devrilmesin)
+  local sc = math.max(hoverEst, 20) / 100
+  local izLo, izHi = -0.9 * cfg.hoverRPM, cfg.maxRPM - cfg.hoverRPM
+  local ez = vzSp - s.vz
   -- alcalirken pervaneler hover'in minLift oranindan asagi inmez: motor kapanip acilmaz,
   -- drone yavasca suzulur
   local pTerm = math.max(cfg.kpVz * sc * ez, -(1 - cfg.minLift) * hoverEst)
@@ -165,8 +167,8 @@ function M.control(cfg, st, s, cmd, dt, L)
   if st.takeoff ~= false and s.alt > st.groundAlt + 0.5 then st.takeoff = false end
   local onGround = st.takeoff ~= false
   local ki = cfg.kiVz * (onGround and 4 or 1)
-  if not (hoverEst + pTerm >= cfg.maxRPM and ez > 0) then
-    st.iz = clamp(st.iz + ki * sc * ez * dt, -cfg.iMax * sc, cfg.iMax * sc)
+  if st.spinUp == false and not (hoverEst + pTerm >= cfg.maxRPM and ez > 0) then
+    st.iz = clamp(st.iz + ki * sc * ez * dt, izLo, izHi)
   end
   local collective = clamp(cfg.hoverRPM + st.iz + pTerm, 0, cfg.maxRPM)
   -- kalkista pervaneler 0'dan yumusakca hizlanir
@@ -174,13 +176,15 @@ function M.control(cfg, st, s, cmd, dt, L)
     if s.vz > 0.15 and (st.coll or 0) > 0 then
       -- yerden kesildigi RPM = asili kalma RPM'i: tahmini hemen buna esitle (firlamasin)
       -- (pervaneler komutun biraz gerisinden gelir; o farki dus)
-      local h = math.max(st.coll - cfg.liftRate * sc * 0.5, st.coll * 0.7)
-      st.iz = clamp(h - cfg.hoverRPM, -cfg.iMax * sc, cfg.iMax * sc)
+      local h = math.max(st.coll - math.max(cfg.liftRate * sc, 15) * 0.8, st.coll * 0.7)
+      -- ogrenilen hover'i hemen guncelle (disli/yelken/kargo degisse de dogru kazanclar)
+      cfg.hoverRPM, st.iz = h, 0
       st.spinUp = false
       collective = h
     else
-      st.coll = math.min((st.coll or 0) + cfg.liftRate * sc * dt, collective)
-      if st.coll >= collective then st.spinUp = false end
+      -- yerden kesilene kadar yavasca artir (kayitli hover yanlis olsa bile kalkar)
+      st.coll = math.min((st.coll or 0) + math.max(cfg.liftRate * sc, 15) * dt, cfg.maxRPM * 0.9)
+      if st.mode == "land" then st.spinUp = false end
       collective = st.coll
     end
   end
@@ -212,6 +216,8 @@ function M.control(cfg, st, s, cmd, dt, L)
   -- govde egilmeye baslarsa once duzelt: kanat egimini azalt
   local lean = math.max(math.abs(s.pitch), math.abs(s.roll))
   local auth = clamp(1 - (lean - cfg.levelTol) / math.max(cfg.levelMax - cfg.levelTol, 1), 0, 1)
+  -- cok egildiyse (devriliyor) kanat itkisi ve ileri hiz hedefi sifirlanir, once duzelir
+  if lean > 25 then st.vfSp, st.vsSp = 0, 0 end
   fwdTilt, sideTilt = fwdTilt * auth, sideTilt * auth
   st.auth = auth
   local yawEff = clamp(cfg.kYaw * (yawCmd * cfg.maxYawRate - s.yawRate), -cfg.maxTilt, cfg.maxTilt)
@@ -659,6 +665,7 @@ local function fly()
   if saved and saved.armed then
     -- yeniden baslatma (chunk yuklendi vb.) havadayken: kaldigi yerden devam
     st.armed, st.mode = true, (saved.mode == "land") and "land" or "manuel"
+    st.spinUp, st.takeoff = false, false -- havada: pervaneleri sifirdan baslatma
     msg = "Yeniden baslatildi, irtifa tutuluyor"
     if saved.mode == "travel" and saved.goal then
       st.mode, st.goal = "travel", saved.goal
