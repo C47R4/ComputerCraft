@@ -283,9 +283,21 @@ local atan2 = math.atan2 or math.atan
 local function wrap180(a) return (a + 180) % 360 - 180 end
 -- yatay yon acisi: atan2(x, z); 0 = guney (+Z), 90 = dogu (+X)
 local function yawOf(v) return math.deg(atan2(v[1], v[3])) end
--- quaternion {x,y,z,w} ile vektor dondur
+-- Quaternion'u {x,y,z,w} sayilarina cevir. CC: Sable bunu bir quaternion nesnesi olarak
+-- verir (v = vektor, a = w); duz tablo ya da dizi gelirse onlari da kabul et.
+local function quatParts(q)
+  if type(q) ~= "table" then return nil end
+  local v = rawget(q, "v")
+  if type(v) == "table" and type(rawget(q, "a")) == "number" then return v.x, v.y, v.z, q.a end
+  local x, y, z, w = rawget(q, "x"), rawget(q, "y"), rawget(q, "z"), rawget(q, "w")
+  if type(x) == "number" and type(w) == "number" then return x, y, z, w end
+  if type(q[1]) == "number" and type(q[4]) == "number" then return q[1], q[2], q[3], q[4] end
+  return nil
+end
+-- quaternion ile vektor dondur (cevrilemezse nil)
 local function qrot(q, v)
-  local x, y, z, w = q.x, q.y, q.z, q.w
+  local x, y, z, w = quatParts(q)
+  if not x then return nil end
   local tx, ty, tz = 2 * (y * v[3] - z * v[2]), 2 * (z * v[1] - x * v[3]), 2 * (x * v[2] - y * v[1])
   return { v[1] + w * tx + (y * tz - z * ty), v[2] + w * ty + (z * tx - x * tz), v[3] + w * tz + (x * ty - y * tx) }
 end
@@ -301,8 +313,10 @@ local function makeLocator(cfg, F, altS, nav)
     if type(sl) == "table" and sl.getLogicalPose then
       local ok, pose = pcall(sl.getLogicalPose)
       if ok and type(pose) == "table" and type(pose.position) == "table" then
-        local p, q = pose.position, pose.orientation
-        return { x = p.x, y = p.y, z = p.z }, q and yawOf(qrot(q, F)) or nil, "cc_sable"
+        local p = pose.position
+        local okR, fw = pcall(qrot, pose.orientation, F)
+        local hdg = (okR and fw) and yawOf(fw) or nil
+        if type(p.x) == "number" then return { x = p.x, y = p.y, z = p.z }, hdg, "cc_sable" end
       end
     end
     local hdg
@@ -836,15 +850,17 @@ local function fly()
       local ok, p, hdg, src = pcall(locate)
       local t = now()
       if ok and src then st.posSrc = src end
+      -- CC: Sable yonu kesin verir; vermezse gyro + rota tahmini kullanilir
+      st.hdgExact = ok and src == "cc_sable" and hdg ~= nil
       if ok and p then
         p.t = t
         st.pos = p
         -- yon: CC: Sable kesin verir; yoksa nav table veya gidilen rotadan tahmin
-        if hdg and (src == "cc_sable" or not st.hdg) then st.hdg = hdg end
+        if hdg and (st.hdgExact or not st.hdg) then st.hdg = hdg end
         hist[#hist + 1] = p
         while #hist > 1 and t - hist[1].t > 1.5 do table.remove(hist, 1) end
         local h0 = hist[1]
-        if src ~= "cc_sable" and t - h0.t >= 1 and s.vf and s.vf > 2 and math.abs(s.vs or 0) < 1
+        if not st.hdgExact and t - h0.t >= 1 and s.vf and s.vf > 2 and math.abs(s.vs or 0) < 1
             and math.abs(s.yawRate or 0) < 5 then
           local dx, dz = p.x - h0.x, p.z - h0.z
           if (dx * dx + dz * dz) / ((t - h0.t) ^ 2) > 3 then
@@ -884,7 +900,7 @@ local function fly()
         if st.mode == "land" and cmd.up > 0 then st.mode = "manuel"; msg = "Inis iptal" end
 
         -- yon tahmini gyro ile ilerler (konum gelene kadar)
-        if st.hdg and st.posSrc ~= "cc_sable" then st.hdg = wrap180(st.hdg - s.yawRate * dt) end
+        if st.hdg and not st.hdgExact then st.hdg = wrap180(st.hdg - s.yawRate * dt) end
 
         if st.mode == "travel" then
           if cmd.fwd ~= 0 or cmd.side ~= 0 or cmd.yaw ~= 0 or cmd.up ~= 0 then
