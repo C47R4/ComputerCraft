@@ -63,6 +63,9 @@ local DEFAULTS = {
   travelHeight = 40,    -- baslangic ve hedefin yuksek olanindan bu kadar yukarida ucar
   travelAltMin = 0,     -- seyir irtifasi en az bu olsun (dagliksa ornek 150)
   callOffset = 5,       -- cagirana bu kadar blok uzaga iner (ustune degil)
+  descendDist = 15,     -- hedefe bu kadar kala alcalmaya baslar
+  travelBrake = 5,      -- yolculukta fren (m/s^2): durabilecegi en son anda yavaslar
+  travelDescent = 3,    -- hedefin ustunde alcalma hizi (m/s), son 6 blok yavas
   arriveDist = 3,       -- hedefe bu kadar yaklasinca varmis sayilir
   useNavHeading = true, -- yon icin navigation table getHeading kullan
   winchRPM = 32,
@@ -116,6 +119,7 @@ function M.control(cfg, st, s, cmd, dt, L)
     for _, c in ipairs(L) do out.rpm[c.key] = 0; out.tilt[c.key] = 0 end
     st.iz, st.altHold, st.prevPitch, st.vfSp, st.vsSp, st.ip, st.ir = 0, nil, nil, 0, 0, 0, 0
     st.vzSp, st.coll, st.spinUp, st.groundAlt, st.takeoff = 0, 0, true, nil, true
+    st.landFastTo = nil
     st.tilt = {}
     return out
   end
@@ -132,12 +136,16 @@ function M.control(cfg, st, s, cmd, dt, L)
   local vzTarget
   if st.mode == "land" then
     vzTarget = -cfg.landSpeed
+    if st.landFastTo and s.alt > st.landFastTo then
+      vzTarget = -cfg.travelDescent
+      st.landT, st.landStill = 0, 0 -- hizli inerken yere inmis sayilmaz
+    end
   elseif cmd.up ~= 0 then
     vzTarget = cmd.up > 0 and cmd.up * cfg.maxClimb or cmd.up * cfg.maxDescent
     st.altHold = nil
   else
     if not st.altHold then st.altHold = s.alt + s.vz * 0.5 end
-    vzTarget = clamp(cfg.kAlt * (st.altHold - s.alt), -cfg.maxDescent, cfg.maxClimb)
+    vzTarget = clamp(cfg.kAlt * (st.altHold - s.alt), -(cmd.descent or cfg.maxDescent), cfg.maxClimb)
   end
   local vstep = cfg.vAccel * dt
   st.vzSp = (st.vzSp or 0) + clamp(vzTarget - (st.vzSp or 0), -vstep, vstep)
@@ -185,7 +193,10 @@ function M.control(cfg, st, s, cmd, dt, L)
 
   -- yatay hiz hedefi yumusakca degisir (ani hizlanma/fren yok)
   local step = cfg.accel * dt
-  st.vfSp = (st.vfSp or 0) + clamp(fwdTarget - (st.vfSp or 0), -step, step)
+  local vf0 = st.vfSp or 0
+  -- yavaslarken (fren) daha hizli degisebilir
+  local fstep = (math.abs(fwdTarget) < math.abs(vf0) and cmd.brake) and cmd.brake * dt or step
+  st.vfSp = vf0 + clamp(fwdTarget - vf0, -fstep, fstep)
   st.vsSp = (st.vsSp or 0) + clamp(sideCmd * cfg.maxSpeed - (st.vsSp or 0), -step, step)
 
   -- yatay: hiz sensoru varsa hiz kontrolu (birakinca yerinde durur), yoksa dogrudan egim
@@ -358,19 +369,20 @@ function M.travel(cfg, st, s, cmd, tnow)
   if dist <= cfg.arriveDist then
     st.goal = nil
     st.mode, st.landT, st.landStill = "land", 0, 0
+    st.landFastTo = g.y + 6 -- buraya kadar hizli, sonra yavas inis
     return "Varildi, iniliyor", true
   end
   local msg
-  -- irtifa: once seyir irtifasina cik, hedefe yaklasinca alcal
-  -- alcalma yolu: 1 blok alcalmak icin ~10 blok ileri (alcalma hizi yetisir)
-  local approach = math.max(60, (g.cruise - g.y) * 10)
-  if dist < approach then
-    st.altHold = g.y + 6 + (g.cruise - g.y - 6) * clamp((dist - 15) / (approach - 15), 0, 1)
+  -- irtifa: hedefe kadar seyir irtifasinda kal; ancak hedefe descendDist kala alcalmaya basla
+  if dist < cfg.descendDist then
+    st.altHold = g.y + 6
+    cmd.descent = cfg.travelDescent
   else
     st.altHold = g.cruise
   end
   cmd.maxTilt = cfg.cruiseTilt
-  if dist > approach and s.alt < g.cruise - 5 then
+  cmd.brake = cfg.travelBrake
+  if dist > cfg.descendDist and s.alt < g.cruise - 5 then
     cmd.speed = 0 -- once yuksel
     msg = string.format("Yukseliyor (%d / %d)", round(s.alt), round(g.cruise))
   end
@@ -381,11 +393,10 @@ function M.travel(cfg, st, s, cmd, tnow)
   local err = wrap180(yawOf({ dx, 0, dz }) - st.hdg)
   cmd.yaw = clamp(-err / 30, -1, 1) -- saga donus aciyi kucultur
   if not cmd.speed then
-    local vmax = math.min(cfg.cruiseSpeed, math.sqrt(2 * cfg.accel * 0.6 * math.max(dist - cfg.arriveDist, 0)))
+    -- son ana kadar tam hiz; durabilecegi en son mesafede fren
+    local vmax = math.min(cfg.cruiseSpeed, math.sqrt(2 * cfg.travelBrake * 0.8 * math.max(dist - cfg.arriveDist, 0)))
     local align = math.cos(math.rad(math.min(math.abs(err), 90)))
     cmd.speed = math.abs(err) < 45 and vmax * align * align or 0
-    -- alcalma geride kaldiysa yavasla ki hedefin ustune yuksekte varmasin
-    if s.alt - st.altHold > 4 then cmd.speed = math.min(cmd.speed, 3) end
     msg = string.format("%s: %d blok", g.kind == "home" and "Eve" or "Cagirana", round(dist))
   end
   return msg, false
@@ -684,7 +695,7 @@ local function fly()
         st.altHold = s.alt and (s.alt + cfg.takeoffHeight) or nil
         msg = "Kalkis"
       else
-        st.mode = "land"; st.landT, st.landStill = 0, 0; msg = "Iniliyor"
+        st.mode, st.landFastTo = "land", nil; st.landT, st.landStill = 0, 0; msg = "Iniliyor"
       end
       saveState()
     elseif a == "kill" then
@@ -897,7 +908,7 @@ local function fly()
       if okS then
         sensorErr = 0
         if st.armed and st.altHold == nil and st.mode ~= "land" and cmd.up == 0 then st.altHold = s.alt end
-        if st.mode == "land" and cmd.up > 0 then st.mode = "manuel"; msg = "Inis iptal" end
+        if st.mode == "land" and cmd.up > 0 then st.mode, st.landFastTo = "manuel", nil; msg = "Inis iptal" end
 
         -- yon tahmini gyro ile ilerler (konum gelene kadar)
         if st.hdg and not st.hdgExact then st.hdg = wrap180(st.hdg - s.yawRate * dt) end

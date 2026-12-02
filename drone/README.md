@@ -82,8 +82,9 @@ Drone (yerdeyse kalkıp):
 
 1. Başlangıç ile hedefin yüksek olanından `travelHeight` (40) blok yukarı çıkar,
 2. hedefe döner ve `cruiseSpeed` (30 m/s) hıza kadar hızlanır (kanatlar `cruiseTilt` 35°'ye kadar eğilir, gövde yine düz),
-3. yaklaşırken yavaşlar ve süzülerek alçalır,
-4. oyuncunun `callOffset` (5) blok yanına iner.
+3. hedefe kadar yüksekte ve tam hızda gider, durabileceği en son mesafede fren yapar (`travelBrake`),
+4. hedefe `descendDist` (15) blok kala alçalmaya başlar, oyuncunun `callOffset` (5) blok yanına
+   iner (önce hızlı `travelDescent`, son 6 blok yavaş).
 
 **H** ile kayıtlı eve döner. Evi kaydetmek için drone evdeyken bilgisayarında `drone ev`
 (veya uçuş ekranında **J**). Yolda herhangi bir hareket tuşuna basmak yolculuğu iptal eder.
@@ -159,6 +160,9 @@ Kurulumdan sonra dosyadaki değerleri değiştirebilirsiniz:
 | `travelHeight` | 40 | Başlangıç ve hedefin yükseğinden kaç blok yukarıda uçsun |
 | `travelAltMin` | 0 | Yolculuk irtifası en az bu olsun |
 | `callOffset` | 5 | Çağıranın kaç blok yanına insin |
+| `descendDist` | 15 | Hedefe kaç blok kala alçalmaya başlasın |
+| `travelBrake` | 5 | Yolculuk sonunda fren gücü (m/s²); büyütürseniz daha geç yavaşlar |
+| `travelDescent` | 3 | Hedefin üstünde alçalma hızı (m/s) |
 
 ## Sorun giderme
 
