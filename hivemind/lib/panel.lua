@@ -268,7 +268,8 @@ local CFG_LABEL = {
   veinReach = "Damar menzili", veinTimeout = "Damar zaman asimi", stepTimeout = "Adim zaman asimi",
   fuelMargin = "Yakit payi", loaderFuelMin = "Loader yakit esigi", feedCount = "Aktarim miktari",
   helperDist = "Yardimci mesafe", offlineGrace = "Cevrimdisi bekleme",
-  layerGap = "Katman araligi", maxLag = "Max adim farki",
+  layerGap = "Katman araligi", maxLag = "Max adim farki", lookAhead = "Damarda ileri bakis",
+  minerFeedMin = "Miner besleme esigi",
 }
 
 local function originMenu(e)

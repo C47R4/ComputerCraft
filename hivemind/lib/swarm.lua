@@ -13,7 +13,7 @@ local U = require("lib.util")
 local Swarm = {}
 Swarm.__index = Swarm
 
-Swarm.DEFAULTS = { layerGap = 3, maxLag = 2, length = 256 }
+Swarm.DEFAULTS = { layerGap = 3, maxLag = 2, length = 256, lookAhead = 5 }
 Swarm.MIN_GROUPS = 2
 
 function Swarm.new(ctl, name, data)
@@ -88,6 +88,7 @@ function Swarm:layout()
     g.origin = { x = origin.x, y = origin.y + (i - 1) * self.cfg.layerGap, z = origin.z }
     g.heading = heading
     g.cfg.length = self.cfg.length
+    g.cfg.lookAhead = self.cfg.lookAhead
     g.outpost = self.outpost
   end
   return true

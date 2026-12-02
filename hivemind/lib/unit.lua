@@ -819,7 +819,8 @@ function Unit:inPath(p)
   if dy ~= 0 then return false end
   for _, slot in ipairs(self.kind == "solo" and { "leader" } or Unit.MINERS) do
     local f, r = self:offset(slot)
-    if d2 == r and s2 > self.s + f then return true end
+    -- damardaki kol kendi kolonunu kazmiyor (formasyon ileri bakarken): oradaki cevher baska kola
+    if not self.busy[slot] and d2 == r and s2 > self.s + f then return true end
   end
   return false
 end
@@ -920,8 +921,9 @@ function Unit:startOp(wing, o, join)
   local vpath, vok = self:digPath(wm, o.pos)
   local id = self:issue(wing, "vein", { ore = o.pos, bounds = bounds, max = self.cfg.veinMax, path = vok and vpath or nil })
   self.busy[wing] = true
+  if next(self.ops) == nil then self.veinS = self.s end   -- ileri bakis bu adimdan sayilir
   local op = { wing = wing, ore = o.pos, name = o.name, cmd = id, phase = "mining", helper = helper, hcmd = 0, started = U.now(),
-    joins = join and join.main.wing or nil }
+    joins = join and join.main.wing or nil, bounds = bounds, sAt = self.s, dAt = self.d }
   if helper then self.busy[helper] = true end
   self.ops[wing] = op
   if join then
@@ -980,6 +982,21 @@ end
 function Unit:sendBack(op)
   local m = self:member(op.wing)
   op.phase = "return"
+  -- formasyon bu arada ilerlediyse: once ayrildigi yere don, sonra kendi kolonunu kazarak yetis
+  -- (koridorda kazilmamis bosluk kalmasin)
+  if op.sAt and (op.sAt ~= self.s or op.dAt ~= self.d) and m.pos then
+    local back = self:slotPos(op.wing, op.sAt, op.dAt)
+    local taken = false
+    for _, o in pairs(self.ctl.members) do if o ~= m and o.pos and U.eq(o.pos, back) then taken = true end end
+    if not taken and not U.eq(m.pos, back) then
+      local path, ok = self:digPath(m, back)
+      if ok then
+        op.phase = "rejoin"
+        op.cmd = self.ctl.command(m, "goto", { pos = back, path = path })
+        return
+      end
+    end
+  end
   local home = self:slotPos(op.wing)
   local path, ok = nil, false
   if m.pos then path, ok = self:digPath(m, home) end
@@ -1008,6 +1025,10 @@ function Unit:updateOps()
         self:log(op.wing .. " damar zaman asimi, geri cagriliyor")
         self:sendBack(op)
       end
+    elseif op.phase == "rejoin" and (m.lastDone or 0) >= op.cmd then
+      -- eski yerinden yeni yerine kendi kolonu boyunca (yol verilmez: eksen eksen kazarak)
+      op.phase = "return"
+      op.cmd = self.ctl.command(m, "goto", { pos = self:slotPos(op.wing), face = self.heading, side = self:sideScan(op.wing) })
     elseif op.phase == "return" and (m.lastDone or 0) >= op.cmd then
       local h = op.helper and self:member(op.helper)
       if not h or (h.lastDone or 0) >= op.hcmd or not U.online(h) then
@@ -1184,6 +1205,29 @@ function Unit:detourTarget()
   return U.clamp(math.floor(sum / n + 0.5), -m, m)
 end
 
+-- Kollar damardayken formasyon bir adim daha ilerleyebilir mi? (lookAhead)
+-- Damardaki kollarin alani ana loaderin (M) yeni yerinde de yuklu kalmali.
+function Unit:canLookAhead()
+  local la = self.cfg.lookAhead or 0
+  if la <= 0 or self.kind == "solo" or not self.veinS then return false end
+  if self.s >= self.veinS + la or self.s >= self.cfg.length then return false end
+  if self.busy.leader then return false end
+  local sw = self.parent and self.ctl.swarms[self.parent]
+  if sw and not sw:canAdvance(self) then return false end
+  local M = self:member("M")
+  if not (U.online(M) and M.pos) or self.busy.M then return false end
+  local cov = self:coverBox(self:slotPos("M", self.s + 1, self.d))
+  for _, op in pairs(self.ops) do
+    if not op.helper then
+      local b = op.bounds
+      if not b or b.x1 < cov.x1 or b.x2 > cov.x2 or b.z1 < cov.z1 or b.z2 > cov.z2 then return false end
+      local w = self:member(op.wing)
+      if w and w.pos and not inBox(w.pos, cov) then return false end
+    end
+  end
+  return true
+end
+
 -- Yanal kayma, damar kazan bir kolun ustune binecekse bekle
 function Unit:clashesWithBusy(ns, nd)
   for slot in pairs(self.busy) do
@@ -1274,13 +1318,21 @@ function Unit:mineTick()
   if next(self.ops) then
     -- damar var: lider o yone dogru ilerler (yanal sapma)
     local td = self:detourTarget()
-    if td == self.d then os.sleep(0.3); return end
-    nd = self.d + U.sign(td - self.d)
+    if td == self.d then
+      -- yanal sapma tamam: kol damarda calisirken formasyon lookAhead blok daha ilerler,
+      -- yeni gorulen cevherlere bostaki kollar ayni anda gider
+      if not self:canLookAhead() then os.sleep(0.3); return end
+      ns = self.s + 1
+    else
+      nd = self.d + U.sign(td - self.d)
+    end
     if self:clashesWithBusy(ns, nd) then os.sleep(0.3); return end
   elseif self.d ~= 0 then
+    self.veinS = nil
     -- damar bitti: eski rotaya geri don
     nd = self.d - U.sign(self.d)
   else
+    self.veinS = nil
     if self.s >= self.cfg.length then
       self.routeDone = true
       if self.chainNext and self.ctl.autoOn(self) then

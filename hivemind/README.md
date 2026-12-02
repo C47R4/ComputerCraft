@@ -184,7 +184,11 @@ Haritada karakollar turuncu `K` ile gösterilir.
 3. Cevher **ana loaderın (M) yüklediği chunk alanının dışındaysa** boştaki bir yedek loader (S1/S2)
    kolun peşinden gönderilir. **Boşta loader yoksa kol gönderilmez** (damar atlanır, panelde "Atla" sayacı).
    Kol ana loader alanında kalacaksa damar takibi o alanla sınırlandırılır.
-4. Damar kazılırken sürü ileri gitmez, **lider damar yönüne doğru yanlamasına kayar** (`detourMax`).
+4. Damar kazılırken lider önce **damar yönüne doğru yanlamasına kayar** (`detourMax`), sonra formasyon
+   **`lookAhead` blok daha ilerler** (varsayılan 5) ve yeni cevher arar: yan yana damarlar varsa boştaki kollar
+   onlara **aynı anda** gider, ekip her damar için ayrı ayrı durmaz. Damardaki kolun bölgesi ana loaderın (M)
+   yüklü alanından çıkacaksa ilerlemez. Damarını bitiren kol önce ayrıldığı yere döner, sonra kendi kolonunu
+   kazarak formasyona yetişir (koridorda boşluk kalmaz). `lookAhead=0` eski davranıştır (damar bitene kadar bekle).
    Tüm damar işlemleri bitince sürü **eski rotaya geri döner** ve ilerlemeye devam eder.
 5. Loaderların yakıtı azalınca önlerindeki turtle (lider → M → S1 → S2) arkasını dönüp kömür aktarır.
 6. Envanter dolarsa, yakıt eve dönmeye yetmeyecek seviyeye inerse ya da rota bittiyse sürü
@@ -430,12 +434,13 @@ her grupta ayrı yapılabilir.
 | Anahtar | Varsayılan | Açıklama |
 |---|---|---|
 | `length` | 256 | Rota uzunluğu (blok) |
-| `spread` | 1 | Kollar arası yanal mesafe. >1 daha geniş tarar ama loaderlar kol tünellerine ulaşamaz |
+| `spread` | 1 | Kollar arası yanal mesafe. >1 daha geniş tarar (tüneller arasında duvar kalır; kömür getiren miner gerekirse duvarı kazar) |
 | `detourMax` | 4 | Damar için rotadan en fazla sapma (0 = sapma yok) |
 | `loaderRadius` | 1 | Chunky turtle yükleme yarıçapı (chunk) |
 | `veinMax` | 64 | Bir kolun bir damarda kazacağı en fazla blok |
 | `veinArms` | 6 | Bir damara aynı anda gidebilecek en fazla kol (1 = tek kol) |
 | `veinRadius` | 12 | Damar takibinin cevherden en fazla uzaklığı |
+| `lookAhead` | 5 | Kol damardayken formasyonun ilerlemeye devam edeceği blok (0 = damar bitene kadar bekle) |
 | `veinReach` | 24 | Bundan uzak cevherlere kol gönderilmez |
 | `fuelMargin` | 150 | Eve dönüş için ekstra yakıt payı |
 | `loaderFuelMin` | 1200 | Bu seviyenin altındaki loadera yakıt aktarılır |

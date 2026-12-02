@@ -991,6 +991,10 @@ function Ctl.setCfg(e, key, v)
   v = tonumber(v)
   if not v then return false, "sayi bekleniyor" end
   e.cfg[key] = v
+  -- suru ayari: ayni anahtari tasiyan gruplara da hemen uygula
+  if Ctl.isSwarm(e) then
+    for _, g in ipairs(e:groupList()) do if g.cfg[key] ~= nil then g.cfg[key] = v end end
+  end
   Ctl.dirty = true
   return true
 end
