@@ -687,6 +687,37 @@ local function fly()
     for _, p in ipairs(cfg.pilots) do if p == id then return true end end
     return false
   end
+  -- ucus kaydi: L ile ac/kapa, /flightlog.csv (saniyede ~10 satir, en fazla ~10 dk)
+  local logF, logN, logT0 = nil, 0, 0
+  local LOG_COLS = "t,mode,armed,alt,altHold,vz,vzSp,pitch,roll,pitchRate,rollRate,yawRate,vf,vs," ..
+    "cFwd,cSide,cUp,cYaw,cSpeed,coll,iz,ip,ir,auth,hover,ffF," ..
+    "rpmFL,rpmFR,rpmBL,rpmBR,tiltFL,tiltFR,tiltBL,tiltBR,angFL,angFR,angBL,angBR,goalDist,hdg"
+  local function logStop(why)
+    if logF then logF.close(); logF = nil; msg = "Kayit bitti (" .. logN .. " satir) " .. (why or "") end
+  end
+  local function logStart()
+    logF = fs.open("/flightlog.csv", "w")
+    logF.writeLine(LOG_COLS)
+    logN, logT0 = 0, now()
+    msg = "Ucus kaydi basladi (L ile durdur)"
+  end
+  local function logRow(out, cmd)
+    if not logF then return end
+    local function f(v) return v == nil and "" or (type(v) == "number" and string.format("%.2f", v) or tostring(v)) end
+    local row = { f(now() - logT0), st.mode, st.armed and 1 or 0, f(s.alt), f(st.altHold), f(s.vz), f(st.vzSp),
+      f(s.pitch), f(s.roll), f(st.pitchRate), f(st.rollRate), f(s.yawRate), f(s.vf), f(s.vs),
+      f(cmd.fwd), f(cmd.side), f(cmd.up), f(cmd.yaw), f(cmd.speed), f(out.collective), f(st.iz), f(st.ip), f(st.ir),
+      f(st.auth), f(cfg.hoverRPM), f(cfg.ffF) }
+    for _, k in ipairs(ORDER) do row[#row + 1] = f(out.rpm[k]) end
+    for _, k in ipairs(ORDER) do row[#row + 1] = f(out.tilt[k]) end
+    for _, k in ipairs(ORDER) do row[#row + 1] = f(s.ang and s.ang[k]) end
+    row[#row + 1] = f(st.goalDist); row[#row + 1] = f(st.hdg)
+    logF.writeLine(table.concat(row, ","))
+    logN = logN + 1
+    if logN % 20 == 0 then logF.flush() end
+    if logN >= 6000 then logStop("(sinir)") end
+  end
+
   local function action(a, arg)
     if a == "arm" then
       if not st.armed then
@@ -734,6 +765,8 @@ local function fly()
       st.mode = "travel"
       msg = (a == "home") and "Eve donuluyor" or "Cagriliyor, yola cikildi"
       saveState()
+    elseif a == "log" then
+      if logF then logStop() else logStart() end
     elseif a == "sethome" then
       if not st.pos then msg = "Konum yok, ev kaydedilemedi"; return end
       cfg.home = { x = st.pos.x, y = s.alt or st.pos.y, z = st.pos.z }
@@ -746,7 +779,8 @@ local function fly()
       else msg = "Once kalkis yapin (T)" end
     end
   end
-  local ACTKEYS = { [keys.t] = "arm", [keys.k] = "kill", [keys.g] = "auto", [keys.h] = "home", [keys.j] = "sethome" }
+  local ACTKEYS = { [keys.t] = "arm", [keys.k] = "kill", [keys.g] = "auto", [keys.h] = "home", [keys.j] = "sethome",
+    [keys.l] = "log" }
 
   local function inputLoop()
     while true do
@@ -848,7 +882,7 @@ local function fly()
       line("Konum yok: " .. (({ gps_hatali = tostring(locBad()), gps_yok = "GPS cevap yok" })[st.posSrc or ""] or "?"))
     end
     line("")
-    line("T kalk/in  KK acil  G oto  H eve don  Z/X vinc")
+    line("T kalk/in  KK acil  G oto  H eve don  Z/X vinc  L kayit" .. (logF and "*" or ""))
     line("WASD hareket  QE don  Space/Shift yuksek")
     if msg ~= "" then line("> " .. msg) end
   end
@@ -976,6 +1010,7 @@ local function fly()
         end
       end
 
+      if okS then pcall(logRow, out, cmd) end
       local yielded = writeOutputs(out, cmd)
       if not yielded then sleep(0.05) end
 
@@ -996,6 +1031,7 @@ local function fly()
   end
 
   parallel.waitForAny(inputLoop, controlLoop, posLoop)
+  logStop()
   -- cikis (sadece yerdeyken): her seyi durdur
   for _, k in ipairs(ORDER) do
     local r = rt[k]

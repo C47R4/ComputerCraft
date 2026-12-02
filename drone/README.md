@@ -164,6 +164,16 @@ Kurulumdan sonra dosyadaki değerleri değiştirebilirsiniz:
 | `travelBrake` | 5 | Yolculuk sonunda fren gücü (m/s²); büyütürseniz daha geç yavaşlar |
 | `travelDescent` | 3 | Hedefin üstünde alçalma hızı (m/s) |
 
+## Uçuş kaydı (ayar yapmak için)
+
+Uçarken **L**'ye basınca drone tüm değerlerini (irtifa, eğim, hızlar, pervane RPM'leri, kanat
+açıları, kontrolcü hedefleri) saniyede ~10 kez `/flightlog.csv` dosyasına yazar. Tekrar **L**
+kaydı bitirir. Her yeni kayıt eskisinin üstüne yazar; en fazla ~10 dakika kaydeder.
+
+Dosya tek oyunculu dünyada şurada:
+`.minecraft/saves/<dünya>/computercraft/computer/<drone bilgisayar ID>/flightlog.csv`
+(bilgisayarın ID'si için drone bilgisayarında `id`).
+
 ## Sorun giderme
 
 - **Kalkışta bir köşe çöküyor / takla atıyor:** o köşenin pervanesi havayı yukarı itiyordur.

@@ -48,7 +48,7 @@ local KEYMAP = {
   [keys.space] = { "up", 1 }, [keys.leftShift] = { "up", -1 },
   [keys.z] = { "winch", 1 }, [keys.x] = { "winch", -1 },
 }
-local ACT = { [keys.t] = "arm", [keys.k] = "kill", [keys.g] = "auto", [keys.h] = "home" }
+local ACT = { [keys.t] = "arm", [keys.k] = "kill", [keys.g] = "auto", [keys.h] = "home", [keys.l] = "log" }
 local held, tel, telAt, note, myPos = {}, nil, 0, nil, nil
 
 local function send()
@@ -77,7 +77,7 @@ local function draw()
   print("WASD QE Space/Shift")
   print("T kalk/in  KK acil")
   print("G oto  Z/X vinc")
-  print("C yanima cagir  H eve")
+  print("C yanima cagir  H eve  L kayit")
   if note then print(note) end
 end
 
