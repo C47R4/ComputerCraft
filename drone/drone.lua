@@ -6,10 +6,12 @@
 --   drone         -> ucus programi (klavye veya cep kumandasi ile)
 --
 -- 4 kose: fl=on-sol fr=on-sag bl=arka-sol br=arka-sag
--- Her kosede: "egim" motoru -> swivel bearing (pervaneyi eger)
+-- Her kosede: "egim" motoru -> kanadi (pervaneyi) eger. Swivel bearing varsa aci ondan
+--             okunur, yoksa motorun ne kadar dondugunden hesaplanir.
 --             "hiz" motoru  -> propeller bearing (itki)
--- Hiz motoru swivel'in uzerindeki alt-gemideyse avionics controller onu goremez;
+-- Hiz motoru kanadin uzerindeyse avionics controller onu goremez;
 -- o zaman yanina kucuk bir bilgisayar (pod.lua) konur ve hiz komutu ender modemle gider.
+--   drone sifirla -> kanatlar zamanla kayarsa elle duzeltip sifirlamak icin
 
 local args = { ... }
 local M = {}
@@ -83,7 +85,7 @@ function M.layout(cfg)
   for _, k in ipairs(ORDER) do
     local c = cfg.corners and cfg.corners[k]
     if c then
-      local axis = c.swivel and c.axis or nil
+      local axis = c.tiltMotor and c.axis or nil
       L[#L + 1] = { key = k, x = CORNERS[k].x, y = CORNERS[k].y, axis = axis }
       if axis == "f" then L.tiltF = true elseif axis == "s" then L.tiltS = true end
     end
@@ -250,19 +252,13 @@ end
 
 local function setRPM(name, rpm) peripheral.call(name, "setGeneratedSpeed", round(rpm)) end
 local function angleOf(name) return peripheral.call(name, "getTargetAngle") end
-
--- swivel'i kapali dongu ile bir aciya getir
-local function tiltTo(motor, swivel, rpmDir, target, timeout)
+-- motoru belli sure dondur; gercek donme suresini dondurur (setRPM bir tick bekler)
+local function spinFor(name, rpm, dur)
+  setRPM(name, rpm)
   local t0 = now()
-  while now() - t0 < (timeout or 6) do
-    local err = target - angleOf(swivel)
-    if math.abs(err) < 0.3 then break end
-    local r = clamp(round(err * 0.5 * rpmDir), -6, 6)
-    if r == 0 then r = sign(err) * rpmDir end
-    setRPM(motor, r)
-    sleep(0.05)
-  end
-  setRPM(motor, 0)
+  sleep(math.max(dur - 0.05, 0))
+  setRPM(name, 0)
+  return now() - t0
 end
 
 local function setup()
@@ -299,62 +295,78 @@ local function setup()
     ", yan: " .. (cfg.velS and cfg.velS.name or "YOK"))
   if not (cfg.velF and cfg.velS) then print("  (sensorsuz drone birakinca kayar; 2 velocity sensor onerilir)") end
 
-  -- egim motorlarini swivel'lerle esle: her motoru azicik cevir, hangi swivel oynadi?
+  -- her motoru yavasca cevir, kullaniciya ne oldugunu sor
   local motors = namesOfType("Create_CreativeMotor")
   local swivels = namesOfType("swivel_bearing")
   print("")
-  print(#motors .. " creative motor, " .. #swivels .. " swivel bearing bulundu.")
-  print("Drone YERDE ve pervaneler DIK olmali. Enter...")
+  print(#motors .. " creative motor bulundu" .. (#swivels > 0 and (", " .. #swivels .. " swivel bearing") or "") .. ".")
+  print("Drone YERDE, kanatlar DUZ (pervaneler yukari")
+  print("bakiyor) olmali. Enter...")
   read()
-  local pairOf, rpmDirOf, rateOf, free = {}, {}, {}, {}
-  for _, m in ipairs(motors) do
-    local before = {}
-    for _, s in ipairs(swivels) do before[s] = angleOf(s) end
-    local t0 = now()
-    setRPM(m, 4); sleep(0.5); setRPM(m, 0)
-    local el = now() - t0
-    sleep(0.3)
-    local best, bestD = nil, 0
-    for _, s in ipairs(swivels) do
-      local d = angleOf(s) - before[s]
-      if math.abs(d) > 1 and math.abs(d) > math.abs(bestD) then best, bestD = s, d end
-    end
-    if best and not pairOf[best] then
-      pairOf[best], rpmDirOf[best] = m, sign(bestD)
-      rateOf[best] = math.abs(bestD) / (4 * el) -- derece / (RPM*sn)
-      tiltTo(m, best, rpmDirOf[best], before[best])
-    else
-      free[#free + 1] = m
-    end
-  end
-
   cfg.corners = {}
   for _, k in ipairs(ORDER) do cfg.corners[k] = {} end
-  local swList = {}
-  for s in pairs(pairOf) do swList[#swList + 1] = s end
-  table.sort(swList)
-  for _, s in ipairs(swList) do
-    local m = pairOf[s]
-    local zero = angleOf(s)
+  local PROBE = 6 -- RPM; 1 sn ~ 36 derece
+  local leftover = {}
+  for i, m in ipairs(motors) do
     print("")
-    print("Bir pervane 20 derece egilecek, izleyin...")
-    tiltTo(m, s, rpmDirOf[s], zero + 20)
-    print("Hangi kosedeki pervane egildi?")
-    local k = askCorner(false)
-    local dir = askChoice("Pervanenin TEPESI hangi yone egildi?", { "on", "arka", "sag", "sol" })
-    tiltTo(m, s, rpmDirOf[s], zero)
-    local c = cfg.corners[k]
-    c.swivel, c.tiltMotor, c.zero, c.rpmDir = s, m, zero, rpmDirOf[s]
-    c.axis = (dir == "on" or dir == "arka") and "f" or "s"
-    c.tiltSign = (dir == "on" or dir == "sag") and 1 or -1
-    c.kTilt = clamp(5 / math.max(rateOf[s], 0.1), 0.2, 4)
-    print("  -> " .. CORNERS[k].label .. " egim tamam (lock modu: " ..
-      tostring(peripheral.call(s, "getLockingMode")) .. ")")
+    print(("Motor %d/%d yavasca 1 sn donecek, izleyin..."):format(i, #motors))
+    local before = {}
+    for _, sw in ipairs(swivels) do before[sw] = angleOf(sw) end
+    local el = spinFor(m, PROBE, 1)
+    sleep(0.3)
+    local best, bestD = nil, 0
+    for _, sw in ipairs(swivels) do
+      local d = angleOf(sw) - before[sw]
+      if math.abs(d) > 1 and math.abs(d) > math.abs(bestD) then best, bestD = sw, d end
+    end
+    print("Ne oldu?")
+    print("  1 = bir PERVANE dondu")
+    print("  2 = bir KANAT egildi")
+    print("  3 = baska bir sey / hicbir sey")
+    local what = askChoice("Secim", { "1", "2", "3" }, best and "2" or nil)
+    if what == "2" then
+      print("Hangi kosenin kanadi egildi?")
+      local k = askCorner(false)
+      local dir = askChoice("Pervanenin TEPESI hangi yone egildi?", { "on", "arka", "sag", "sol" })
+      local c = cfg.corners[k]
+      c.tiltMotor, c.zero = m, 0
+      c.axis = (dir == "on" or dir == "arka") and "f" or "s"
+      c.tiltSign = (dir == "on" or dir == "sag") and 1 or -1 -- +RPM bu yone eger
+      local rate
+      if best then
+        -- swivel bearing bulundu: aciyi ondan okuyarak (kapali dongu) surulur
+        c.swivel, c.rpmDir = best, sign(bestD)
+        c.tiltSign = c.tiltSign * c.rpmDir
+        rate = math.abs(bestD) / (PROBE * el)
+        c.zero = before[best]
+        print("  (swivel bearing ile aci olculuyor)")
+      else
+        -- aci sensoru yok: motorun ne kadar dondugunden aci hesaplanir
+        c.swivel, c.rpmDir = nil, 1
+        local deg = tonumber(ask("Yaklasik kac derece egildi?", round(6 * PROBE * el))) or 6 * PROBE * el
+        rate = math.max(deg, 1) / (PROBE * el)
+      end
+      c.rate = rate
+      c.kTilt = clamp(5 / math.max(rate, 0.1), 0.2, 4)
+      print("  -> " .. CORNERS[k].label .. " kanat motoru tamam")
+    end
+    -- geri al
+    spinFor(m, -PROBE, el)
+    if what == "1" then
+      print("Hangi kosenin pervanesi?")
+      local k = askCorner(false)
+      print("Pervane 48 RPM ile 3 sn donuyor, hava yonune bakin...")
+      setRPM(m, 48); sleep(3); setRPM(m, 0)
+      local c = cfg.corners[k]
+      c.speed = { motor = m }
+      c.speedSign = askYes("Pervane havayi ASAGI itiyor muydu (drone'u kaldiran yon)?", true) and 1 or -1
+    elseif what == "3" then
+      leftover[#leftover + 1] = m
+    end
   end
 
-  -- hiz suruculeri: kalan motorlar + pod bilgisayarlar
-  local drivers = {}
-  for _, m in ipairs(free) do drivers[#drivers + 1] = { motor = m } end
+  -- kanattaki hiz motorlari icin pod bilgisayarlar
+  local pods = {}
   if modem then
     rednet.broadcast({ t = "ping" }, POD_PROTO)
     local stop = os.startTimer(1.5)
@@ -362,28 +374,23 @@ local function setup()
       local e, a, b, c = os.pullEvent()
       if e == "timer" and a == stop then break end
       if e == "rednet_message" and c == POD_PROTO and type(b) == "table" and b.t == "pong" then
-        if b.master == nil or b.master == os.getComputerID() then drivers[#drivers + 1] = { pod = a }
+        if b.master == nil or b.master == os.getComputerID() then pods[#pods + 1] = a
         else print("Pod #" .. a .. " baska drone'a bagli, atlandi.") end
       end
     end
   end
-  local function drive(d, rpm)
-    if d.pod then rednet.send(d.pod, { t = "spd", v = rpm }, POD_PROTO) else setRPM(d.motor, rpm) end
-  end
-  local leftover = {}
-  for _, d in ipairs(drivers) do
+  for _, id in ipairs(pods) do
     print("")
-    print((d.pod and ("Pod #" .. d.pod) or d.motor) .. " 48 RPM ile 3 sn donuyor...")
-    drive(d, 48); sleep(3); drive(d, 0)
-    print("Hangi kosenin PERVANESI dondu? (pervane degil de baska sey dondu ise 0)")
+    print("Pod #" .. id .. " pervaneyi 48 RPM ile 3 sn donduruyor...")
+    rednet.send(id, { t = "spd", v = 48 }, POD_PROTO); sleep(3)
+    rednet.send(id, { t = "spd", v = 0 }, POD_PROTO)
+    print("Hangi kosenin pervanesi dondu?")
     local k = askCorner(true)
     if k then
       local c = cfg.corners[k]
-      c.speed = d.pod and { pod = d.pod } or { motor = d.motor }
+      c.speed = { pod = id }
       c.speedSign = askYes("Pervane havayi ASAGI itiyor muydu (drone'u kaldiran yon)?", true) and 1 or -1
-      if d.pod then rednet.send(d.pod, { t = "bind", corner = k }, POD_PROTO) end
-    elseif d.motor then
-      leftover[#leftover + 1] = d.motor
+      rednet.send(id, { t = "bind", corner = k }, POD_PROTO)
     end
   end
 
@@ -402,10 +409,12 @@ local function setup()
   for _, k in ipairs(ORDER) do
     local c = cfg.corners[k]
     if not c.speed then ok = false; print("EKSIK: " .. CORNERS[k].label .. " hiz motoru") end
-    if not c.swivel then print("Not: " .. CORNERS[k].label .. " egimsiz (sabit pervane)") end
+    if not c.tiltMotor then print("Not: " .. CORNERS[k].label .. " kanat motoru yok (sabit pervane)") end
   end
   saveTable(CFG_PATH, cfg)
+  saveTable(STATE_PATH, { armed = false, est = {} }) -- kanatlar simdi duz
   print(ok and "Kurulum kaydedildi. 'drone' ile baslatin." or "Kaydedildi ama eksik kose var; ucmaz.")
+  print("Kanatlar zamanla kayarsa: 'drone sifirla'")
 end
 
 -- ---------------------------------------------------------------- ucus
@@ -440,8 +449,21 @@ local function fly()
   local msg = ""
   if cfg.levelBody ~= false and not L.tiltS then msg = "Govde duz modu: A/D de doner" end
   if cfg.levelBody ~= false and not L.tiltF then msg = "Govde duz modu: kanatlar ileri egilmiyor, W/S calismaz" end
+  -- aci sensoru olmayan kanatlarin tahmini acisi (motor RPM x sure)
+  local est, estRpm, estAt = (saved and saved.est) or {}, {}, {}
+  local function estAngle(k, t)
+    local c = cfg.corners[k]
+    return (est[k] or 0) + (estRpm[k] or 0) * (c.rate or 6) * (t - (estAt[k] or t))
+  end
+  local function estFold(t)
+    for _, k in ipairs(ORDER) do est[k] = estAngle(k, t); estAt[k] = t end
+  end
+  local function writeState()
+    estFold(now())
+    saveTable(STATE_PATH, { armed = st.armed, mode = st.mode, est = est })
+  end
   local function saveState()
-    saveTable(STATE_PATH, { armed = st.armed, mode = st.mode })
+    writeState()
     if not st.armed then saveTable(CFG_PATH, cfg) end -- ogrenilen hover RPM'i sakla
   end
   if saved and saved.armed then
@@ -459,7 +481,8 @@ local function fly()
     s.vs = velS and velS.getVelocity() * cfg.velS.sign or nil
     s.ang = {}
     for _, k in ipairs(ORDER) do
-      if rt[k].swivel then s.ang[k] = rt[k].swivel.getTargetAngle() end
+      if rt[k].swivel then s.ang[k] = rt[k].swivel.getTargetAngle()
+      elseif rt[k].tiltMotor then s.ang[k] = estAngle(k, now()) end
     end
     s.nav = nil
     if nav and nav.hasTarget() then
@@ -555,7 +578,7 @@ local function fly()
         last.rpm[k] = rpm
         jobs[#jobs + 1] = function() r.speedMotor.setGeneratedSpeed(rpm) end
       end
-      if r.swivel and s.ang[k] then
+      if r.tiltMotor and s.ang[k] then
         local target = c.zero + c.tiltSign * out.tilt[k]
         local err = target - s.ang[k]
         local mr = 0
@@ -565,6 +588,10 @@ local function fly()
         end
         if mr ~= last.tilt[k] then
           last.tilt[k] = mr
+          if not r.swivel then
+            local t = now()
+            est[k], estAt[k], estRpm[k] = estAngle(k, t), t, mr
+          end
           jobs[#jobs + 1] = function() r.tiltMotor.setGeneratedSpeed(mr) end
         end
       end
@@ -604,7 +631,7 @@ local function fly()
 
   local function controlLoop()
     local prev = now()
-    local frame, sensorErr, hoverT, telT = 0, 0, 0, 0
+    local frame, sensorErr, hoverT, telT, stateT = 0, 0, 0, 0, 0
     local out = { rpm = {}, tilt = {} }
     while true do
       local t = now()
@@ -675,6 +702,7 @@ local function fly()
 
       frame = frame + 1
       if frame % 5 == 0 then draw(out, cmd) end
+      if t - stateT > 1 then stateT = t; writeState() end
       if modem and t - telT > 0.25 then
         telT = t
         local tel = { t = "tel", name = cfg.name, armed = st.armed, mode = st.mode, alt = s.alt, vz = s.vz,
@@ -696,11 +724,53 @@ local function fly()
     if r.cfg.speed.pod then rednet.send(r.cfg.speed.pod, { t = "spd", v = 0 }, POD_PROTO) end
   end
   if winch then pcall(winch.setGeneratedSpeed, 0) end
+  estFold(now())
+  for _, k in ipairs(ORDER) do estRpm[k] = 0 end
+  writeState()
   saveTable(CFG_PATH, cfg)
   term.clear(); term.setCursorPos(1, 1)
   print("Drone programi kapandi.")
 end
 
+-- ---------------------------------------------------------------- kanat sifirlama
+-- Aci sensoru olmayan kanatlar zamanla biraz kayabilir: elle dik yapip sifirla.
+local function trim()
+  local cfg = loadCfg()
+  local state = loadTable(STATE_PATH) or {}
+  if state.armed then error("Drone ucuyor; once inin.", 0) end
+  state.est = state.est or {}
+  local any = false
+  for _, k in ipairs(ORDER) do
+    local c = cfg.corners[k]
+    if c and c.tiltMotor then
+      any = true
+      term.clear(); term.setCursorPos(1, 1)
+      print("Kose: " .. CORNERS[k].label)
+      print("Sol/Sag ok: kanadi cevir (basili tut)")
+      print("Enter: pervane dik, tamam")
+      print("S: bu koseyi atla")
+      while true do
+        local _, key = os.pullEvent("key")
+        if key == keys.left or key == keys.right then
+          setRPM(c.tiltMotor, key == keys.right and 3 or -3); sleep(0.15); setRPM(c.tiltMotor, 0)
+        elseif key == keys.enter then
+          if c.swivel then c.zero = angleOf(c.swivel) else state.est[k] = 0 end
+          break
+        elseif key == keys.s then
+          break
+        end
+      end
+    end
+  end
+  if not any then print("Kanat motoru yok.") return end
+  saveTable(STATE_PATH, state)
+  saveTable(CFG_PATH, cfg)
+  term.clear(); term.setCursorPos(1, 1)
+  print("Kanatlar sifirlandi.")
+end
+
 -- ---------------------------------------------------------------- giris
 if args[1] == "--lib" then return M end
-if args[1] == "setup" then setup() else fly() end
+if args[1] == "setup" then setup()
+elseif args[1] == "sifirla" then trim()
+else fly() end

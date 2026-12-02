@@ -5,7 +5,8 @@ klavye ya da cep bilgisayarından kumanda edilen kargo dronu.
 
 Her köşede bir **kanat seti** var:
 
-- **eğim motoru** (creative motor) → **swivel bearing**: pervaneyi öne/arkaya (veya sağa/sola) eğer
+- **eğim motoru** (creative motor, gövdede): kanadı (pervaneyi) öne/arkaya veya sağa/sola eğer.
+  Arada swivel bearing varsa açı ondan okunur; yoksa motorun ne kadar döndüğünden hesaplanır.
 - **hız motoru** (creative motor) → **propeller bearing**: pervaneyi döndürür (itki)
 
 ## Gerekenler
@@ -21,11 +22,10 @@ Her köşede bir **kanat seti** var:
 | Navigation Table (oku drone'un önüne bakacak) + mıknatıs pusula / harita | Otopilot: hedefe uç, in | isteğe bağlı |
 | Rope Winch + creative motor | Kargo halatı indir/topla | isteğe bağlı |
 
-### Hız motoru swivel'in üstündeyse: pod bilgisayarı
+### Hız motoru kanadın üstündeyse: pod bilgisayarı
 
-Avionics Controller sadece **kendi bulunduğu** gemi gövdesindeki blokları görür. Swivel bearing
-pervaneyi ayrı bir alt-gemi olarak döndürdüğü için, hız motoru swivel'in döndürdüğü tarafta ise
-ana bilgisayar onu göremez. O zaman her köşeye:
+Avionics Controller sadece **kendi bulunduğu** gemi gövdesindeki blokları görür. Kanat ayrı bir
+parça olarak döndüğü için, hız motoru kanadın üstündeyse ana bilgisayar onu göremez. O zaman her köşeye:
 
 - hız motoruna değen küçük bir bilgisayar + ender modem koyun, `pod.lua` kurun.
 
@@ -41,14 +41,20 @@ Hız motoru ana gövdedeyse pod gerekmez; kurulum onu doğrudan bulur.
    - Her pod: `... install.lua pod`
    - Cep bilgisayarı: `... install.lua remote`
 2. Pod'ları açın (ekranda "eslesmedi" yazar).
-3. Drone **yerde**, pervaneler **dik** iken ana bilgisayarda `drone setup` çalıştırın:
+3. Drone **yerde**, kanatlar **düz** (pervaneler yukarı bakıyor) iken ana bilgisayarda `drone setup` çalıştırın:
    - Drone'u monte ettiğiniz andaki **ön** yönünü sorar (F3'teki `Facing`).
-   - Her motoru biraz çevirip hangi swivel'i oynattığını kendisi bulur (eğim motorları).
-   - Her pervaneyi 20° eğer: **hangi köşe** ve pervanenin tepesi **hangi yöne** eğildi diye sorar.
-   - Her hız motorunu/pod'u 48 RPM ile 3 sn döndürür: **hangi köşe** ve hava aşağı mı itildi diye sorar.
-   - Kalan motoru vinç olarak seçebilirsiniz.
+   - Gövdedeki her motoru yavaşça 1 sn çevirir ve **ne oldu** diye sorar:
+     - `1` pervane döndü → hangi köşe, hava aşağı mı itiliyor (48 RPM ile 3 sn döndürüp gösterir)
+     - `2` kanat eğildi → hangi köşe, pervanenin tepesi hangi yöne eğildi, yaklaşık kaç derece
+     - `3` başka bir şey (vinç vb.)
+   - Sonra motoru geri çevirip kanadı düzeltir.
+   - Pod'ların pervanelerini sırayla döndürüp hangi köşe olduğunu sorar.
+   - `3` dediğiniz motoru vinç olarak seçebilirsiniz.
    - Kumanda cep bilgisayarı ID'lerini sorar (boş bırakırsanız herkes kumanda edebilir).
 4. `drone` ile başlatın (yeniden açılışta kendiliğinden başlar). Cep bilgisayarında `remote`.
+5. Swivel bearing olmayan kanatların açısı hesapla takip edilir ve zamanla biraz kayabilir.
+   Kanatlar eğik kalırsa drone yerdeyken `drone sifirla` çalıştırın: her köşede ok tuşlarıyla
+   kanadı dikleştirip Enter'a basın.
 
 ## Tuşlar (bilgisayarda ve cep kumandasında aynı)
 
