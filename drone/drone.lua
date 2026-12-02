@@ -51,7 +51,8 @@ local DEFAULTS = {
   maxAtt = 15, attPerTilt = 0.6,   -- levelBody=false ise: egilmeyen eksende govdeyi egerek hareket
   maxSpeed = 10, kVel = 3, maxTilt = 20, -- yatay hiz (m/s), pervane egimi siniri (derece)
   accel = 3,        -- yatay hizlanma siniri (m/s^2): yumusak kalkis/durus
-  tiltRate = 8,     -- kanat egimi en fazla bu hizla degisir (derece/sn); hizli egim govdeyi sallar
+  tiltRate = 8,     -- kanatlar birlikte (ileri/geri) en fazla bu hizla egilir (derece/sn)
+  yawTiltRate = 30, -- donus icin ters egilme hizi (derece/sn)
   kffRate = 0.2, ffMax = 10, -- kanat egiminin govdeyi devirme etkisini ogrenme hizi / siniri
   maxYawRate = 45, kYaw = 0.4, yawSign = 1,
   maxTiltRPM = 24, tiltDeadband = 0.4,
@@ -67,6 +68,7 @@ local DEFAULTS = {
   callOffset = 5,       -- cagirana bu kadar blok uzaga iner (ustune degil)
   descendDist = 15,     -- hedefe bu kadar kala alcalmaya baslar
   travelBrake = 2.5,    -- yolculukta fren (m/s^2): durabilecegi en son anda yavaslar
+  travelYawRate = 20,   -- yolculukta en fazla donus hizi (derece/sn)
   travelDescent = 3,    -- hedefin ustunde alcalma hizi (m/s), son 6 blok yavas
   arriveDist = 6,       -- hedefe bu kadar yaklasinca varmis sayilir
   useNavHeading = true, -- yon icin navigation table getHeading kullan
@@ -122,7 +124,7 @@ function M.control(cfg, st, s, cmd, dt, L)
     st.iz, st.altHold, st.prevPitch, st.vfSp, st.vsSp, st.ip, st.ir = 0, nil, nil, 0, 0, 0, 0
     st.vzSp, st.coll, st.spinUp, st.groundAlt, st.takeoff = 0, 0, true, nil, true
     st.landFastTo = nil
-    st.tilt = {}
+    st.tilt, st.tc = {}, nil
     return out
   end
   st.iz = st.iz or 0
@@ -221,6 +223,14 @@ function M.control(cfg, st, s, cmd, dt, L)
   fwdTilt, sideTilt = fwdTilt * auth, sideTilt * auth
   st.auth = auth
   local yawEff = clamp(cfg.kYaw * (yawCmd * cfg.maxYawRate - s.yawRate), -cfg.maxTilt, cfg.maxTilt)
+  -- Kanat egimi yavasca degisir: hepsi ayni yone egilince gövdeyi sallar (tiltRate).
+  -- Donus icin sol/sag ters yone egilir; bunlarin tepkisi birbirini goturur, hizli olabilir
+  -- (yavas olursa drone donmeyi gec durdurup savrulur).
+  st.tc = st.tc or { f = 0, s = 0, y = 0 }
+  local function slew(cur, want, rate) return cur + clamp(want - cur, -rate * dt, rate * dt) end
+  fwdTilt = slew(st.tc.f, fwdTilt, cfg.tiltRate); st.tc.f = fwdTilt
+  sideTilt = slew(st.tc.s, sideTilt, cfg.tiltRate); st.tc.s = sideTilt
+  yawEff = slew(st.tc.y, yawEff, cfg.yawTiltRate); st.tc.y = yawEff
 
   -- denge: on/arka ve sag/sol itki farki
   -- integral: kargo bir kenara yigilsa ya da kanat itkisi govdeyi devirmeye calissa da duz kalir
@@ -242,8 +252,6 @@ function M.control(cfg, st, s, cmd, dt, L)
     elseif c.axis == "s" then t = sideTilt + c.y * yawEff end -- on saga + arka sola = saga don
     t = clamp(t, -maxT, maxT)
     st.tilt = st.tilt or {}
-    local prevT = st.tilt[c.key] or 0
-    t = prevT + clamp(t - prevT, -cfg.tiltRate * dt, cfg.tiltRate * dt)
     st.tilt[c.key] = t
     out.tilt[c.key] = t
     local lift = collective / math.max(math.cos(math.rad(t)), 0.5)
@@ -412,11 +420,14 @@ function M.travel(cfg, st, s, cmd, tnow)
   end
   local err = wrap180(yawOf({ dx, 0, dz }) - st.hdg)
   -- saga donus aciyi kucultur; hedefe cok yakinken aci hizla degisir, sakin don
-  cmd.yaw = clamp(-err / 50, -1, 1) * clamp(dist / 20, 0.3, 1)
+  -- istenen donus hizi hatayla orantili ve sinirli (ani donus savrulmaya yol acar)
+  local yr = clamp(-err * 0.35, -cfg.travelYawRate, cfg.travelYawRate)
+  cmd.yaw = clamp(yr / cfg.maxYawRate, -1, 1) * clamp(dist / 20, 0.3, 1)
   if not cmd.speed then
     -- son ana kadar tam hiz; durabilecegi en son mesafede fren
     local vmax = math.min(cfg.cruiseSpeed, math.sqrt(2 * cfg.travelBrake * 0.8 * math.max(dist - cfg.arriveDist, 0)))
     vmax = math.min(vmax, math.max(2, dist * 0.35)) -- son metrelerde yavas yaklas
+    if math.abs(s.yawRate or 0) > 30 then vmax = math.min(vmax, 3) end -- hizla donerken ilerleme
     local align = math.cos(math.rad(math.min(math.abs(err), 90)))
     cmd.speed = math.abs(err) < 45 and vmax * align * align or 0
     msg = string.format("%s: %d blok", g.kind == "home" and "Eve" or "Cagirana", round(dist))
