@@ -145,7 +145,12 @@ navigation table'dan ya da uçarken gittiği rotadan bulunur.
 Program güncellenip varsayılan ayarlar değişince eski ayarlarınız yenileriyle değiştirilir
 (öğrenilen `hoverRPM` ve `yawSign` korunur). Elle değiştirdiğiniz bir ayar varsa güncellemeden sonra tekrar girin.
 
-Kurulumdan sonra dosyadaki değerleri değiştirebilirsiniz:
+Kurulumdan sonra değerleri değiştirmek için (drone yerde, program kapalıyken):
+```
+drone ayar              (tüm ayarları listeler)
+drone ayar kdAtt 2      (bir ayarı değiştirir)
+drone ayar kdAtt varsayilan
+```
 
 | Ayar | Varsayılan | Açıklama |
 |---|---|---|
@@ -194,6 +199,11 @@ Dosya tek oyunculu dünyada şurada:
 - **`peripherals` listesinde `ship_` adları yok / "Sensorlere ulasilamiyor":** controller'a modem değil düz kablo değiyor mu? (Controller'a takılan wired modem ağı controller'a bağlamaz, sadece controller'ı tek başına paylaşır.) Bilgisayardaki modem kırmızı mı? Drone monte edilmiş (uçan gemi) mi? Yerde controller hiçbir şeyi bağlamaz.
 - **Pod "başka drone'a bağlı" diyor** (drone bilgisayarı değiştiyse): pod'da `pod reset`, sonra `drone setup`.
 - **Kumanda bağlanmıyor:** iki tarafta da ender modem olsun; cep bilgisayarının ID'si setup'ta girilen listede olsun.
+- **Drone beşik gibi öne-arkaya sallanıyor:** Uçuş ekranındaki `dongu` değerine bakın; 50–100 ms
+  olmalı. Çok yüksekse (300+ ms) bilgisayar sensörleri yavaş okuyordur.
+  Döngü hızlı ama yine de yavaşça (birkaç saniyede bir) sallanıyorsa: `drone ayar kdAtt 2` ve
+  `drone ayar kiAtt 0.2`. Bu kez hızlı titremeye başlarsa `kdAtt`'ı geri düşürün (1.5).
+  Olmazsa uçuş kaydını (L) alıp gönderin.
 - **Drone ağır kargoda yavaş kalkıyor:** `hoverRPM` öğrenilene kadar normaldir; ilk uçuşta birkaç saniye bekleyin.
 
 Not: Kod oyunda değil, basit bir fizik simülasyonunda ve sahte CC ortamında test edildi. İlk uçuşu

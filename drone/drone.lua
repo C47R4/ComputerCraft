@@ -14,6 +14,7 @@
 --   drone sifirla -> kanatlar zamanla kayarsa elle duzeltip sifirlamak icin
 --   drone konum   -> dronun dunyadaki konumunu okuyabiliyor mu? (cagirma icin gerekli)
 --   drone ev      -> su anki yeri ev olarak kaydet (H: eve don)
+--   drone ayar    -> ayarlari listele / degistir (drone ayar kdAtt 2)
 
 local args = { ... }
 local M = {}
@@ -705,31 +706,54 @@ local function fly()
     if ok and type(v) == "number" then return v end
     return nil
   end
-  local function readSensors()
-    -- kanat acilari her karede yeniden okunur; okunamayan kanadin motoru durur
-    -- (eski aciyla surulurse kanat donmeye devam ederdi)
-    s.ang = {}
-    for _, k in ipairs(ORDER) do
-      if rt[k].swivel then s.ang[k] = opt(rt[k].swivel.getTargetAngle)
-      elseif rt[k].tiltMotor then s.ang[k] = estAngle(k, now()) end
-    end
-    local g, w = gimbal.getGravity(), gimbal.getAngularRates()
-    s.pitch, s.roll, s.yawRate = M.attitude(cfg, g, w, F, R)
-    s.alt, s.vz = altS.getHeight(), altS.getVerticalSpeed()
-    local vf, vs = velF and opt(velF.getVelocity), velS and opt(velS.getVelocity)
-    s.vf = vf and vf * cfg.velF.sign or nil
-    s.vs = vs and vs * cfg.velS.sign or nil
-    s.nav = nil
-    if nav then
-      local ok, n = pcall(function()
-        if not nav.hasTarget() then return nil end
-        return { bearing = nav.getBearing(), dist = nav.getDistanceToTarget(), vOff = nav.getVerticalOffsetToTarget() }
-      end)
-      if ok and type(n) == "table" and type(n.bearing) == "number" and type(n.dist) == "number" then
-        n.vOff = tonumber(n.vOff) or 0
-        s.nav = n
+  -- Sensorler AYNI ANDA okunur. Bu mod cagrilarinin cogu oyunun ana is parcacigini
+  -- bekler (her biri 1 tick = 50 ms); sirayla okununca bir kare 10+ tick suruyordu ve
+  -- denge kontrolu yarim saniye gecikmeyle calisip drone'u besik gibi sallandiriyordu.
+  -- extra: ayni tick'te calisacak motor yazma isleri (bir onceki karenin ciktilari)
+  local function readSensors(extra)
+    local r, ang, crit = {}, {}, nil
+    local function need(key, f) -- zorunlu sensor: okunamazsa kare gecersiz
+      return function()
+        local ok, v = pcall(f)
+        if ok and v ~= nil then r[key] = v else crit = crit or (ok and "bos deger" or v) end
       end
     end
+    local jobs = {
+      need("g", gimbal.getGravity), need("w", gimbal.getAngularRates),
+      need("alt", altS.getHeight), need("vz", altS.getVerticalSpeed),
+    }
+    if velF then jobs[#jobs + 1] = function() r.vf = opt(velF.getVelocity) end end
+    if velS then jobs[#jobs + 1] = function() r.vs = opt(velS.getVelocity) end end
+    for _, k in ipairs(ORDER) do
+      if rt[k].swivel then jobs[#jobs + 1] = function() ang[k] = opt(rt[k].swivel.getTargetAngle) end end
+    end
+    if nav then
+      jobs[#jobs + 1] = function()
+        local ok, n = pcall(function()
+          if not nav.hasTarget() then return nil end
+          return { bearing = nav.getBearing(), dist = nav.getDistanceToTarget(), vOff = nav.getVerticalOffsetToTarget() }
+        end)
+        if ok and type(n) == "table" and type(n.bearing) == "number" and type(n.dist) == "number" then
+          n.vOff = tonumber(n.vOff) or 0
+          r.nav = n
+        end
+      end
+    end
+    for _, j in ipairs(extra or {}) do jobs[#jobs + 1] = j end
+    parallel.waitForAll(table.unpack(jobs))
+    -- kanat acilari her karede yeniden yazilir; okunamayan kanadin motoru durur
+    -- (eski aciyla surulurse kanat donmeye devam ederdi)
+    local tn = now()
+    for _, k in ipairs(ORDER) do
+      if not rt[k].swivel and rt[k].tiltMotor then ang[k] = estAngle(k, tn) end
+    end
+    s.ang = ang
+    s.vf = r.vf and r.vf * cfg.velF.sign or nil
+    s.vs = r.vs and r.vs * cfg.velS.sign or nil
+    s.nav = r.nav
+    if crit then error(crit, 0) end
+    s.pitch, s.roll, s.yawRate = M.attitude(cfg, r.g, r.w, F, R)
+    s.alt, s.vz = r.alt, r.vz
   end
 
   -- girdiler
@@ -750,7 +774,7 @@ local function fly()
   local logF, logN, logT0 = nil, 0, 0
   local LOG_COLS = "t,mode,armed,alt,altHold,vz,vzSp,pitch,roll,pitchRate,rollRate,yawRate,vf,vs," ..
     "cFwd,cSide,cUp,cYaw,cSpeed,coll,iz,ip,ir,auth,hover,ffF," ..
-    "rpmFL,rpmFR,rpmBL,rpmBR,tiltFL,tiltFR,tiltBL,tiltBR,angFL,angFR,angBL,angBR,goalDist,hdg"
+    "rpmFL,rpmFR,rpmBL,rpmBR,tiltFL,tiltFR,tiltBL,tiltBR,angFL,angFR,angBL,angBR,goalDist,hdg,loopMs"
   local function logStop(why, keep)
     if logF then logF.close(); logF = nil; msg = "Kayit bitti (" .. logN .. " satir) " .. (why or "") end
     if not keep then st.logging = false end
@@ -798,7 +822,7 @@ local function fly()
     for _, k in ipairs(ORDER) do row[#row + 1] = f(out.rpm[k]) end
     for _, k in ipairs(ORDER) do row[#row + 1] = f(out.tilt[k]) end
     for _, k in ipairs(ORDER) do row[#row + 1] = f(s.ang and s.ang[k]) end
-    row[#row + 1] = f(st.goalDist); row[#row + 1] = f(st.hdg)
+    row[#row + 1] = f(st.goalDist); row[#row + 1] = f(st.hdg); row[#row + 1] = f((st.loopDt or 0) * 1000)
     logF.writeLine(table.concat(row, ","))
     logN = logN + 1
     if logN % 20 == 0 then
@@ -957,8 +981,7 @@ local function fly()
         jobs[#jobs + 1] = function() if not pcall(winch.setGeneratedSpeed, w) then last.winch = nil end end
       end
     end
-    if #jobs > 0 then parallel.waitForAll(table.unpack(jobs)); return true end
-    return false
+    return jobs
   end
 
   local function draw(out, cmd)
@@ -978,7 +1001,8 @@ local function fly()
     end
     line("RPM  " .. table.concat(r, " "))
     line("Egim " .. table.concat(t, " "))
-    line(string.format("Hover %.0f  I %+.0f  kanat %d%%", cfg.hoverRPM, st.iz or 0, round((st.auth or 1) * 100)))
+    line(string.format("Hover %.0f  I %+.0f  kanat %d%%  dongu %d ms", cfg.hoverRPM, st.iz or 0,
+      round((st.auth or 1) * 100), round((st.loopDt or 0) * 1000)))
     if s.nav then line(string.format("Hedef %.0fm yon %+.0f", s.nav.dist, s.nav.bearing)) end
     if st.pos then
       line(string.format("Konum %d %d %d (%s) yon %s", round(st.pos.x), round(st.pos.y), round(st.pos.z),
@@ -1038,13 +1062,19 @@ local function fly()
   local function controlLoop()
     local prev = now()
     local frame, sensorErr, hoverT, telT, stateT = 0, 0, 0, 0, 0
-    local out = { rpm = {}, tilt = {} }
+    local out, cmd, primed, idle = { rpm = {}, tilt = {} }, currentCmd(), false, false
     while true do
+      -- hicbir cagri tick beklemediyse bilgisayari kilitlememek icin bekle
+      if idle then sleep(0.05) end
+      local tA = now()
+      -- bir onceki karenin motor komutlari, yeni sensor okumalariyla ayni tick'te gider
+      local okS, errS = pcall(readSensors, primed and writeOutputs(out, cmd) or nil)
       local t = now()
+      idle = t - tA < 0.025
       local dt = clamp(t - prev, 0.01, 0.5)
       prev = t
-      local okS, errS = pcall(readSensors)
-      local cmd = currentCmd()
+      st.loopDt = (st.loopDt or dt) + 0.1 * (dt - (st.loopDt or dt))
+      cmd = currentCmd()
       if okS then
         sensorErr = 0
         if st.armed and st.altHold == nil and st.mode ~= "land" and cmd.up == 0 then st.altHold = s.alt end
@@ -1085,6 +1115,7 @@ local function fly()
         end
 
         out = M.control(cfg, st, s, cmd, dt, L)
+        primed = true
 
         -- inis algilama
         if st.armed and st.mode == "land" then
@@ -1125,8 +1156,6 @@ local function fly()
       end
 
       if okS then pcall(logRow, out, cmd) end
-      local yielded = writeOutputs(out, cmd)
-      if not yielded then sleep(0.05) end
 
       frame = frame + 1
       if frame % 5 == 0 then draw(out, cmd) end
@@ -1257,10 +1286,44 @@ local function locateCmd(saveHome)
   end
 end
 
+-- ---------------------------------------------------------------- ayar komutu
+-- drone ayar              : ayarlari listeler
+-- drone ayar <ad> <deger> : bir ayari degistirir (ornek: drone ayar kdAtt 2)
+local function tuneCmd(key, val)
+  local cfg = loadCfg()
+  if not key then
+    local names = {}
+    for k in pairs(DEFAULTS) do names[#names + 1] = k end
+    table.sort(names, function(a, b) return a:lower() < b:lower() end)
+    local lines = {}
+    for _, k in ipairs(names) do
+      local mark = cfg[k] ~= DEFAULTS[k] and ("  (varsayilan " .. tostring(DEFAULTS[k]) .. ")") or ""
+      lines[#lines + 1] = k .. " = " .. tostring(cfg[k]) .. mark
+    end
+    lines[#lines + 1] = "Degistirmek: drone ayar <ad> <deger>"
+    textutils.pagedPrint(table.concat(lines, "\n"))
+    return
+  end
+  local state = loadTable(STATE_PATH) or {}
+  if state.armed then error("Drone ucuyor; once inin.", 0) end
+  local def = DEFAULTS[key]
+  if def == nil then error("Bilinmeyen ayar: " .. key .. " ('drone ayar' ile listeleyin)", 0) end
+  local v
+  if val == "varsayilan" then v = def
+  elseif type(def) == "boolean" then
+    if val == "true" or val == "e" or val == "1" then v = true elseif val == "false" or val == "h" or val == "0" then v = false end
+  else v = tonumber(val) end
+  if v == nil then error("Gecersiz deger. Ornek: drone ayar " .. key .. " " .. tostring(def), 0) end
+  print(key .. ": " .. tostring(cfg[key]) .. " -> " .. tostring(v))
+  cfg[key] = v
+  if not saveTable(CFG_PATH, cfg) then error("Kaydedilemedi (disk dolu?)", 0) end
+end
+
 -- ---------------------------------------------------------------- giris
 if args[1] == "--lib" then return M end
 if args[1] == "setup" then setup()
 elseif args[1] == "sifirla" then trim()
 elseif args[1] == "konum" then locateCmd(false)
 elseif args[1] == "ev" then locateCmd(true)
+elseif args[1] == "ayar" then tuneCmd(args[2], args[3])
 else fly() end
