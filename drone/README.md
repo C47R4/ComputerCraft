@@ -78,6 +78,9 @@ Uçarken Ctrl+T programı kapatmaz (önce inin). Bilgisayar uçarken yeniden ba�
   sağ/sol pervanelerin hız farkıyla düz tutulur.
 - **İrtifa:** altitude sensor ile dikey hız kontrolü. Havada asılı kalmak için gereken RPM'i
   (`hoverRPM`) uçarken öğrenir ve kaydeder; ağır kargo takınca kendini ayarlar.
+  - Kalkışta pervaneler yavaşça hızlanır; drone yerden kesildiği anki hız asılı kalma hızı
+    kabul edilir, böylece fırlamaz.
+  - Alçalırken pervaneler hiç durmaz, yavaşlayıp drone'u süzülerek indirir.
 - **Gövde hep düz kalır** (`levelBody = true`): drone hiçbir zaman gövdesini yatırarak hareket etmez,
   sadece kanatlar (swivel'lar) eğilir. Böylece içine konan kargo yerinden oynamaz.
   - Kanatlar öne-arkaya eğiliyorsa: W/S ileri-geri, Q/E ve **A/D dönüş** (yana kayma yok; dönüp ileri gidin).
@@ -95,12 +98,14 @@ Kurulumdan sonra dosyadaki değerleri değiştirebilirsiniz:
 | Ayar | Varsayılan | Açıklama |
 |---|---|---|
 | `levelBody` | true | Gövde hep düz. `false` yaparsanız eğilemeyen yönde gövdeyi yatırarak gider |
-| `kpAtt`, `kdAtt`, `kiAtt` | 1, 1, 0.2 | Denge. Sallanıyorsa hepsini düşürün; yavaş toparlıyorsa `kpAtt` artırın |
+| `kpAtt`, `kdAtt`, `kiAtt` | 0.5, 1, 0.4 | Denge. Sallanıyorsa `kpAtt` düşürün / `kdAtt` artırın; yavaş toparlıyorsa `kpAtt` artırın |
 | `accel` | 3 | Yatay hızlanma sınırı (m/s²). Kargo için düşük tutun |
 | `tiltRate` | 15 | Kanatların eğilme hızı (derece/sn) |
 | `maxTilt` | 20 | Pervanelerin en fazla eğim açısı (derece) |
 | `maxSpeed` | 10 | Tam tuşta yatay hız (m/s) |
-| `maxClimb` | 4 | Tırmanma/alçalma hızı (m/s) |
+| `maxClimb`, `maxDescent` | 3, 1.5 | Tırmanma / alçalma hızı (m/s) |
+| `landSpeed` | 0.8 | İniş hızı (m/s) |
+| `minLift` | 0.6 | Alçalırken pervaneler asılı kalma hızının bu oranından aşağı inmez; motorlar kapanıp açılmaz, drone süzülerek iner |
 | `hoverRPM` | 100 | Asılı kalma RPM'i (kendisi öğrenir) |
 | `maxYawRate`, `yawSign` | 45, 1 | Dönüş hızı; E'ye basınca sola dönüyorsa `yawSign = -1` |
 | `cruiseHeight` | 20 | Otopilotta hedefin kaç blok üstünden uçacağı |

@@ -35,10 +35,14 @@ local DEFAULTS = {
   hoverRPM = 100,   -- havada asili kalmak icin tahmini RPM (ucarken kendini ogrenir)
   maxRPM = 256, minRPM = 0,
   takeoffHeight = 3, -- kalkista bu kadar yukselir
-  maxClimb = 4,     -- m/s
-  kAlt = 0.8,       -- irtifa hatasi -> dikey hiz hedefi
-  kpVz = 14, kiVz = 8, iMax = 200, -- dikey hiz -> RPM
-  kpAtt = 1, kdAtt = 1, kiAtt = 0.2, -- denge kazanci (hover 100 RPM icin, RPM / derece)
+  maxClimb = 3, maxDescent = 1.5, -- m/s
+  vAccel = 2,       -- dikey hiz hedefi en fazla bu hizla degisir (m/s^2): yumusak
+  kAlt = 0.4,       -- irtifa hatasi -> dikey hiz hedefi
+  kpVz = 14, kiVz = 2, iMax = 200, -- dikey hiz -> RPM
+  minLift = 0.6,    -- havadayken toplam itki hover'in bu oranindan asla dusmez (motor kapanmaz)
+  propFloor = 0.35, -- tek pervane hover'in bu oranindan asagi inmez
+  liftRate = 40,    -- kalkista pervanelerin hizlanma hizi (RPM/sn, hover 100 icin)
+  kpAtt = 0.5, kdAtt = 1, kiAtt = 0.4, -- denge kazanci (hover 100 RPM icin, RPM / derece)
   iAttMax = 60,     -- dengesiz yuk (kargo bir kenarda) icin kalici duzeltme siniri (RPM)
   levelBody = true, -- govde hep duz kalir, sadece kanatlar egilir (kargo dokulmesin)
   levelTol = 3, levelMax = 10,     -- govde bu kadar egilirse (derece) kanat egimi azaltilir / durur
@@ -49,7 +53,7 @@ local DEFAULTS = {
   kffRate = 0.05, ffMax = 10, -- kanat egiminin govdeyi devirme etkisini ogrenme hizi / siniri
   maxYawRate = 45, kYaw = 0.4, yawSign = 1,
   maxTiltRPM = 24, tiltDeadband = 0.4,
-  landSpeed = 1.5,
+  landSpeed = 0.8,
   cruiseHeight = 20, autoArrive = 4, autoLand = true,
   winchRPM = 32,
 }
@@ -101,6 +105,7 @@ function M.control(cfg, st, s, cmd, dt, L)
   if not st.armed then
     for _, c in ipairs(L) do out.rpm[c.key] = 0; out.tilt[c.key] = 0 end
     st.iz, st.altHold, st.prevPitch, st.vfSp, st.vsSp, st.ip, st.ir = 0, nil, nil, 0, 0, 0, 0
+    st.vzSp, st.coll, st.spinUp, st.groundAlt, st.takeoff = 0, 0, true, nil, true
     st.tilt = {}
     return out
   end
@@ -114,22 +119,51 @@ function M.control(cfg, st, s, cmd, dt, L)
   st.prevPitch, st.prevRoll = s.pitch, s.roll
 
   -- dikey: irtifa tut / tirman / in
-  local vzSp
+  local vzTarget
   if st.mode == "land" then
-    vzSp = -cfg.landSpeed
+    vzTarget = -cfg.landSpeed
   elseif cmd.up ~= 0 then
-    vzSp = cmd.up * cfg.maxClimb
+    vzTarget = cmd.up > 0 and cmd.up * cfg.maxClimb or cmd.up * cfg.maxDescent
     st.altHold = nil
   else
     if not st.altHold then st.altHold = s.alt + s.vz * 0.5 end
-    vzSp = clamp(cfg.kAlt * (st.altHold - s.alt), -cfg.maxClimb, cfg.maxClimb)
+    vzTarget = clamp(cfg.kAlt * (st.altHold - s.alt), -cfg.maxDescent, cfg.maxClimb)
   end
+  local vstep = cfg.vAccel * dt
+  st.vzSp = (st.vzSp or 0) + clamp(vzTarget - (st.vzSp or 0), -vstep, vstep)
+  local vzSp = st.vzSp
   -- kazanclar hover RPM'ine oranlanir: agir drone (yuksek hover RPM) ayni tepkiyi verir
   local sc = math.max(cfg.hoverRPM, 20) / 100
   local ez = vzSp - s.vz
-  st.iz = clamp(st.iz + cfg.kiVz * sc * ez * dt, -cfg.iMax * sc, cfg.iMax * sc)
-  local collective = cfg.hoverRPM + st.iz + cfg.kpVz * sc * ez
-  st.vzSp = vzSp
+  -- hoverEst: su an asili kalmak icin gereken tahmini RPM (integral ile surekli duzelir)
+  local hoverEst = math.max(cfg.hoverRPM + st.iz, 1)
+  -- alcalirken pervaneler hover'in minLift oranindan asagi inmez: motor kapanip acilmaz,
+  -- drone yavasca suzulur
+  local pTerm = math.max(cfg.kpVz * sc * ez, -(1 - cfg.minLift) * hoverEst)
+  -- kalkis: drone yerden kesilene kadar hover tahmini hizli artar (ilk ucusta hover bilinmiyor)
+  st.groundAlt = st.groundAlt or s.alt
+  if st.takeoff ~= false and s.alt > st.groundAlt + 0.5 then st.takeoff = false end
+  local onGround = st.takeoff ~= false
+  local ki = cfg.kiVz * (onGround and 4 or 1)
+  if not (hoverEst + pTerm >= cfg.maxRPM and ez > 0) then
+    st.iz = clamp(st.iz + ki * sc * ez * dt, -cfg.iMax * sc, cfg.iMax * sc)
+  end
+  local collective = clamp(cfg.hoverRPM + st.iz + pTerm, 0, cfg.maxRPM)
+  -- kalkista pervaneler 0'dan yumusakca hizlanir
+  if st.spinUp ~= false then
+    if s.vz > 0.15 and (st.coll or 0) > 0 then
+      -- yerden kesildigi RPM = asili kalma RPM'i: tahmini hemen buna esitle (firlamasin)
+      -- (pervaneler komutun biraz gerisinden gelir; o farki dus)
+      local h = math.max(st.coll - cfg.liftRate * sc * 0.5, st.coll * 0.7)
+      st.iz = clamp(h - cfg.hoverRPM, -cfg.iMax * sc, cfg.iMax * sc)
+      st.spinUp = false
+      collective = h
+    else
+      st.coll = math.min((st.coll or 0) + cfg.liftRate * sc * dt, collective)
+      if st.coll >= collective then st.spinUp = false end
+      collective = st.coll
+    end
+  end
 
   -- duz govde: kanatlarin egilemedigi eksende hareket yok; A/D o zaman donus olur
   local level = cfg.levelBody ~= false
@@ -182,7 +216,8 @@ function M.control(cfg, st, s, cmd, dt, L)
     st.tilt[c.key] = t
     out.tilt[c.key] = t
     local lift = collective / math.max(math.cos(math.rad(t)), 0.5)
-    out.rpm[c.key] = clamp(lift + pitchOut * c.y + rollOut * c.x, cfg.minRPM, cfg.maxRPM)
+    local pf = math.max(cfg.minRPM, math.min(cfg.propFloor * (cfg.hoverRPM + st.iz), collective))
+    out.rpm[c.key] = clamp(lift + pitchOut * c.y + rollOut * c.x, pf, cfg.maxRPM)
   end
   st.tilt.__f, st.tilt.__s = fwdTilt, sideTilt
   out.collective = collective
