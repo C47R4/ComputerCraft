@@ -70,10 +70,17 @@ Hız motoru ana gövdedeyse pod gerekmez; kurulum onu doğrudan bulur.
 | K, K | Acil durdurma (1.5 sn içinde iki kez): pervaneler durur, drone düşer |
 | C | (cep kumandası) Drone'u yanıma çağır |
 | H | Eve dön |
-| J | (drone bilgisayarı) Şu anki yeri ev olarak kaydet |
+| J | Dronun şu anki yerini ev olarak kaydet |
+| L | Uçuş kaydı aç/kapa |
 
 Uçarken Ctrl+T programı kapatmaz (önce inin). Bilgisayar uçarken yeniden başlarsa
-(chunk yüklemesi vb.) kaldığı yerden irtifa tutmaya devam eder.
+(chunk yüklemesi vb.) kaldığı yerden irtifa tutmaya devam eder. Kalkışta drone yerden
+kesilmeden T'ye basılırsa pervaneler yavaşça durur (kalkış iptal).
+
+Program uçarken bir hata verirse drone bırakılmaz, kontrol kaldığı yerden devam eder; hata
+`/drone.err` dosyasına yazılır (bana iletmek için). Navigation table veya hız sensörü
+okunamazsa drone inmez, onlarsız devam eder. Gimbal/irtifa sensörü 3 sn okunamazsa kanatlar
+düzelir ve pervaneler yavaşlayarak drone alçalır.
 
 ## Yanıma çağırma ve eve dönüş
 
@@ -136,7 +143,7 @@ navigation table'dan ya da uçarken gittiği rotadan bulunur.
 ## Ayar (`/drone.cfg`)
 
 Program güncellenip varsayılan ayarlar değişince eski ayarlarınız yenileriyle değiştirilir
-(öğrenilen `hoverRPM` korunur). Elle değiştirdiğiniz bir ayar varsa güncellemeden sonra tekrar girin.
+(öğrenilen `hoverRPM` ve `yawSign` korunur). Elle değiştirdiğiniz bir ayar varsa güncellemeden sonra tekrar girin.
 
 Kurulumdan sonra dosyadaki değerleri değiştirebilirsiniz:
 
@@ -145,23 +152,26 @@ Kurulumdan sonra dosyadaki değerleri değiştirebilirsiniz:
 | `levelBody` | true | Gövde hep düz. `false` yaparsanız eğilemeyen yönde gövdeyi yatırarak gider |
 | `kpAtt`, `kdAtt`, `kiAtt` | 0.5, 1, 0.4 | Denge. Sallanıyorsa `kpAtt` düşürün / `kdAtt` artırın; yavaş toparlıyorsa `kpAtt` artırın |
 | `accel` | 3 | Yatay hızlanma sınırı (m/s²). Kargo için düşük tutun |
-| `tiltRate` | 15 | Kanatların eğilme hızı (derece/sn) |
+| `tiltRate` | 8 | Kanatların birlikte (ileri/geri) eğilme hızı (derece/sn) |
+| `yawTiltRate` | 30 | Dönüş için kanatların ters eğilme hızı (derece/sn) |
 | `maxTilt` | 20 | Pervanelerin en fazla eğim açısı (derece) |
 | `maxSpeed` | 10 | Tam tuşta yatay hız (m/s) |
 | `maxClimb`, `maxDescent` | 3, 1.5 | Tırmanma / alçalma hızı (m/s) |
 | `landSpeed` | 0.8 | İniş hızı (m/s) |
 | `minLift` | 0.6 | Alçalırken pervaneler asılı kalma hızının bu oranından aşağı inmez; motorlar kapanıp açılmaz, drone süzülerek iner |
 | `hoverRPM` | 100 | Asılı kalma RPM'i (kendisi öğrenir) |
-| `maxYawRate`, `yawSign` | 45, 1 | Dönüş hızı; E'ye basınca sola dönüyorsa `yawSign = -1` |
+| `maxYawRate`, `yawSign` | 45, 1 | Dönüş hızı. Drone kendi kendine giderek hızlanan bir dönüşe giriyorsa `yawSign = -1` (güncellemede korunur) |
 | `cruiseHeight` | 20 | Otopilotta hedefin kaç blok üstünden uçacağı |
 | `autoLand` | true | Otopilot hedefe varınca insin mi |
 | `cruiseSpeed` | 30 | Çağrı / eve dönüşte en yüksek hız (m/s) |
 | `cruiseTilt` | 35 | Yolculukta kanatların en fazla eğimi (derece) |
 | `travelHeight` | 40 | Başlangıç ve hedefin yükseğinden kaç blok yukarıda uçsun |
-| `travelAltMin` | 0 | Yolculuk irtifası en az bu olsun |
+| `travelAltMin` | -1000 | Yolculuk irtifası en az bu olsun (dağlıkta örn. 150) |
 | `callOffset` | 5 | Çağıranın kaç blok yanına insin |
 | `descendDist` | 15 | Hedefe kaç blok kala alçalmaya başlasın |
-| `travelBrake` | 5 | Yolculuk sonunda fren gücü (m/s²); büyütürseniz daha geç yavaşlar |
+| `travelBrake` | 2.5 | Yolculuk sonunda fren gücü (m/s²); büyütürseniz daha geç yavaşlar |
+| `travelClimb` | 5 | Yolculukta tırmanma hızı (m/s) |
+| `travelYawRate` | 20 | Yolculukta en fazla dönüş hızı (derece/sn) |
 | `travelDescent` | 3 | Hedefin üstünde alçalma hızı (m/s) |
 
 ## Uçuş kaydı (ayar yapmak için)
@@ -182,6 +192,7 @@ Dosya tek oyunculu dünyada şurada:
   `drone setup`'ı tekrar çalıştırıp doğru cevaplayın veya propeller bearing'in thrust yönünü (scroll ayarı) çevirin.
 - **Pervaneler eğilmiyor:** swivel bearing'in kilit (locking) ayarını kontrol edin.
 - **`peripherals` listesinde `ship_` adları yok / "Sensorlere ulasilamiyor":** controller'a modem değil düz kablo değiyor mu? (Controller'a takılan wired modem ağı controller'a bağlamaz, sadece controller'ı tek başına paylaşır.) Bilgisayardaki modem kırmızı mı? Drone monte edilmiş (uçan gemi) mi? Yerde controller hiçbir şeyi bağlamaz.
+- **Pod "başka drone'a bağlı" diyor** (drone bilgisayarı değiştiyse): pod'da `pod reset`, sonra `drone setup`.
 - **Kumanda bağlanmıyor:** iki tarafta da ender modem olsun; cep bilgisayarının ID'si setup'ta girilen listede olsun.
 - **Drone ağır kargoda yavaş kalkıyor:** `hoverRPM` öğrenilene kadar normaldir; ilk uçuşta birkaç saniye bekleyin.
 

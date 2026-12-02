@@ -18,7 +18,9 @@ local cfg = {}
 if fs.exists(CFG) then
   local f = fs.open(CFG, "r"); cfg = textutils.unserialize(f.readAll()) or {}; f.close()
 end
-local function save() local f = fs.open(CFG, "w"); f.write(textutils.serialize(cfg)); f.close() end
+local function save()
+  pcall(function() local f = fs.open(CFG, "w"); f.write(textutils.serialize(cfg)); f.close() end)
+end
 
 local args = { ... }
 if args[1] == "reset" then cfg = {}; save(); print("Pod eslesmesi silindi.") end
@@ -62,8 +64,8 @@ local function applier()
     end
     if target ~= applied then
       local t = target
-      motor.setGeneratedSpeed(t)
-      applied = t
+      -- motor bir an ulasilamazsa pod cokmesin; bir sonraki turda tekrar dener
+      if pcall(motor.setGeneratedSpeed, t) then applied = t else sleep(0.1) end
     else
       local tm = os.startTimer(0.1)
       while true do

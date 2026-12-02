@@ -80,7 +80,8 @@ local function clamp(v, lo, hi) if v < lo then return lo elseif v > hi then retu
 local function round(v) return v >= 0 and math.floor(v + 0.5) or -math.floor(-v + 0.5) end
 local function dot(a, b) return a[1] * b[1] + a[2] * b[2] + a[3] * b[3] end
 local function sign(v) return v < 0 and -1 or 1 end
-local function now() return os.epoch("utc") / 1000 end
+-- Oyun zamani (tick sayaci): sunucu yavaslasa da fizik hesabi (dt) dogru kalir
+local function now() return os.clock() end
 M.clamp, M.round, M.DEFAULTS = clamp, round, DEFAULTS
 
 function M.vectors(front)
@@ -185,8 +186,13 @@ function M.control(cfg, st, s, cmd, dt, L)
       collective = h
     else
       -- yerden kesilene kadar yavasca artir (kayitli hover yanlis olsa bile kalkar)
-      st.coll = math.min((st.coll or 0) + math.max(cfg.liftRate * sc, 15) * dt, cfg.maxRPM * 0.9)
-      if st.mode == "land" then st.spinUp = false end
+      local rate = math.max(cfg.liftRate * sc, 15)
+      if st.mode == "land" then
+        -- yerden kesilmeden inis istendi: pervaneleri yavasca durdur (hover'a firlatma)
+        st.coll = math.max((st.coll or 0) - 2 * rate * dt, 0)
+      else
+        st.coll = math.min((st.coll or 0) + rate * dt, cfg.maxRPM * 0.9)
+      end
       collective = st.coll
     end
   end
@@ -283,7 +289,9 @@ local TUNE_VERSION = 4
 local function loadCfg()
   local cfg = loadTable(CFG_PATH) or {}
   if next(cfg) ~= nil and (cfg.tuneVersion or 1) < TUNE_VERSION then
-    for k, v in pairs(DEFAULTS) do if k ~= "hoverRPM" then cfg[k] = v end end
+    -- ogrenilen / drone'a ozgu degerler korunur
+    local keep = { hoverRPM = true, yawSign = true }
+    for k, v in pairs(DEFAULTS) do if not keep[k] then cfg[k] = v end end
   end
   cfg.tuneVersion = TUNE_VERSION
   for k, v in pairs(DEFAULTS) do if cfg[k] == nil then cfg[k] = v end end
@@ -431,6 +439,7 @@ function M.travel(cfg, st, s, cmd, tnow)
     local align = math.cos(math.rad(math.min(math.abs(err), 90)))
     cmd.speed = math.abs(err) < 45 and vmax * align * align or 0
     msg = string.format("%s: %d blok", g.kind == "home" and "Eve" or "Cagirana", round(dist))
+    if (s.vf or 0) > 2 then msg = msg .. string.format(" (~%d sn)", round(dist / s.vf)) end
   end
   return msg, false
 end
@@ -498,7 +507,7 @@ local function setup()
   cfg.velF, cfg.velS = nil, nil
   local idx = { x = 1, y = 2, z = 3 }
   for _, n in ipairs(namesOfType("velocity_sensor")) do
-    local i = idx[peripheral.call(n, "getAxis")]
+    local i = idx[tostring(peripheral.call(n, "getAxis")):lower()]
     if i and F[i] ~= 0 and not cfg.velF then cfg.velF = { name = n, sign = F[i] }
     elseif i and R[i] ~= 0 and not cfg.velS then cfg.velS = { name = n, sign = R[i] } end
   end
@@ -527,7 +536,7 @@ local function setup()
     sleep(0.3)
     local best, bestD = nil, 0
     for _, sw in ipairs(swivels) do
-      local d = angleOf(sw) - before[sw]
+      local d = wrap180(angleOf(sw) - before[sw]) -- 359 -> 1 gecisi 2 derece
       if math.abs(d) > 1 and math.abs(d) > math.abs(bestD) then best, bestD = sw, d end
     end
     print("Ne oldu?")
@@ -586,7 +595,7 @@ local function setup()
       if e == "timer" and a == stop then break end
       if e == "rednet_message" and c == POD_PROTO and type(b) == "table" and b.t == "pong" then
         if b.master == nil or b.master == os.getComputerID() then pods[#pods + 1] = a
-        else print("Pod #" .. a .. " baska drone'a bagli, atlandi.") end
+        else print("Pod #" .. a .. " baska drone'a bagli, atlandi (pod'da 'pod reset').") end
       end
     end
   end
@@ -690,20 +699,36 @@ local function fly()
 
   local locate, locBad = makeLocator(cfg, F, altS, nav)
   local s = {}
+  -- istege bagli sensor: okunamazsa nil (drone'u indirmez)
+  local function opt(f, ...)
+    local ok, v = pcall(f, ...)
+    if ok and type(v) == "number" then return v end
+    return nil
+  end
   local function readSensors()
+    -- kanat acilari her karede yeniden okunur; okunamayan kanadin motoru durur
+    -- (eski aciyla surulurse kanat donmeye devam ederdi)
+    s.ang = {}
+    for _, k in ipairs(ORDER) do
+      if rt[k].swivel then s.ang[k] = opt(rt[k].swivel.getTargetAngle)
+      elseif rt[k].tiltMotor then s.ang[k] = estAngle(k, now()) end
+    end
     local g, w = gimbal.getGravity(), gimbal.getAngularRates()
     s.pitch, s.roll, s.yawRate = M.attitude(cfg, g, w, F, R)
     s.alt, s.vz = altS.getHeight(), altS.getVerticalSpeed()
-    s.vf = velF and velF.getVelocity() * cfg.velF.sign or nil
-    s.vs = velS and velS.getVelocity() * cfg.velS.sign or nil
-    s.ang = {}
-    for _, k in ipairs(ORDER) do
-      if rt[k].swivel then s.ang[k] = rt[k].swivel.getTargetAngle()
-      elseif rt[k].tiltMotor then s.ang[k] = estAngle(k, now()) end
-    end
+    local vf, vs = velF and opt(velF.getVelocity), velS and opt(velS.getVelocity)
+    s.vf = vf and vf * cfg.velF.sign or nil
+    s.vs = vs and vs * cfg.velS.sign or nil
     s.nav = nil
-    if nav and nav.hasTarget() then
-      s.nav = { bearing = nav.getBearing(), dist = nav.getDistanceToTarget(), vOff = nav.getVerticalOffsetToTarget() }
+    if nav then
+      local ok, n = pcall(function()
+        if not nav.hasTarget() then return nil end
+        return { bearing = nav.getBearing(), dist = nav.getDistanceToTarget(), vOff = nav.getVerticalOffsetToTarget() }
+      end)
+      if ok and type(n) == "table" and type(n.bearing) == "number" and type(n.dist) == "number" then
+        n.vOff = tonumber(n.vOff) or 0
+        s.nav = n
+      end
     end
   end
 
@@ -900,12 +925,15 @@ local function fly()
         end
       elseif rpm ~= last.rpm[k] then
         last.rpm[k] = rpm
-        jobs[#jobs + 1] = function() r.speedMotor.setGeneratedSpeed(rpm) end
+        jobs[#jobs + 1] = function()
+          -- motor ulasilamazsa program cokmesin; sonraki karede tekrar denenir
+          if not pcall(r.speedMotor.setGeneratedSpeed, rpm) then last.rpm[k] = nil end
+        end
       end
-      if r.tiltMotor and s.ang[k] then
-        local target = c.zero + c.tiltSign * out.tilt[k]
-        local err = target - s.ang[k]
+      if r.tiltMotor then
         local mr = 0
+        -- aci 0/360 sinirindan gecebilir: farkin kisa yolu
+        local err = s.ang[k] and wrap180(c.zero + c.tiltSign * (out.tilt[k] or 0) - s.ang[k]) or 0
         if math.abs(err) > cfg.tiltDeadband then
           mr = clamp(round(err * c.kTilt * c.rpmDir), -cfg.maxTiltRPM, cfg.maxTiltRPM)
           if mr == 0 then mr = sign(err) * c.rpmDir end
@@ -916,13 +944,18 @@ local function fly()
             local t = now()
             est[k], estAt[k], estRpm[k] = estAngle(k, t), t, mr
           end
-          jobs[#jobs + 1] = function() r.tiltMotor.setGeneratedSpeed(mr) end
+          jobs[#jobs + 1] = function()
+            if not pcall(r.tiltMotor.setGeneratedSpeed, mr) then last.tilt[k] = nil end
+          end
         end
       end
     end
     if winch then
       local w = round(cmd.winch * cfg.winchRPM)
-      if w ~= last.winch then last.winch = w; jobs[#jobs + 1] = function() winch.setGeneratedSpeed(w) end end
+      if w ~= last.winch then
+        last.winch = w
+        jobs[#jobs + 1] = function() if not pcall(winch.setGeneratedSpeed, w) then last.winch = nil end end
+      end
     end
     if #jobs > 0 then parallel.waitForAll(table.unpack(jobs)); return true end
     return false
@@ -954,7 +987,8 @@ local function fly()
       line("Konum yok: " .. (({ gps_hatali = tostring(locBad()), gps_yok = "GPS cevap yok" })[st.posSrc or ""] or "?"))
     end
     line("")
-    line("T kalk/in  KK acil  G oto  H eve don  Z/X vinc  L kayit" .. (logF and "*" or ""))
+    line("T kalk/in  KK acil  G oto  H eve don  J ev kaydet")
+    line("Z/X vinc  L kayit" .. (logF and "* (kayitta)" or ""))
     line("WASD hareket  QE don  Space/Shift yuksek")
     if msg ~= "" then line("> " .. msg) end
   end
@@ -1077,8 +1111,16 @@ local function fly()
       else
         sensorErr = sensorErr + dt
         msg = "Sensor hatasi: " .. tostring(errS)
-        if sensorErr > 3 and st.armed and st.mode ~= "land" then
-          st.mode, st.landT, st.landStill = "land", 0, 0; msg = "Sensor yok -> inis"
+        if sensorErr > 3 and st.armed then
+          if st.mode ~= "land" then st.mode, st.landT, st.landStill = "land", 0, 0 end
+          msg = "Sensor yok -> yavasca alcaliyor: " .. tostring(errS)
+          -- denge/irtifa bilgisi yok: kanatlar duz, pervaneler yavasca asili kalma hizinin
+          -- biraz altina iner (pod'larin baglanti kopunca yaptigi gibi yumusak alcalis)
+          local floor = 0.85 * cfg.hoverRPM
+          for k, v in pairs(out.rpm) do
+            if v > floor then out.rpm[k] = math.max(floor, v - 0.1 * cfg.hoverRPM * dt) end
+            out.tilt[k] = 0
+          end
         end
       end
 
@@ -1102,7 +1144,26 @@ local function fly()
     end
   end
 
-  parallel.waitForAny(inputLoop, controlLoop, posLoop)
+  -- Ctrl+T sadece inputLoop'ta ele alinir. Diger donguler sleep() ile beklerken de
+  -- "terminate" olayini alir ve normalde cokerdi (drone havada kontrolsuz kalirdi):
+  -- ucus boyunca os.pullEvent, terminate'te hata vermeyen surumle degistirilir.
+  local pullEvent = os.pullEvent
+  os.pullEvent = os.pullEventRaw
+  local crashErr
+  while true do
+    local ok, err = pcall(parallel.waitForAny, inputLoop, controlLoop, posLoop)
+    if ok then break end
+    -- program hatasi: havadaysa drone'u birakma, dongulere kaldigi yerden devam et
+    pcall(function()
+      if fs.exists("/drone.err") and fs.getSize("/drone.err") > 16 * 1024 then return end -- disk dolmasin
+      local f = fs.open("/drone.err", "a")
+      f.writeLine(string.format("[%.1f] %s", now(), tostring(err))); f.close()
+    end)
+    if not st.armed then crashErr = err; break end
+    msg = "Hata (devam ediliyor): " .. tostring(err)
+    sleep(0.05)
+  end
+  os.pullEvent = pullEvent
   logStop(nil, false)
   -- cikis (sadece yerdeyken): her seyi durdur
   for _, k in ipairs(ORDER) do
@@ -1117,6 +1178,7 @@ local function fly()
   writeState()
   saveTable(CFG_PATH, cfg)
   term.clear(); term.setCursorPos(1, 1)
+  if crashErr then error("Drone programi hata verdi (/drone.err): " .. tostring(crashErr), 0) end
   print("Drone programi kapandi.")
 end
 

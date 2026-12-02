@@ -4,7 +4,7 @@
 --
 -- Tuslar: WASD hareket, Q/E don, Space yuksel, Shift alcal,
 --         T kalk/in, K K acil durdurma, G otopilot, Z/X vinc
---         C drone'u yanima cagir (GPS gerekir), H eve gonder
+--         C drone'u yanima cagir (GPS gerekir), H eve gonder, J dronun yerini ev yap
 
 local PROTO = "kargo_drone"
 local CFG = "/remote.cfg"
@@ -48,7 +48,9 @@ local KEYMAP = {
   [keys.space] = { "up", 1 }, [keys.leftShift] = { "up", -1 },
   [keys.z] = { "winch", 1 }, [keys.x] = { "winch", -1 },
 }
-local ACT = { [keys.t] = "arm", [keys.k] = "kill", [keys.g] = "auto", [keys.h] = "home", [keys.l] = "log" }
+local ACT = { [keys.t] = "arm", [keys.k] = "kill", [keys.g] = "auto", [keys.h] = "home", [keys.l] = "log",
+  [keys.j] = "sethome" }
+local MODES = { manuel = "manuel", auto = "otopilot", land = "inis", travel = "yolda" }
 local held, tel, telAt, note, myPos = {}, nil, 0, nil, nil
 
 local function send()
@@ -63,7 +65,7 @@ local function draw()
   if not tel or os.clock() - telAt > 2 then
     print("Baglanti yok...")
   else
-    print((tel.armed and "AKTIF" or "KAPALI") .. "  " .. tel.mode)
+    print((tel.armed and "AKTIF" or "KAPALI") .. "  " .. (MODES[tel.mode] or tostring(tel.mode)))
     print(string.format("Irtifa %.1f", tel.alt or 0))
     print(string.format("Vz %+.1f  ileri %s", tel.vz or 0, tel.vf and string.format("%+.1f", tel.vf) or "-"))
     print(string.format("Burun %+.0f Yatis %+.0f", tel.pitch or 0, tel.roll or 0))
@@ -77,7 +79,8 @@ local function draw()
   print("WASD QE Space/Shift")
   print("T kalk/in  KK acil")
   print("G oto  Z/X vinc")
-  print("C yanima cagir  H eve  L kayit")
+  print("C yanima cagir  H eve")
+  print("J ev kaydet  L kayit")
   if note then print(note) end
 end
 
