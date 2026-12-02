@@ -1021,16 +1021,22 @@ function Ctl.outpostDel(name)
 end
 
 -- Otomatik kazinin bu karakolda siradaki bos bandi (y). Sifirlaninca karakolun 5 blok altindan baslar.
-function Ctl.outpostResetDepth(name)
+-- y verilirse siradaki kat o olur (ornegin ustteki katlar zaten kaziliysa daha derinden baslamak icin).
+function Ctl.outpostResetDepth(name, y)
   local o = Ctl.outposts[name or ""]
   if not o then return false, "karakol yok: " .. tostring(name) end
   for _, e in ipairs(Ctl.autoEntities()) do
     if e.outpost == name then return false, e.name .. " bu karakolda otomatik kaziyor (once DURDUR)" end
   end
-  o.autoNext = nil
+  if y ~= nil then
+    y = math.floor(tonumber(y) or 0)
+    if y > o.pos.y - 5 then return false, ("kat en fazla y=%d olabilir (karakolun 5 blok alti)"):format(o.pos.y - 5) end
+    if y <= cfg.minY + 6 then return false, ("kat y=%d'den yukarida olmali (bedrock)"):format(cfg.minY + 6) end
+  end
+  o.autoNext = (y ~= nil and y ~= o.pos.y - 5) and y or nil
   for _, u in pairs(Ctl.units) do if u.outpost == name and u.auto then u.auto.band, u.auto.dir, u.auto.jobStarted = nil, nil, false end end
   for _, sw in pairs(Ctl.swarms) do if sw.outpost == name and sw.auto then sw.auto.band, sw.auto.dir, sw.auto.jobStarted = nil, nil, false end end
-  Ctl.log("Karakol " .. name .. ": otomatik kazi derinligi sifirlandi")
+  Ctl.log("Karakol " .. name .. ": otomatik kazi " .. (y and ("y=" .. y .. " katindan baslayacak") or "derinligi sifirlandi"))
   Ctl.dirty = true
   return true
 end
@@ -1158,6 +1164,7 @@ outposts                 karakollari listele
 outpost add <ad> <x> <y> <z> [yon]  (dock; alti: bosaltma
   sandigi, ustu: yakit sandigi; yon: park sirasi)
 outpost move|dir|del <ad> ...
+outpost depth <ad> <y|reset>  otomatik kazinin siradaki kati
 attach <birim|suru> <karakol|none>
 view [ad]                3B ASCII goruntuleyici
 move <id> <x> <y> <z>    bir turtle'i elle gonder
@@ -1407,7 +1414,16 @@ CMDS.outpost = function(a)
     if not o then error("karakol yok", 0) end
     ok, err = Ctl.outpostSet(name, o.pos, a[3])
   elseif sub == "del" then ok, err = Ctl.outpostDel(name)
-  else error("outpost add|move|dir|del", 0) end
+  elseif sub == "depth" then
+    if a[3] == "reset" then ok, err = Ctl.outpostResetDepth(name)
+    elseif tonumber(a[3]) then ok, err = Ctl.outpostResetDepth(name, tonumber(a[3]))
+    else
+      local o = Ctl.outposts[name or ""]
+      if not o then error("karakol yok", 0) end
+      print("Siradaki kat: y=" .. (o.autoNext or (o.pos.y - 5)) .. "   (outpost depth <ad> <y|reset>)")
+      return
+    end
+  else error("outpost add|move|dir|del|depth", 0) end
   if not ok then error(err, 0) end
   print("Tamam")
 end

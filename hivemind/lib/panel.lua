@@ -366,10 +366,25 @@ end
 
 local function depthItem(o)
   local ctl = P.ctl
-  return { label = ("Otomatik kazi siradaki kat: y=%d  (dokun: sifirla)"):format(o.autoNext or (o.pos.y - 5)), bg = colors.lightGray,
+  local cur = o.autoNext or (o.pos.y - 5)
+  return { label = ("Otomatik kazi siradaki kat: y=%d  (dokun: ayarla)"):format(cur), bg = colors.lightGray,
     fn = function()
-      P.confirm("Kazi derinligi sifirlansin mi?", function() try(ctl.outpostResetDepth(o.name)) end,
-        "Bu karakola bagli ekipler bir sonraki BASLAT'ta yine karakolun 5 blok altindan baslar (kazilmis katlardan tekrar gecer).")
+      P.menu("Siradaki kazi kati: y=" .. cur, function()
+        return {
+          { label = ("Karakolun 5 blok alti: y=%d (varsayilan)"):format(o.pos.y - 5), fg = colors.gray },
+          { label = "KATI AYARLA (y yaz)", bg = colors.lime, fn = function()
+            P.prompt("Siradaki kat (y)", cur, "number", function(y)
+              if try(ctl.outpostResetDepth(o.name, y)) then P.pop() end
+            end)
+          end },
+          { label = "SIFIRLA (5 blok alttan basla)", bg = colors.orange, fn = function()
+            P.confirm("Kazi derinligi sifirlansin mi?", function() if try(ctl.outpostResetDepth(o.name)) then P.pop() end end,
+              "Bu karakola bagli ekipler bir sonraki BASLAT'ta yine karakolun 5 blok altindan baslar (kazilmis katlardan tekrar gecer).")
+          end },
+          { label = "Ustteki katlar zaten kaziliysa daha derin bir y yazin;", fg = colors.gray },
+          { label = "ekipler bir sonraki BASLAT'ta o kattan baslar.", fg = colors.gray },
+        }
+      end)
     end }
 end
 

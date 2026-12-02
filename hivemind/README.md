@@ -137,6 +137,7 @@ zemin döşeyebilirsiniz; tek delik dock'un tam altıdır (turtle'lar ilk geliş
 outpost add base 120 64 -30 east   -- karakol ekle (yön: park sırasının uzanacağı yön)
 outpost move base 121 64 -30       -- koordinat değiştir
 outpost dir base south             -- park yönünü değiştir
+outpost depth base -20             -- otomatik kazı y=-20 katından başlasın (reset: 5 blok alttan)
 outpost del base
 outposts                           -- listele (bağlı birimlerle)
 attach alpha base                  -- sürüyü/birimi karakola bağla (none: ayır)
@@ -394,7 +395,8 @@ Gidiş bitince ekip karakola boş tünelden dönmez; bir alt kata (solo/grup 3 b
 gider, skor tablosunda sayılır. Böylece her yolculukta iki kat kazılır. 4 yön bitince alttaki boş kat çiftine
 inilir. **Aynı karakola bağlı birden fazla ekip aynı anda otomatik kazabilir**: her ekip karakolun
 altında kendine ayrı bir kat bandı ayırır, birbirinin katına girmez. Karakol sıradaki boş katı hatırlar
-(karakol sayfasında `siradaki kat`, dokununca sıfırlanır).
+(karakol sayfasında `siradaki kat`: dokununca **sıfırlanabilir** ya da **başka bir y'ye ayarlanabilir**; üstteki katlar
+zaten kazılıysa daha derin bir y yazın. Terminal: `outpost depth <karakol> <y|reset>`).
 
 - `DURDUR`: otomatik kapanır, ekip karakola döner (yakıt için dönüyorsa hizmetten sonra devam etmez).
 - Tekrar `BASLAT`: yarım kalan rotaya kaldığı yerden devam eder.
