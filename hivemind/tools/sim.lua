@@ -484,6 +484,7 @@ local function makeComputer(opts)
     T.select = function(i) c.sel = i; return true end
     T.getSelectedSlot = function() return c.sel end
     T.getItemCount = function(i) local it = c.inv[i or c.sel]; return it and it.count or 0 end
+    T.getItemSpace = function(i) local it = c.inv[i or c.sel]; return it and (64 - it.count) or 64 end
     T.getItemDetail = function(i) local it = c.inv[i or c.sel]; return it and { name = it.name, count = it.count } or nil end
     T.getFuelLevel = function() return c.fuel end
     T.getFuelLimit = function() return 20000 end
@@ -958,6 +959,17 @@ do
     end
   end end
   print("karakol zemininde acilan delik (dock haric):", #holes, table.concat(holes, " ", 1, math.min(#holes, 30)))
+end
+do
+  local split = 0
+  for _, t in ipairs(tlist) do
+    local seen = {}
+    for i = 1, 16 do local it = t.inv[i]; if it and it.count < 64 then
+      if seen[it.name] then split = split + 1 end
+      seen[it.name] = true
+    end end
+  end
+  print("bolunmus yarim yigin (turtle'larda):", split)
 end
 for _, t in ipairs(tlist) do
   local inv = {}

@@ -88,6 +88,29 @@ function Inv.total()
   return n
 end
 
+-- Ayni esyanin yarim yiginlarini birlestir (sondaki yiginlar ondekilere aktarilir)
+function Inv.compact()
+  local moved = false
+  for i = 16, 2, -1 do
+    local n = Inv.name[i]
+    if n and (Inv.count[i] or 0) > 0 then
+      for j = 1, i - 1 do
+        if Inv.name[j] == n and turtle.getItemSpace(j) > 0 then
+          turtle.select(i)
+          if turtle.transferTo(j) then moved = true end
+          Inv.refresh(j)
+          if not Inv.refresh(i) then break end
+        end
+      end
+    end
+  end
+  if moved then
+    if Inv.work and turtle.getItemCount(Inv.work) ~= 0 then Inv.work = nil end
+    turtle.select(Inv.work or 1)
+  end
+  return moved
+end
+
 -- Model bozulmus mu? (sadece sayilar, ucuz)
 function Inv.quickCheck()
   local n = 0
@@ -129,6 +152,7 @@ local function refuelTo(target)
       Inv.refresh(i)
     end
   end
+  Inv.compact()
   turtle.select(1)
 end
 
@@ -213,6 +237,7 @@ local function inventoryCheck()
       dropSlot(i)
     end
   end
+  Inv.compact()
   if Inv.empties() == 0 then
     if not dumpToChest() then
       -- tamamen dolu: once fazla yakit, sonra en kucuk "good" yigini at
@@ -438,6 +463,7 @@ CMD.feed = function(c)
   end
   Nav.turnTo(d0)
   Inv.scan()
+  Inv.compact()
   return given > 0, given
 end
 
@@ -541,6 +567,7 @@ CMD.service = function(c)
     end
   end
   Inv.scan()
+  Inv.compact()
   A.full = false
   turtle.select(1)
   return true, ("birakilan %d, yakilan %d, yakit %s"):format(deposited, got, tostring(Nav.fuel()))
