@@ -1,9 +1,12 @@
 -- Kargo Drone kurulum betigi
 -- Kullanim:
---   wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/drone/install.lua [drone|pod|remote]
+--   wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/drone/install.lua [drone|pod|remote] [dal]
 -- Arguman verilmezse cep bilgisayarinda "remote", digerlerinde "drone" kurar.
-local BASE = "https://raw.githubusercontent.com/C47R4/ComputerCraft/main/drone/"
-local role = ({ ... })[1] or (pocket and "remote" or "drone")
+-- [dal]: main disindaki bir daldan kurmak icin (ornek: claude/fervent-mayer-nlme4u)
+local args = { ... }
+local BRANCH = args[2] or "main"
+local BASE = "https://raw.githubusercontent.com/C47R4/ComputerCraft/" .. BRANCH .. "/drone/"
+local role = args[1] or (pocket and "remote" or "drone")
 local file = ({ drone = "drone.lua", pod = "pod.lua", remote = "remote.lua" })[role]
 if not file then error("Rol: drone | pod | remote", 0) end
 
