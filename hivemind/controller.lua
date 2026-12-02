@@ -1162,6 +1162,7 @@ attach <birim|suru> <karakol|none>
 view [ad]                3B ASCII goruntuleyici
 move <id> <x> <y> <z>    bir turtle'i elle gonder
 update [id]              turtle kodunu uzaktan guncelle
+update github [id]       turtle kodunu GitHub'dan (main) indirip gonder
 log [n]   save   ores   exit]]
 
 local function getEntity(name)
@@ -1600,9 +1601,41 @@ end
 -- Uzaktan ajan guncelleme: /hivemind/agent_src/ altindaki dosyalari turtle'lara gonderir
 -- (turtle'da /hivemind/<ayni yol> olarak yazilir, sonra turtle yeniden baslar).
 -- Not: sadece 'ver' >= 2 olan (bu ozelligi bilen) turtle'lar guncellenebilir.
+-- Turtle'in calistirdigi dosyalar (install.lua: common + turtleFiles)
+local AGENT_FILES = { "lib/util.lua", "lib/config.lua", "lib/net.lua", "lib/blocks.lua", "lib/nav.lua", "agent.lua" }
+local GITHUB_BASE = "https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hivemind/"
+
+-- GitHub'dan turtle dosyalarini /hivemind/agent_src/ altina indir. Hepsi inmezse hicbir sey yazilmaz.
+local function fetchAgentSrc()
+  if not http then error("http kapali (computercraft-server.toml: http.enabled)", 0) end
+  local got = {}
+  for _, f in ipairs(AGENT_FILES) do
+    write("  " .. f .. " ... ")
+    local res, err = http.get(GITHUB_BASE .. f .. "?t=" .. os.epoch("utc"))
+    if not res then print("HATA"); error("indirilemedi: " .. f .. " (" .. tostring(err) .. ")", 0) end
+    got[f] = res.readAll()
+    res.close()
+    print(#got[f] .. " bayt")
+  end
+  local root = "/hivemind/agent_src"
+  for _, f in ipairs(AGENT_FILES) do
+    local path = fs.combine(root, f)
+    fs.makeDir(fs.getDir(path))
+    local h = fs.open(path, "w")
+    if not h then error("yazilamadi: " .. path .. " (disk dolu?)", 0) end
+    h.write(got[f])
+    h.close()
+  end
+end
+
 CMDS.update = function(a)
   local root = "/hivemind/agent_src"
-  if not fs.isDir(root) then error(root .. " klasoru yok", 0) end
+  if a[1] == "github" then
+    table.remove(a, 1)
+    print("GitHub'dan indiriliyor (main)...")
+    fetchAgentSrc()
+  end
+  if not fs.isDir(root) then error(root .. " klasoru yok ('update github' ile indirin)", 0) end
   local files = {}
   local function walk(dir, rel)
     for _, n in ipairs(fs.list(dir)) do

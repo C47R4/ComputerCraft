@@ -128,7 +128,7 @@ zemin döşeyebilirsiniz; tek delik dock'un tam altıdır (turtle'lar ilk geliş
 - Giderken tersi: park → şerit → dock → sütun → galeri → cep; kazı oradan başlar.
 - Zemin bölgesi dock'un etrafında en az 32 blok (bağlı ekip arttıkça büyür). Dock'un 2-3 blok altını boş
   bırakın (sütun ve galeri), oraya bir şey kurmayın.
-- Turtle'ların zemini bilmesi için ajanın güncel olması gerekir (`update`; eski ajan için panelde uyarı çıkar).
+- Turtle'ların zemini bilmesi için ajanın güncel olması gerekir (`update github`; eski ajan için panelde uyarı çıkar).
 
 ### Basit karakol (sunucusuz)
 
@@ -370,6 +370,7 @@ alerts              -- uyarılar
 deploy|start|pause|recall|stop <ad>   -- elle kontrol (otomatik kapalıyken)
 reset <ad>          -- rotayı sıfırla (ilerleme + başlangıç silinir, yön kalır)
 update [id]         -- turtle kodunu uzaktan güncelle (/hivemind/agent_src/ içeriğini gönderir)
+update github [id]  -- turtle dosyalarını GitHub'dan (main) agent_src'ye indirir ve gönderir
 ```
 
 ### Otomatik kazı
@@ -403,8 +404,11 @@ altında kendine ayrı bir kat bandı ayırır, birbirinin katına girmez. Karak
 
 ### Uzaktan güncelleme
 
-Kontrolcüde `/hivemind/agent_src/` klasörüne turtle dosyalarını (`agent.lua`, `lib/...`) koyun ve
-`update` yazın: dosyalar tüm çevrimiçi turtle'lara gönderilir, turtle'lar yazıp yeniden başlar.
+Kontrolcüde `update github` yazın: turtle dosyaları (`agent.lua`, `lib/...`) GitHub'dan (main) kontrolcünün
+`/hivemind/agent_src/` klasörüne indirilir ve tüm çevrimiçi turtle'lara gönderilir; turtle'lar yazıp yeniden başlar.
+Dosyalardan biri inmezse hiçbir şey gönderilmez. `update github 12` sadece #12'yi günceller.
+Kendi dosyalarınızı göndermek için onları `/hivemind/agent_src/` altına koyup sadece `update` yazın.
+O sırada kapalı olan turtle'lar için açıldıklarında `update`'i tekrarlayın (tekrar indirmeye gerek yok).
 Sadece bu özelliği bilen (ajan sürüm ≥ 2) turtle'lar güncellenebilir; eskiler bir kez elle reboot edilmeli.
 
 ### Sürü ayarları
