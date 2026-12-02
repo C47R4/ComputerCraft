@@ -12,6 +12,8 @@
 -- Hiz motoru kanadin uzerindeyse avionics controller onu goremez;
 -- o zaman yanina kucuk bir bilgisayar (pod.lua) konur ve hiz komutu ender modemle gider.
 --   drone sifirla -> kanatlar zamanla kayarsa elle duzeltip sifirlamak icin
+--   drone konum   -> dronun dunyadaki konumunu okuyabiliyor mu? (cagirma icin gerekli)
+--   drone ev      -> su anki yeri ev olarak kaydet (H: eve don)
 
 local args = { ... }
 local M = {}
@@ -54,7 +56,15 @@ local DEFAULTS = {
   maxYawRate = 45, kYaw = 0.4, yawSign = 1,
   maxTiltRPM = 24, tiltDeadband = 0.4,
   landSpeed = 0.8,
-  cruiseHeight = 20, autoArrive = 4, autoLand = true,
+  cruiseHeight = 20, autoArrive = 4, autoLand = true, -- nav table otopilotu
+  -- cagirma / eve donus (uzak yol)
+  cruiseSpeed = 30,     -- en yuksek seyir hizi (m/s)
+  cruiseTilt = 35,      -- seyirde kanatlarin en fazla egimi (derece)
+  travelHeight = 40,    -- baslangic ve hedefin yuksek olanindan bu kadar yukarida ucar
+  travelAltMin = 0,     -- seyir irtifasi en az bu olsun (dagliksa ornek 150)
+  callOffset = 5,       -- cagirana bu kadar blok uzaga iner (ustune degil)
+  arriveDist = 3,       -- hedefe bu kadar yaklasinca varmis sayilir
+  useNavHeading = true, -- yon icin navigation table getHeading kullan
   winchRPM = 32,
 }
 
@@ -169,18 +179,20 @@ function M.control(cfg, st, s, cmd, dt, L)
   local level = cfg.levelBody ~= false
   local fwdCmd, sideCmd, yawCmd = cmd.fwd, cmd.side, cmd.yaw
   if level and not L.tiltS then yawCmd, sideCmd = clamp(yawCmd + sideCmd, -1, 1), 0 end
-  if level and not L.tiltF then fwdCmd = 0 end
+  local fwdTarget = cmd.speed or fwdCmd * cfg.maxSpeed -- cmd.speed: otomatik ucusta m/s
+  if level and not L.tiltF then fwdTarget = 0 end
+  local maxT = cmd.maxTilt or cfg.maxTilt -- uzun yolda kanatlar daha cok egilebilir
 
   -- yatay hiz hedefi yumusakca degisir (ani hizlanma/fren yok)
   local step = cfg.accel * dt
-  st.vfSp = (st.vfSp or 0) + clamp(fwdCmd * cfg.maxSpeed - (st.vfSp or 0), -step, step)
+  st.vfSp = (st.vfSp or 0) + clamp(fwdTarget - (st.vfSp or 0), -step, step)
   st.vsSp = (st.vsSp or 0) + clamp(sideCmd * cfg.maxSpeed - (st.vsSp or 0), -step, step)
 
   -- yatay: hiz sensoru varsa hiz kontrolu (birakinca yerinde durur), yoksa dogrudan egim
   local aF, aS
   if s.vf then aF = cfg.kVel * (st.vfSp - s.vf) else aF = st.vfSp / cfg.maxSpeed * cfg.maxTilt end
   if s.vs then aS = cfg.kVel * (st.vsSp - s.vs) else aS = st.vsSp / cfg.maxSpeed * cfg.maxTilt end
-  aF, aS = clamp(aF, -cfg.maxTilt, cfg.maxTilt), clamp(aS, -cfg.maxTilt, cfg.maxTilt)
+  aF, aS = clamp(aF, -maxT, maxT), clamp(aS, -cfg.maxTilt, cfg.maxTilt)
   local fwdTilt, sideTilt, pitchSp, rollSp = 0, 0, 0, 0
   if L.tiltF then fwdTilt = aF elseif not level then pitchSp = clamp(-aF * cfg.attPerTilt, -cfg.maxAtt, cfg.maxAtt) end
   if L.tiltS then sideTilt = aS elseif not level then rollSp = clamp(aS * cfg.attPerTilt, -cfg.maxAtt, cfg.maxAtt) end
@@ -209,7 +221,7 @@ function M.control(cfg, st, s, cmd, dt, L)
     local t = 0
     if c.axis == "f" then t = fwdTilt - c.x * yawEff        -- sol ileri + sag geri = saga don
     elseif c.axis == "s" then t = sideTilt + c.y * yawEff end -- on saga + arka sola = saga don
-    t = clamp(t, -cfg.maxTilt, cfg.maxTilt)
+    t = clamp(t, -maxT, maxT)
     st.tilt = st.tilt or {}
     local prevT = st.tilt[c.key] or 0
     t = prevT + clamp(t - prevT, -cfg.tiltRate * dt, cfg.tiltRate * dt)
@@ -264,6 +276,104 @@ local function openModem()
     end
   end
   return found
+end
+
+-- ---------------------------------------------------------------- konum
+local atan2 = math.atan2 or math.atan
+local function wrap180(a) return (a + 180) % 360 - 180 end
+-- yatay yon acisi: atan2(x, z); 0 = guney (+Z), 90 = dogu (+X)
+local function yawOf(v) return math.deg(atan2(v[1], v[3])) end
+-- quaternion {x,y,z,w} ile vektor dondur
+local function qrot(q, v)
+  local x, y, z, w = q.x, q.y, q.z, q.w
+  local tx, ty, tz = 2 * (y * v[3] - z * v[2]), 2 * (z * v[1] - x * v[3]), 2 * (x * v[2] - y * v[1])
+  return { v[1] + w * tx + (y * tz - z * ty), v[2] + w * ty + (z * tx - x * tz), v[3] + w * tz + (x * ty - y * tx) }
+end
+M.wrap180, M.yawOf, M.qrot = wrap180, yawOf, qrot
+
+-- Dronun dunyadaki konumu. Gemideki bilgisayarin kendi konumu uzak "plot" koordinatinda
+-- oldugu icin sirayla: CC: Sable (konum + yon), Astrocompass, GPS (irtifa sensoruyle dogrulanir).
+-- donus: {x,y,z} veya nil, on tarafin yon acisi (derece) veya nil, kaynak adi
+local function makeLocator(cfg, F, altS, nav)
+  local gpsBad = 0
+  return function()
+    local sl = rawget(_G, "sublevel")
+    if type(sl) == "table" and sl.getLogicalPose then
+      local ok, pose = pcall(sl.getLogicalPose)
+      if ok and type(pose) == "table" and type(pose.position) == "table" then
+        local p, q = pose.position, pose.orientation
+        return { x = p.x, y = p.y, z = p.z }, q and yawOf(qrot(q, F)) or nil, "cc_sable"
+      end
+    end
+    local hdg
+    if nav and cfg.useNavHeading then
+      local ok, h = pcall(nav.getHeading)
+      if ok and type(h) == "number" then hdg = wrap180(h + yawOf(F)) end
+    end
+    local ac = rawget(_G, "astrocompass") or rawget(_G, "ac")
+    if type(ac) == "table" and ac.getCoord then
+      local ok, a, b, c = pcall(ac.getCoord)
+      if ok and type(a) == "table" then a, b, c = a.x or a[1], a.y or a[2], a.z or a[3] end
+      if ok and type(a) == "number" then return { x = a, y = b, z = c }, hdg, "astrocompass" end
+    end
+    if gpsBad < 3 and gps then
+      local x, y, z = gps.locate(0.5)
+      if x then
+        if altS and math.abs(y - altS.getHeight()) > 8 then
+          gpsBad = gpsBad + 1 -- gemi ici koordinat: GPS burada ise yaramiyor
+        else
+          gpsBad = 0
+          return { x = x, y = y, z = z }, hdg, "gps"
+        end
+      end
+    end
+    return nil, hdg, gpsBad >= 3 and "gps_hatali" or nil
+  end
+end
+
+-- cagri / eve donus: hedefe ucus komutu (cmd.speed, cmd.yaw, st.altHold doldurur)
+-- donus: ekran mesaji (veya nil), varildi mi
+function M.travel(cfg, st, s, cmd, tnow)
+  local g, p = st.goal, st.pos
+  if not g then st.mode = "manuel"; return nil, false end
+  if not p or tnow - p.t > 3 then return "Konum alinamiyor, bekleniyor", false end
+  local dx, dz = g.sx - p.x, g.sz - p.z
+  local dist = math.sqrt(dx * dx + dz * dz)
+  st.goalDist = dist
+  if dist <= cfg.arriveDist then
+    st.goal = nil
+    st.mode, st.landT, st.landStill = "land", 0, 0
+    return "Varildi, iniliyor", true
+  end
+  local msg
+  -- irtifa: once seyir irtifasina cik, hedefe yaklasinca alcal
+  -- alcalma yolu: 1 blok alcalmak icin ~10 blok ileri (alcalma hizi yetisir)
+  local approach = math.max(60, (g.cruise - g.y) * 10)
+  if dist < approach then
+    st.altHold = g.y + 6 + (g.cruise - g.y - 6) * clamp((dist - 15) / (approach - 15), 0, 1)
+  else
+    st.altHold = g.cruise
+  end
+  cmd.maxTilt = cfg.cruiseTilt
+  if dist > approach and s.alt < g.cruise - 5 then
+    cmd.speed = 0 -- once yuksel
+    msg = string.format("Yukseliyor (%d / %d)", round(s.alt), round(g.cruise))
+  end
+  if not st.hdg then
+    cmd.speed = cmd.speed or 4
+    return "Yon belirleniyor (ileri gidiliyor)", false
+  end
+  local err = wrap180(yawOf({ dx, 0, dz }) - st.hdg)
+  cmd.yaw = clamp(-err / 30, -1, 1) -- saga donus aciyi kucultur
+  if not cmd.speed then
+    local vmax = math.min(cfg.cruiseSpeed, math.sqrt(2 * cfg.accel * 0.6 * math.max(dist - cfg.arriveDist, 0)))
+    local align = math.cos(math.rad(math.min(math.abs(err), 90)))
+    cmd.speed = math.abs(err) < 45 and vmax * align * align or 0
+    -- alcalma geride kaldiysa yavasla ki hedefin ustune yuksekte varmasin
+    if s.alt - st.altHold > 4 then cmd.speed = math.min(cmd.speed, 3) end
+    msg = string.format("%s: %d blok", g.kind == "home" and "Eve" or "Cagirana", round(dist))
+  end
+  return msg, false
 end
 
 -- ---------------------------------------------------------------- kurulum
@@ -502,7 +612,7 @@ local function fly()
   end
   local function writeState()
     estFold(now())
-    saveTable(STATE_PATH, { armed = st.armed, mode = st.mode, est = est })
+    saveTable(STATE_PATH, { armed = st.armed, mode = st.mode, est = est, goal = st.goal })
   end
   local function saveState()
     writeState()
@@ -512,6 +622,10 @@ local function fly()
     -- yeniden baslatma (chunk yuklendi vb.) havadayken: kaldigi yerden devam
     st.armed, st.mode = true, (saved.mode == "land") and "land" or "manuel"
     msg = "Yeniden baslatildi, irtifa tutuluyor"
+    if saved.mode == "travel" and saved.goal then
+      st.mode, st.goal = "travel", saved.goal
+      msg = "Yeniden baslatildi, yola devam"
+    end
   end
 
   local s = {}
@@ -546,7 +660,7 @@ local function fly()
     for _, p in ipairs(cfg.pilots) do if p == id then return true end end
     return false
   end
-  local function action(a)
+  local function action(a, arg)
     if a == "arm" then
       if not st.armed then
         st.armed, st.mode, st.iz = true, "manuel", 0
@@ -563,6 +677,36 @@ local function fly()
       else
         killAt = now(); msg = "Acil durdurma icin K'ye tekrar basin"
       end
+    elseif a == "call" or a == "home" then
+      local g
+      if a == "home" then
+        if not cfg.home then msg = "Ev konumu yok: drone'da 'drone ev'"; return end
+        g = { x = cfg.home.x, y = cfg.home.y, z = cfg.home.z, kind = "home" }
+      else
+        if type(arg) ~= "table" or type(arg.x) ~= "number" then msg = "Cagri: konum gelmedi"; return end
+        g = { x = arg.x, y = arg.y, z = arg.z, kind = "call" }
+      end
+      if not st.pos then msg = "Drone kendi konumunu bilmiyor (drone konum)"; return end
+      -- cagirana degil, biraz yanina in
+      g.sx, g.sz = g.x, g.z
+      if g.kind == "call" then
+        local dx, dz = st.pos.x - g.x, st.pos.z - g.z
+        local d = math.sqrt(dx * dx + dz * dz)
+        if d > 1 then g.sx, g.sz = g.x + dx / d * cfg.callOffset, g.z + dz / d * cfg.callOffset end
+      end
+      g.cruise = math.max(cfg.travelAltMin, math.max(s.alt or g.y, g.y) + cfg.travelHeight)
+      st.goal = g
+      if not st.armed then
+        st.armed, st.iz, st.landT, st.landStill = true, 0, 0, 0
+      end
+      st.mode = "travel"
+      msg = (a == "home") and "Eve donuluyor" or "Cagriliyor, yola cikildi"
+      saveState()
+    elseif a == "sethome" then
+      if not st.pos then msg = "Konum yok, ev kaydedilemedi"; return end
+      cfg.home = { x = st.pos.x, y = s.alt or st.pos.y, z = st.pos.z }
+      saveTable(CFG_PATH, cfg)
+      msg = string.format("Ev kaydedildi: %d %d %d", round(cfg.home.x), round(cfg.home.y), round(cfg.home.z))
     elseif a == "auto" then
       if st.mode == "auto" then st.mode = "manuel"; msg = "Otopilot kapali"
       elseif not nav then msg = "Navigation table yok"
@@ -570,7 +714,7 @@ local function fly()
       else msg = "Once kalkis yapin (T)" end
     end
   end
-  local ACTKEYS = { [keys.t] = "arm", [keys.k] = "kill", [keys.g] = "auto" }
+  local ACTKEYS = { [keys.t] = "arm", [keys.k] = "kill", [keys.g] = "auto", [keys.h] = "home", [keys.j] = "sethome" }
 
   local function inputLoop()
     while true do
@@ -588,7 +732,7 @@ local function fly()
           remote = { fwd = b.fwd or 0, side = b.side or 0, up = b.up or 0, yaw = b.yaw or 0, winch = b.winch or 0, at = now() }
           remoteIds[a] = now()
         elseif b.t == "act" then
-          remoteIds[a] = now(); action(b.a)
+          remoteIds[a] = now(); action(b.a, b)
         end
       end
     end
@@ -649,7 +793,7 @@ local function fly()
   local function draw(out, cmd)
     term.setCursorPos(1, 1); term.clear()
     local function line(t) print(t) end
-    local modeName = ({ manuel = "manuel", auto = "otopilot", land = "inis" })[st.mode] or st.mode
+    local modeName = ({ manuel = "manuel", auto = "otopilot", land = "inis", travel = "yolda" })[st.mode] or st.mode
     line(cfg.name .. "  " .. (st.armed and "[AKTIF]" or "[KAPALI]") .. " mod:" .. modeName)
     line(string.format("Irtifa %.1f hedef %s  Vz %+.1f", s.alt or 0,
       st.altHold and string.format("%.1f", st.altHold) or "-", s.vz or 0))
@@ -665,10 +809,57 @@ local function fly()
     line("Egim " .. table.concat(t, " "))
     line(string.format("Hover %.0f  I %+.0f  kanat %d%%", cfg.hoverRPM, st.iz or 0, round((st.auth or 1) * 100)))
     if s.nav then line(string.format("Hedef %.0fm yon %+.0f", s.nav.dist, s.nav.bearing)) end
+    if st.pos then
+      line(string.format("Konum %d %d %d (%s) yon %s", round(st.pos.x), round(st.pos.y), round(st.pos.z),
+        st.posSrc or "?", st.hdg and tostring(round(st.hdg)) or "?"))
+    else
+      line("Konum yok" .. (st.posSrc == "gps_hatali" and " (GPS gemide calismiyor, README)" or ""))
+    end
     line("")
-    line("T kalk/in  KK acil  G oto  Z/X vinc")
+    line("T kalk/in  KK acil  G oto  H eve don  Z/X vinc")
     line("WASD hareket  QE don  Space/Shift yuksek")
     if msg ~= "" then line("> " .. msg) end
+  end
+
+  -- konum ve yon: ayri bir dongude (bazi kaynaklar bir tick bekletir)
+  local locate = makeLocator(cfg, F, altS, nav)
+  local navBad = 0
+  local function posLoop()
+    local hist = {}
+    while true do
+      local ok, p, hdg, src = pcall(locate)
+      local t = now()
+      if ok and src then st.posSrc = src end
+      if ok and p then
+        p.t = t
+        st.pos = p
+        -- yon: CC: Sable kesin verir; yoksa nav table veya gidilen rotadan tahmin
+        if hdg and (src == "cc_sable" or not st.hdg) then st.hdg = hdg end
+        hist[#hist + 1] = p
+        while #hist > 1 and t - hist[1].t > 1.5 do table.remove(hist, 1) end
+        local h0 = hist[1]
+        if src ~= "cc_sable" and t - h0.t >= 1 and s.vf and s.vf > 2 and math.abs(s.vs or 0) < 1
+            and math.abs(s.yawRate or 0) < 5 then
+          local dx, dz = p.x - h0.x, p.z - h0.z
+          if (dx * dx + dz * dz) / ((t - h0.t) ^ 2) > 3 then
+            local course = yawOf({ dx, 0, dz })
+            if not st.hdg then
+              st.hdg = course
+            else
+              local err = wrap180(course - st.hdg)
+              if hdg and math.abs(err) > 60 then
+                navBad = navBad + 1
+                if navBad >= 3 then cfg.useNavHeading = false; msg = "Nav table yonu tutmuyor, rota kullaniliyor" end
+              end
+              st.hdg = wrap180(st.hdg + 0.3 * err)
+            end
+          end
+        end
+      elseif ok and hdg and not st.hdg then
+        st.hdg = hdg
+      end
+      sleep(0.2)
+    end
   end
 
   local function controlLoop()
@@ -685,6 +876,19 @@ local function fly()
         sensorErr = 0
         if st.armed and st.altHold == nil and st.mode ~= "land" and cmd.up == 0 then st.altHold = s.alt end
         if st.mode == "land" and cmd.up > 0 then st.mode = "manuel"; msg = "Inis iptal" end
+
+        -- yon tahmini gyro ile ilerler (konum gelene kadar)
+        if st.hdg and st.posSrc ~= "cc_sable" then st.hdg = wrap180(st.hdg - s.yawRate * dt) end
+
+        if st.mode == "travel" then
+          if cmd.fwd ~= 0 or cmd.side ~= 0 or cmd.yaw ~= 0 or cmd.up ~= 0 then
+            st.mode, st.goal = "manuel", nil; msg = "Yolculuk iptal (elle kumanda)"
+          else
+            local m, arrived = M.travel(cfg, st, s, cmd, now())
+            if m then msg = m end
+            if arrived then saveState() end
+          end
+        end
 
         -- otopilot: nav table hedefine git
         if st.mode == "auto" then
@@ -749,7 +953,8 @@ local function fly()
         telT = t
         local tel = { t = "tel", name = cfg.name, armed = st.armed, mode = st.mode, alt = s.alt, vz = s.vz,
           vf = s.vf, vs = s.vs, pitch = s.pitch, roll = s.roll, hold = st.altHold, msg = msg,
-          dist = s.nav and s.nav.dist, rpm = out.rpm }
+          dist = (st.mode == "travel" and st.goalDist) or (s.nav and s.nav.dist), rpm = out.rpm,
+          pos = st.pos }
         for id, at in pairs(remoteIds) do
           if t - at < 5 then rednet.send(id, tel, PROTO) else remoteIds[id] = nil end
         end
@@ -757,7 +962,7 @@ local function fly()
     end
   end
 
-  parallel.waitForAny(inputLoop, controlLoop)
+  parallel.waitForAny(inputLoop, controlLoop, posLoop)
   -- cikis (sadece yerdeyken): her seyi durdur
   for _, k in ipairs(ORDER) do
     local r = rt[k]
@@ -811,8 +1016,45 @@ local function trim()
   print("Kanatlar sifirlandi.")
 end
 
+-- ---------------------------------------------------------------- konum komutlari
+-- drone konum : dronun konumunu nereden okudugunu gosterir
+-- drone ev    : su anki yeri ev olarak kaydeder (H ile buraya doner)
+local function locateCmd(saveHome)
+  local cfg = loadCfg()
+  openModem()
+  local F = M.vectors(cfg.front)
+  local altS = cfg.alt and peripheral.wrap(cfg.alt)
+  local nav = cfg.nav and peripheral.wrap(cfg.nav)
+  local locate = makeLocator(cfg, F, altS, nav)
+  local p, hdg, src
+  for _ = 1, 4 do
+    p, hdg, src = locate()
+    if p then break end
+  end
+  print("Kaynak : " .. (src or "yok"))
+  if altS then print(string.format("Irtifa sensoru: %.1f", altS.getHeight())) end
+  if not p then
+    print("Konum alinamadi.")
+    if src == "gps_hatali" then
+      print("GPS gemideki bilgisayara plot koordinati veriyor.")
+    end
+    print("Cozum: 'CC: Sable' modunu kurun (onerilen)")
+    print("veya Astrocompass modu.")
+    return
+  end
+  print(string.format("Konum : %.1f %.1f %.1f", p.x, p.y, p.z))
+  print("On yonu: " .. (hdg and string.format("%.0f derece", hdg) or "bilinmiyor (ucarken bulunur)"))
+  if saveHome then
+    cfg.home = { x = p.x, y = altS and altS.getHeight() or p.y, z = p.z }
+    saveTable(CFG_PATH, cfg)
+    print("Ev olarak kaydedildi. H ile buraya doner.")
+  end
+end
+
 -- ---------------------------------------------------------------- giris
 if args[1] == "--lib" then return M end
 if args[1] == "setup" then setup()
 elseif args[1] == "sifirla" then trim()
+elseif args[1] == "konum" then locateCmd(false)
+elseif args[1] == "ev" then locateCmd(true)
 else fly() end

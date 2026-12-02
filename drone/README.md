@@ -68,9 +68,50 @@ Hız motoru ana gövdedeyse pod gerekmez; kurulum onu doğrudan bulur.
 | G | Otopilot (navigation table hedefine uçar, varınca iner) |
 | Z / X | Vinç halatı indir / topla |
 | K, K | Acil durdurma (1.5 sn içinde iki kez): pervaneler durur, drone düşer |
+| C | (cep kumandası) Drone'u yanıma çağır |
+| H | Eve dön |
+| J | (drone bilgisayarı) Şu anki yeri ev olarak kaydet |
 
 Uçarken Ctrl+T programı kapatmaz (önce inin). Bilgisayar uçarken yeniden başlarsa
 (chunk yüklemesi vb.) kaldığı yerden irtifa tutmaya devam eder.
+
+## Yanıma çağırma ve eve dönüş
+
+Cep kumandasında **C**'ye basınca kumanda GPS ile oyuncunun konumunu alıp drone'a gönderir.
+Drone (yerdeyse kalkıp):
+
+1. Başlangıç ile hedefin yüksek olanından `travelHeight` (40) blok yukarı çıkar,
+2. hedefe döner ve `cruiseSpeed` (30 m/s) hıza kadar hızlanır (kanatlar `cruiseTilt` 35°'ye kadar eğilir, gövde yine düz),
+3. yaklaşırken yavaşlar ve süzülerek alçalır,
+4. oyuncunun `callOffset` (5) blok yanına iner.
+
+**H** ile kayıtlı eve döner. Evi kaydetmek için drone evdeyken bilgisayarında `drone ev`
+(veya uçuş ekranında **J**). Yolda herhangi bir hareket tuşuna basmak yolculuğu iptal eder.
+
+### Dronun kendi konumu
+
+Gemideki bilgisayar dünyada değil, uzaktaki bir "plot" alanında durur; bu yüzden normal GPS
+gemideki bilgisayara **yanlış konum** verir. Drone konumunu sırayla şuralardan okur:
+
+1. **CC: Sable** modu (önerilen): konum ve yön doğrudan, kesin.
+2. Astrocompass modu: sadece konum.
+3. GPS: irtifa sensörüyle karşılaştırılır, tutmuyorsa kullanılmaz.
+
+Kontrol için drone bilgisayarında:
+```
+drone konum
+```
+"Kaynak: cc_sable" ve doğru koordinatlar görünmeli. Yön bilgisi yoksa (CC: Sable değilse)
+navigation table'dan ya da uçarken gittiği rotadan bulunur.
+
+### Uzak mesafe için önemli
+
+- **Chunk yükleme:** Drone uzağa giderken yüklü olmayan bölgelere girer. Bilgisayarı durursa
+  drone havada kalır/düşer. Dronun evinin ve yolunun yüklü kalması gerekir (sunucunun chunk
+  yükleme modu / chunk loader). Bilgisayar yeniden açılırsa yolculuğa kaldığı yerden devam eder.
+- **Engeller:** Drone yolda engel görmez; dağlık bölgede `travelAltMin`'i (örn. 150) yükseltin.
+- **Ender modem:** Cep kumandası ve drone'da ender modem olmalı (normal modemin menzili yetmez).
+- Önce kısa mesafede deneyin.
 
 ## Nasıl çalışır
 
@@ -113,6 +154,11 @@ Kurulumdan sonra dosyadaki değerleri değiştirebilirsiniz:
 | `maxYawRate`, `yawSign` | 45, 1 | Dönüş hızı; E'ye basınca sola dönüyorsa `yawSign = -1` |
 | `cruiseHeight` | 20 | Otopilotta hedefin kaç blok üstünden uçacağı |
 | `autoLand` | true | Otopilot hedefe varınca insin mi |
+| `cruiseSpeed` | 30 | Çağrı / eve dönüşte en yüksek hız (m/s) |
+| `cruiseTilt` | 35 | Yolculukta kanatların en fazla eğimi (derece) |
+| `travelHeight` | 40 | Başlangıç ve hedefin yükseğinden kaç blok yukarıda uçsun |
+| `travelAltMin` | 0 | Yolculuk irtifası en az bu olsun |
+| `callOffset` | 5 | Çağıranın kaç blok yanına insin |
 
 ## Sorun giderme
 

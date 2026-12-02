@@ -4,6 +4,7 @@
 --
 -- Tuslar: WASD hareket, Q/E don, Space yuksel, Shift alcal,
 --         T kalk/in, K K acil durdurma, G otopilot, Z/X vinc
+--         C drone'u yanima cagir (GPS gerekir), H eve gonder
 
 local PROTO = "kargo_drone"
 local CFG = "/remote.cfg"
@@ -47,8 +48,8 @@ local KEYMAP = {
   [keys.space] = { "up", 1 }, [keys.leftShift] = { "up", -1 },
   [keys.z] = { "winch", 1 }, [keys.x] = { "winch", -1 },
 }
-local ACT = { [keys.t] = "arm", [keys.k] = "kill", [keys.g] = "auto" }
-local held, tel, telAt = {}, nil, 0
+local ACT = { [keys.t] = "arm", [keys.k] = "kill", [keys.g] = "auto", [keys.h] = "home" }
+local held, tel, telAt, note, myPos = {}, nil, 0, nil, nil
 
 local function send()
   local cmd = { t = "cmd", fwd = 0, side = 0, up = 0, yaw = 0, winch = 0 }
@@ -67,12 +68,17 @@ local function draw()
     print(string.format("Vz %+.1f  ileri %s", tel.vz or 0, tel.vf and string.format("%+.1f", tel.vf) or "-"))
     print(string.format("Burun %+.0f Yatis %+.0f", tel.pitch or 0, tel.roll or 0))
     if tel.dist then print(string.format("Hedef %.0f m", tel.dist)) end
+    if tel.pos and myPos then
+      print(string.format("Bana uzaklik %.0f m", math.sqrt((tel.pos.x - myPos.x) ^ 2 + (tel.pos.z - myPos.z) ^ 2)))
+    end
     if tel.msg and tel.msg ~= "" then print("> " .. tel.msg) end
   end
   print("")
   print("WASD QE Space/Shift")
   print("T kalk/in  KK acil")
   print("G oto  Z/X vinc")
+  print("C yanima cagir  H eve")
+  if note then print(note) end
 end
 
 local function loop()
@@ -82,7 +88,22 @@ local function loop()
     local e, a, b, c = os.pullEvent()
     if e == "key" and not b then
       if KEYMAP[a] then held[a] = true; send()
-      elseif ACT[a] then rednet.send(cfg.drone, { t = "act", a = ACT[a] }, PROTO) end
+      elseif ACT[a] then rednet.send(cfg.drone, { t = "act", a = ACT[a] }, PROTO)
+      elseif a == keys.c then
+        note = "Konum aliniyor..."; draw()
+        local x, y, z = gps.locate(2)
+        -- gps beklerken gelen tus/zamanlayici olaylari kaybolur: sifirla
+        held = {}
+        tick = os.startTimer(0.1)
+        if x then
+          myPos = { x = x, y = y, z = z }
+          rednet.send(cfg.drone, { t = "act", a = "call", x = x, y = y, z = z }, PROTO)
+          note = string.format("Cagrildi: %d %d %d", math.floor(x), math.floor(y), math.floor(z))
+        else
+          note = "GPS konumu alinamadi"
+        end
+        draw()
+      end
     elseif e == "key_up" then
       if held[a] then held[a] = nil; send() end
     elseif e == "rednet_message" and a == cfg.drone and c == PROTO and type(b) == "table" and b.t == "tel" then
