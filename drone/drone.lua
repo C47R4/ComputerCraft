@@ -56,7 +56,10 @@ local DEFAULTS = {
   accel = 3,        -- yatay hizlanma siniri (m/s^2): yumusak kalkis/durus
   tiltRate = 8,     -- kanatlar birlikte (ileri/geri) en fazla bu hizla egilir (derece/sn)
   yawTiltRate = 30, -- donus icin ters egilme hizi (derece/sn)
-  kffRate = 0.2, ffMax = 10, -- kanat egiminin govdeyi devirme etkisini ogrenme hizi / siniri
+  -- kanat egiminin govdeyi devirme etkisini ogrenme hizi / siniri. Yavas olmali: kanat
+  -- egikken bu ogrenme ikinci bir integral gibi calisir (etkisi egimin karesiyle buyur);
+  -- 0.2 iken hizli seyirde govdeyi besik gibi sallandiriyordu
+  kffRate = 0.02, ffMax = 10,
   maxYawRate = 45, kYaw = 0.4, yawSign = 1,
   maxTiltRPM = 24, tiltDeadband = 0.4,
   landSpeed = 0.8,
@@ -148,7 +151,7 @@ function M.control(cfg, st, s, cmd, dt, L)
     st.iz, st.altHold, st.prevPitch, st.vfSp, st.vsSp, st.ip, st.ir = 0, nil, nil, 0, 0, nil, nil
     st.vzSp, st.coll, st.spinUp, st.groundAlt, st.takeoff = 0, 0, true, nil, true
     st.landFastTo = nil
-    st.tilt, st.tc = {}, nil
+    st.tilt, st.tc, st.auth, st.leanF, st.accF, st.prevVf = {}, nil, 1, nil, 0, nil
     return out
   end
   st.iz = st.iz or 0
@@ -253,7 +256,14 @@ function M.control(cfg, st, s, cmd, dt, L)
   -- gereken egim (dragK x hiz) ucarken ogrenilir ve dogrudan eklenir.
   if s.vf then
     local v = st.vfSp
-    if math.abs(v) > 3 and math.abs(v - vf0) < 0.3 * dt and (st.auth or 1) > 0.99 and math.abs(aF) < maxT then
+    -- ivme (suzulmus): sadece hiz gercekten sabitken ogren; drone sallanirken ya da hiz
+    -- toparlanirken ogrenirse deger gereginden buyuk cikip sallanmayi buyutur
+    if st.prevVf and dt > 0 then
+      st.accF = (st.accF or 0) + clamp(dt / 0.5, 0, 1) * ((s.vf - st.prevVf) / dt - (st.accF or 0))
+    end
+    st.prevVf = s.vf
+    if math.abs(v) > 3 and math.abs(v - vf0) < 0.3 * dt and (st.auth or 1) > 0.99 and math.abs(aF) < maxT
+        and math.abs(st.accF or 0) < 0.3 and math.max(math.abs(s.pitch), math.abs(s.roll)) < cfg.levelTol then
       cfg.dragK = clamp((cfg.dragK or 0) + cfg.kVel * (v - s.vf) / v * dt / 5, 0, 2)
     end
     aF = aF + (cfg.dragK or 0) * v
@@ -263,8 +273,20 @@ function M.control(cfg, st, s, cmd, dt, L)
   if L.tiltF then fwdTilt = aF elseif not level then pitchSp = clamp(-aF * cfg.attPerTilt, -cfg.maxAtt, cfg.maxAtt) end
   if L.tiltS then sideTilt = aS elseif not level then rollSp = clamp(aS * cfg.attPerTilt, -cfg.maxAtt, cfg.maxAtt) end
   -- govde egilmeye baslarsa once duzelt: kanat egimini azalt
+  -- Kanat egimi gövdeyi devirmeye calisir. Govde levelTol'u gecerse kanat egimi kisilir.
+  -- Eskiden bu aninda yapiliyordu: egim kisilir -> govde duzelir -> egim geri gelir -> govde
+  -- yine egilir... drone besik gibi sallanir, hiz da salinir. Simdi egim (suzulmus) uzerinden
+  -- yavasca ayarlanir: hizli kisilir, yavas acilir; drone govdeyi duz tutabildigi en buyuk
+  -- egimde sabitlenir.
   local lean = math.max(math.abs(s.pitch), math.abs(s.roll))
-  local auth = clamp(1 - (lean - cfg.levelTol) / math.max(cfg.levelMax - cfg.levelTol, 1), 0, 1)
+  st.leanF = (st.leanF or lean) + clamp(dt / 0.5, 0, 1) * (lean - (st.leanF or lean))
+  local auth = st.auth or 1
+  if lean > cfg.levelMax then
+    auth = auth - 1.5 * dt -- cok egildi: hemen kis
+  else
+    auth = auth + clamp(0.15 * (cfg.levelTol - st.leanF), -0.6, 0.08) * dt
+  end
+  auth = clamp(auth, 0, 1)
   -- cok egildiyse (devriliyor) kanat itkisi ve ileri hiz hedefi sifirlanir, once duzelir
   if lean > 25 then st.vfSp, st.vsSp = 0, 0 end
   fwdTilt, sideTilt = fwdTilt * auth, sideTilt * auth
@@ -303,7 +325,11 @@ function M.control(cfg, st, s, cmd, dt, L)
     st.tilt = st.tilt or {}
     st.tilt[c.key] = t
     out.tilt[c.key] = t
-    local lift = collective / math.max(math.cos(math.rad(t)), 0.5)
+    -- pervanenin dunyaya gore egimi = kanat egimi + govde egimi (burun asagi 12 derece +
+    -- kanat 20 derece = 32 derece); kaldirma kaybini buna gore karsila, yoksa drone alcalir
+    local wp, wr = -s.pitch, s.roll
+    if c.axis == "f" then wp = wp + t elseif c.axis == "s" then wr = wr + t end
+    local lift = collective / math.max(math.cos(math.rad(wp)) * math.cos(math.rad(wr)), 0.5)
     local pf = math.max(cfg.minRPM, math.min(cfg.propFloor * (cfg.hoverRPM + st.iz), collective))
     out.rpm[c.key] = clamp(lift + pitchOut * c.y + rollOut * c.x, pf, cfg.maxRPM)
   end
@@ -328,9 +354,11 @@ local function saveTable(path, t)
 end
 -- Ayar surumu: varsayilanlar degisince eski kayitli ayarlar yenileriyle degistirilir
 -- (ogrenilen hover RPM korunur)
-local TUNE_VERSION = 5
+local TUNE_VERSION = 6
 local function loadCfg()
   local cfg = loadTable(CFG_PATH) or {}
+  -- 6'dan once ogrenilenler sallanirken ogrenilmis olabilir: sifirdan ogrensin
+  if next(cfg) ~= nil and (cfg.tuneVersion or 1) < 6 then cfg.ffF, cfg.ffS, cfg.dragK = nil, nil, nil end
   if next(cfg) ~= nil and (cfg.tuneVersion or 1) < TUNE_VERSION then
     -- ogrenilen / drone'a ozgu degerler korunur
     local keep = { hoverRPM = true, yawSign = true, trimP = true, trimR = true, dragK = true }
@@ -823,7 +851,7 @@ local function fly()
   local logF, logN, logT0 = nil, 0, 0
   local LOG_COLS = "t,mode,armed,alt,altHold,vz,vzSp,pitch,roll,pitchRate,rollRate,yawRate,vf,vs," ..
     "cFwd,cSide,cUp,cYaw,cSpeed,coll,iz,ip,ir,auth,hover,ffF," ..
-    "rpmFL,rpmFR,rpmBL,rpmBR,tiltFL,tiltFR,tiltBL,tiltBR,angFL,angFR,angBL,angBR,goalDist,hdg,loopMs,gyroP,gyroR,trimP,trimR"
+    "rpmFL,rpmFR,rpmBL,rpmBR,tiltFL,tiltFR,tiltBL,tiltBR,angFL,angFR,angBL,angBR,goalDist,hdg,loopMs,gyroP,gyroR,trimP,trimR,dragK,ffS"
   local function logStop(why, keep)
     if logF then logF.close(); logF = nil; msg = "Kayit bitti (" .. logN .. " satir) " .. (why or "") end
     if not keep then st.logging = false end
@@ -873,8 +901,9 @@ local function fly()
     for _, k in ipairs(ORDER) do row[#row + 1] = f(s.ang and s.ang[k]) end
     row[#row + 1] = f(st.goalDist); row[#row + 1] = f(st.hdg); row[#row + 1] = f((st.loopDt or 0) * 1000)
     local gp, gr = st.gyro and st.gyro.p, st.gyro and st.gyro.r
-    row[#row + 1] = f(gp and gp.ok and s.gp and s.gp * gp.k); row[#row + 1] = f(gr and gr.ok and s.gr and s.gr * gr.k)
+    row[#row + 1] = f(gp and gp.ok and s.gp and s.gp * gp.k or nil); row[#row + 1] = f(gr and gr.ok and s.gr and s.gr * gr.k or nil)
     row[#row + 1] = f(cfg.trimP); row[#row + 1] = f(cfg.trimR)
+    row[#row + 1] = string.format("%.3f", cfg.dragK or 0); row[#row + 1] = f(cfg.ffS)
     logF.writeLine(table.concat(row, ","))
     logN = logN + 1
     if logN % 20 == 0 then
