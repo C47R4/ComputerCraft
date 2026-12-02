@@ -93,6 +93,9 @@ Uçarken Ctrl+T programı kapatmaz (önce inin). Bilgisayar uçarken yeniden ba�
 
 ## Ayar (`/drone.cfg`)
 
+Program güncellenip varsayılan ayarlar değişince eski ayarlarınız yenileriyle değiştirilir
+(öğrenilen `hoverRPM` korunur). Elle değiştirdiğiniz bir ayar varsa güncellemeden sonra tekrar girin.
+
 Kurulumdan sonra dosyadaki değerleri değiştirebilirsiniz:
 
 | Ayar | Varsayılan | Açıklama |

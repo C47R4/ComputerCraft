@@ -233,8 +233,15 @@ end
 local function saveTable(path, t)
   local f = fs.open(path, "w"); f.write(textutils.serialize(t)); f.close()
 end
+-- Ayar surumu: varsayilanlar degisince eski kayitli ayarlar yenileriyle degistirilir
+-- (ogrenilen hover RPM korunur)
+local TUNE_VERSION = 2
 local function loadCfg()
   local cfg = loadTable(CFG_PATH) or {}
+  if next(cfg) ~= nil and (cfg.tuneVersion or 1) < TUNE_VERSION then
+    for k, v in pairs(DEFAULTS) do if k ~= "hoverRPM" then cfg[k] = v end end
+  end
+  cfg.tuneVersion = TUNE_VERSION
   for k, v in pairs(DEFAULTS) do if cfg[k] == nil then cfg[k] = v end end
   cfg.corners = cfg.corners or {}
   return cfg
