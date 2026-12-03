@@ -434,7 +434,7 @@ her grupta ayrı yapılabilir.
 | Anahtar | Varsayılan | Açıklama |
 |---|---|---|
 | `length` | 256 | Rota uzunluğu (blok) |
-| `spread` | 1 | Kollar arası yanal mesafe. >1 daha geniş tarar (tüneller arasında duvar kalır; kömür getiren miner gerekirse duvarı kazar) |
+| `spread` | 1 | Kollar arası yanal mesafe. >1 daha geniş tarar (tüneller arasında duvar kalır; kollar ve gerekirse lider yanlarına bakar, 3'e kadar arada taranmayan blok kalmaz; daha genişte kalır). Yana kaymada lider loaderların yolunu açar |
 | `detourMax` | 4 | Damar için rotadan en fazla sapma (0 = sapma yok) |
 | `loaderRadius` | 1 | Chunky turtle yükleme yarıçapı (chunk) |
 | `veinMax` | 64 | Bir kolun bir damarda kazacağı en fazla blok |

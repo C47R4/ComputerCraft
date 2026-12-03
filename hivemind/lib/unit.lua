@@ -141,9 +141,14 @@ function Unit:toLocal(p)
   return dx * hx + dz * hz, dx * rx + dz * rz, p.y - self.origin.y
 end
 
+-- Yan tarama: spread=1 iken kollar bitisik, sadece en distakiler disari bakar. spread>1 iken her kol
+-- iki yanina bakar; spread>=3 iken liderin yanlari kollarin taramasina girmez, lider de bakar.
+-- (spread<=3 tum koridoru tarar; daha genis aralikta kollarin arasinda taranmayan seritler kalir.)
 function Unit:sideScan(slot)
   if self.kind == "solo" then return "both" end
-  if (self.cfg.spread or 1) > 1 and slot ~= "leader" and not IS_LOADER[slot] then return "both" end
+  local sp = self.cfg.spread or 1
+  if sp > 1 and slot ~= "leader" and not IS_LOADER[slot] then return "both" end
+  if sp >= 3 and slot == "leader" then return "both" end
   if slot == "L3" then return "left" end
   if slot == "R3" then return "right" end
   return nil
@@ -982,9 +987,10 @@ end
 function Unit:sendBack(op)
   local m = self:member(op.wing)
   op.phase = "return"
-  -- formasyon bu arada ilerlediyse: once ayrildigi yere don, sonra kendi kolonunu kazarak yetis
-  -- (koridorda kazilmamis bosluk kalmasin)
-  if op.sAt and (op.sAt ~= self.s or op.dAt ~= self.d) and m.pos then
+  -- formasyon bu arada (yana kaymadan) ilerlediyse: once ayrildigi yere don, sonra kendi kolonunu
+  -- kazarak yetis (koridorda kazilmamis bosluk kalmasin). Yana kaydiysa kolon degisti; duz yol
+  -- loaderlarin sirasini kesebilir, normal (turtle'larin etrafindan) donus kullanilir.
+  if op.sAt and op.sAt < self.s and op.dAt == self.d and m.pos then
     local back = self:slotPos(op.wing, op.sAt, op.dAt)
     local taken = false
     for _, o in pairs(self.ctl.members) do if o ~= m and o.pos and U.eq(o.pos, back) then taken = true end end
@@ -1026,9 +1032,21 @@ function Unit:updateOps()
         self:sendBack(op)
       end
     elseif op.phase == "rejoin" and (m.lastDone or 0) >= op.cmd then
-      -- eski yerinden yeni yerine kendi kolonu boyunca (yol verilmez: eksen eksen kazarak)
+      -- eski yerinden yeni yerine kendi kolonu boyunca (kazarak); formasyon bu arada yana kaydiysa
+      -- normal donus
       op.phase = "return"
-      op.cmd = self.ctl.command(m, "goto", { pos = self:slotPos(op.wing), face = self.heading, side = self:sideScan(op.wing) })
+      local home = self:slotPos(op.wing)
+      local path
+      if op.dAt == self.d and m.pos then
+        path = {}
+        for s2 = op.sAt + 1, self.s do path[#path + 1] = self:slotPos(op.wing, s2, self.d) end
+        if #path == 0 or U.manhattan(path[1], m.pos) ~= 1 then path = nil end
+      end
+      if not path and m.pos then
+        local p2, ok2 = self:digPath(m, home)
+        path = ok2 and p2 or nil
+      end
+      op.cmd = self.ctl.command(m, "goto", { pos = home, path = path, face = self.heading, side = self:sideScan(op.wing) })
     elseif op.phase == "return" and (m.lastDone or 0) >= op.cmd then
       local h = op.helper and self:member(op.helper)
       if not h or (h.lastDone or 0) >= op.hcmd or not U.online(h) then
@@ -1259,7 +1277,36 @@ function Unit:checkOffline()
   return false
 end
 
+-- Yanal kaymada loaderlarin yeni hucreleri kazilmamis olabilir (spread>1 iken kol tunelleri
+-- bitisik degil). Loaderlar kazamaz: once lider yeni kolonunda geriye dogru o hucreleri acar.
+function Unit:digLoaderLane(ns, nd, st)
+  if nd == self.d or self.kind == "solo" or self.busy.leader then return true end
+  local L = self:member("leader")
+  if not (U.online(L) and L.pos) then return true end
+  local need, last = false, 0
+  for i, ls in ipairs(Unit.LOADERS) do
+    local m = self:member(ls)
+    if m and U.online(m) then
+      local p = self:slotPos(ls, ns, nd)
+      last = i
+      if not Map.passable(p.x, p.y, p.z) then need = true end
+    end
+  end
+  if not need then return true end
+  local top = self:slotPos("leader", ns, nd)
+  local path = { top }
+  for i = 1, last do path[#path + 1] = self:slotPos(Unit.LOADERS[i], ns, nd) end
+  for i = last - 1, 1, -1 do path[#path + 1] = self:slotPos(Unit.LOADERS[i], ns, nd) end
+  path[#path + 1] = top
+  local id = self.ctl.command(L, "goto", { pos = top, path = path, face = self.heading })
+  local ok, _, why = self:waitAll({ leader = id }, self.cfg.stepTimeout * 2, st)
+  if why == "interrupted" then return false end
+  if not ok or L.lastOk == false then self:log("Lider loader seridini acamadi: " .. tostring(L.lastWhy)) end
+  return true
+end
+
 function Unit:formationStep(ns, nd, st)
+  if not self:digLoaderLane(ns, nd, st) then return false end
   local lastWhy
   for attempt = 1, 3 do
     local ids = {}
@@ -1272,7 +1319,13 @@ function Unit:formationStep(ns, nd, st)
             ids[slot] = self.ctl.command(m, "goto", { pos = target, path = self:path(m, target), face = self.heading })
           end
         else
-          ids[slot] = self.ctl.command(m, "goto", { pos = target, face = self.heading, side = self:sideScan(slot) })
+          -- yerinden uzak kalmis miner (damardan donus vb.): diger turtle'larin etrafindan
+          local path
+          if m.pos and U.manhattan(m.pos, target) > 1 then
+            local p2, ok2 = self:digPath(m, target)
+            if ok2 then path = p2 end
+          end
+          ids[slot] = self.ctl.command(m, "goto", { pos = target, path = path, face = self.heading, side = self:sideScan(slot) })
         end
       end
     end
