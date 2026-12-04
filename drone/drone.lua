@@ -516,15 +516,45 @@ function M.travel(cfg, st, s, cmd, tnow)
 end
 
 -- ---------------------------------------------------------------- kurulum
-local function ask(prompt, default)
-  write(prompt .. (default ~= nil and (" [" .. tostring(default) .. "]") or "") .. ": ")
-  local a = read()
+-- Satir okur; cevap gelene kadar soru (ve varsa aciklama satirlari) 3 sn'de bir tekrar yazilir.
+-- Yazilmaya baslanan cevap kaybolmaz, tekrar edilen sorunun yanina yeniden yazilir.
+local REPEAT = 3
+local function readRepeat(prompt, hint)
+  local function show(buf)
+    if hint then for _, l in ipairs(hint) do print(l) end end
+    write(prompt .. buf)
+  end
+  local buf = ""
+  term.setCursorBlink(true)
+  show(buf)
+  local tm = os.startTimer(REPEAT)
+  while true do
+    local e, p = os.pullEvent()
+    if e == "char" or e == "paste" then
+      buf = buf .. p; write(p)
+    elseif e == "key" and (p == keys.enter or p == keys.numPadEnter) then
+      os.cancelTimer(tm)
+      term.setCursorBlink(false)
+      print()
+      return buf
+    elseif e == "key" and p == keys.backspace and #buf > 0 then
+      buf = buf:sub(1, -2)
+      local x, y = term.getCursorPos()
+      if x > 1 then term.setCursorPos(x - 1, y); write(" "); term.setCursorPos(x - 1, y) end
+    elseif e == "timer" and p == tm then
+      print(); show(buf)
+      tm = os.startTimer(REPEAT)
+    end
+  end
+end
+local function ask(prompt, default, hint)
+  local a = readRepeat(prompt .. (default ~= nil and (" [" .. tostring(default) .. "]") or "") .. ": ", hint)
   if a == "" and default ~= nil then return tostring(default) end
   return a
 end
-local function askChoice(prompt, opts, default)
+local function askChoice(prompt, opts, default, hint)
   while true do
-    local a = ask(prompt .. " (" .. table.concat(opts, "/") .. ")", default):lower()
+    local a = ask(prompt .. " (" .. table.concat(opts, "/") .. ")", default, hint):lower()
     for _, o in ipairs(opts) do if o == a then return o end end
     print("Gecersiz secim.")
   end
@@ -532,10 +562,10 @@ end
 local function askYes(prompt, default)
   return askChoice(prompt, { "e", "h" }, default and "e" or "h") == "e"
 end
-local function askCorner(allowSkip)
-  print("  1=on-sol 2=on-sag 3=arka-sol 4=arka-sag" .. (allowSkip and " 0=hicbiri" or ""))
+local function askCorner(allowSkip, question)
+  local hint = { question, "  1=on-sol 2=on-sag 3=arka-sol 4=arka-sag" .. (allowSkip and " 0=hicbiri" or "") }
   while true do
-    local n = tonumber(ask("  Kose", nil))
+    local n = tonumber(ask("  Kose", nil, hint))
     if n == 0 and allowSkip then return nil end
     if n and ORDER[n] then return ORDER[n] end
   end
@@ -588,6 +618,13 @@ local function setup()
   local cfg = loadCfg()
   local modem = openModem()
   if not modem then print("UYARI: kablosuz/ender modem yok; kumanda ve pod'lar calismaz.") end
+  -- once her seyi durdur: yeni konan motor/hiz kontrolcusu kendi varsayilan hiziyla donmesin
+  local stopped = 0
+  for _, m in ipairs(motorNames()) do
+    if pcall(setRPM, m, 0) then stopped = stopped + 1 end
+  end
+  if modem then rednet.broadcast({ t = "spd", v = 0 }, POD_PROTO) end
+  print(stopped .. " motor / hiz kontrolcusu durduruldu (0 RPM).")
 
   cfg.gimbal = namesOfType("gimbal_sensor")[1]
   cfg.alt = namesOfType("altitude_sensor")[1]
@@ -600,9 +637,9 @@ local function setup()
   print("Nav    : " .. (cfg.nav or "yok (otopilot kapali)"))
 
   print("")
-  print("Drone'u monte ettiginiz (assemble) anda ON tarafi")
-  print("hangi yone bakiyordu? (F3 ekraninda Facing)")
-  cfg.front = askChoice("On yonu", { "north", "south", "east", "west" }, cfg.front or "north")
+  cfg.front = askChoice("On yonu", { "north", "south", "east", "west" }, cfg.front or "north", {
+    "Drone'u monte ettiginiz (assemble) anda ON tarafi",
+    "hangi yone bakiyordu? (F3 ekraninda Facing)" })
   local F, R = M.vectors(cfg.front)
 
   cfg.velF, cfg.velS = nil, nil
@@ -621,9 +658,7 @@ local function setup()
   local swivels = namesOfType("swivel_bearing")
   print("")
   print(#motors .. " motor (creative / hiz kontrolcusu) bulundu" .. (#swivels > 0 and (", " .. #swivels .. " swivel bearing") or "") .. ".")
-  print("Drone YERDE, kanatlar DUZ (pervaneler yukari")
-  print("bakiyor) olmali. Enter...")
-  read()
+  readRepeat("Enter...", { "Drone YERDE, kanatlar DUZ (pervaneler yukari", "bakiyor) olmali." })
   cfg.corners = {}
   for _, k in ipairs(ORDER) do cfg.corners[k] = {} end
   local PROBE = 6 -- RPM; 1 sn ~ 36 derece
@@ -640,14 +675,13 @@ local function setup()
       local d = wrap180(angleOf(sw) - before[sw]) -- 359 -> 1 gecisi 2 derece
       if math.abs(d) > 1 and math.abs(d) > math.abs(bestD) then best, bestD = sw, d end
     end
-    print("Ne oldu?")
-    print("  1 = bir PERVANE dondu")
-    print("  2 = bir KANAT egildi")
-    print("  3 = baska bir sey / hicbir sey")
-    local what = askChoice("Secim", { "1", "2", "3" }, best and "2" or nil)
+    local what = askChoice("Secim", { "1", "2", "3" }, best and "2" or nil, {
+      "Ne oldu?",
+      "  1 = bir PERVANE dondu",
+      "  2 = bir KANAT egildi",
+      "  3 = baska bir sey / hicbir sey" })
     if what == "2" then
-      print("Hangi kosenin kanadi egildi?")
-      local k = askCorner(false)
+      local k = askCorner(false, "Hangi kosenin kanadi egildi?")
       local dir = askChoice("Pervanenin TEPESI hangi yone egildi?", { "on", "arka", "sag", "sol" })
       local c = cfg.corners[k]
       c.tiltMotor, c.zero = m, 0
@@ -674,8 +708,7 @@ local function setup()
     -- geri al
     spinFor(m, -PROBE, el)
     if what == "1" then
-      print("Hangi kosenin pervanesi?")
-      local k = askCorner(false)
+      local k = askCorner(false, "Hangi kosenin pervanesi?")
       print("Pervane 48 RPM ile 3 sn donuyor, hava yonune bakin...")
       setRPM(m, 48); sleep(3); setRPM(m, 0)
       local c = cfg.corners[k]
@@ -705,8 +738,7 @@ local function setup()
     print("Pod #" .. id .. " pervaneyi 48 RPM ile 3 sn donduruyor...")
     rednet.send(id, { t = "spd", v = 48 }, POD_PROTO); sleep(3)
     rednet.send(id, { t = "spd", v = 0 }, POD_PROTO)
-    print("Hangi kosenin pervanesi dondu?")
-    local k = askCorner(true)
+    local k = askCorner(true, "Hangi kosenin pervanesi dondu?")
     if k then
       local c = cfg.corners[k]
       c.speed = { pod = id }

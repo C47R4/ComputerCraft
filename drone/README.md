@@ -66,6 +66,9 @@ Hız motoru ana gövdedeyse pod gerekmez; kurulum onu doğrudan bulur.
    - Cep bilgisayarı: `... install.lua remote`
 2. Pod'ları açın (ekranda "eslesmedi" yazar).
 3. Drone **yerde**, kanatlar **düz** (pervaneler yukarı bakıyor) iken ana bilgisayarda `drone setup` çalıştırın:
+   - Önce bulduğu tüm motorları / hız kontrolcülerini (ve pod'ları) 0 RPM'e çeker; yeni konan
+     kontrolcüler kendi varsayılan hızıyla dönmez.
+   - Her soru cevaplanana kadar 3 sn'de bir ekrana tekrar yazılır (yazmaya başladığınız cevap silinmez).
    - Drone'u monte ettiğiniz andaki **ön** yönünü sorar (F3'teki `Facing`).
    - Gövdedeki her motoru yavaşça 1 sn çevirir ve **ne oldu** diye sorar:
      - `1` pervane döndü → hangi köşe, hava aşağı mı itiliyor (48 RPM ile 3 sn döndürüp gösterir)
