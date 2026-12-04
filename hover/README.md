@@ -38,6 +38,59 @@ K = kaldırma köşesi   T = takla pervanesi   İ = itiş pervanesi
 - İtiş ve takla pervaneleri aracın **dikey ortasında** olsun: araç ters dönünce de aynı yerde kalırlar.
   Pervane kanatları kaldırma nozzle'larından daha aşağı inmesin, yoksa yere sürter.
 
+### İtiş ve takla pervaneleri: blok blok
+
+İkisi de drone'daki pervanenin aynısı: **Propeller Bearing** + önüne bir göbek bloğu + etrafına
+4 **yelken** (sail), artı şeklinde (3×3). Parçaları drone pervanesinde nasıl birleştirdiysen öyle
+(gerekirse super glue). Tek fark pervanenin hangi yöne baktığı.
+
+Katmanlar (aracın yüksekliği 5 blok):
+
+```
+y4  üst nozzle
+y3  üst fan (yukarı bakar)
+y2  gearbox  ← GÜVERTE: gövde, bilgisayar, motor, RSC'ler, bütün miller bu katta
+y1  alt fan (aşağı bakar)
+y0  alt nozzle
+```
+
+**İtiş pervanesi** (2 tane, arkada sol ve sağda, y2 katında):
+
+```
+Yandan bakış (sol taraf)                      Arkadan bakış (pervane diski)
+ ÖN                               ARKA
+ y3                          [Y]                  [Y]
+ y2  RSC ═ mil ═ mil ═ [PB►][G]                [Y][G][Y]      PB = Propeller Bearing
+ y1                          [Y]                  [Y]         G  = göbek bloğu
+                                                              Y  = yelken
+```
+
+1. RSC'den gelen mili gövdenin arkasına kadar uzat (ileri-geri yönde).
+2. Milin ucuna **Propeller Bearing**: dönen yüzü **arkaya** baksın, mil arka yüzüne değsin
+   (yanlış yöne bakarsa wrench ile çevir).
+3. Bearing'in önüne (arkasına) 1 göbek bloğu, göbeğin üstüne/altına/sağına/soluna 1'er yelken.
+   Disk y1–y3 arasında kalır; nozzle'lardan aşağı inmez, sırt üstüyken de yere sürtmez.
+4. Sağ taraf için aynısını yap. İki disk birbirine değmesin (aralarında en az 1 boşluk).
+
+**Takla pervanesi** (2 tane, sol ve sağ kenarın ortasında, dışarı uzanan kolun ucunda):
+
+```
+Önden bakış (sağ taraf)                         Üstten bakış (pervane diski, y4)
+ y4                     [Y][G][Y]                       [Y]
+ y3                        [PB]  ← yüzü YUKARI       [Y][G][Y]
+ y2  gövde ═ mil ═ mil ═ mil ═ [GB]                     [Y]
+                                ↑ gearbox
+```
+
+1. RSC'den gelen mili aracın **yanından dışarı** 3–4 blok uzat (kol). Kol ne kadar uzunsa takla o kadar güçlü.
+2. Kolun ucuna **gearbox** (mil yandan girer, üstten çıkar).
+3. Gearbox'ın üstüne **Propeller Bearing**: dönen yüzü **yukarı** baksın.
+4. Bearing'in üstüne göbek bloğu, etrafına 4 yelken (yatay disk). Disk köşe kolonlarına değmesin.
+5. Sol taraf için aynısı.
+
+Pervanelerin hava yönünü baştan doğru tutturmak gerekmez: `hover setup` sorar, yanlışsa
+`hover cevir itis` / `hover cevir takla` ile çevrilir.
+
 ### Motorlar: tek motor, çok kanal
 
 Her hareket eden parçaya ayrı motor gerekmez. Bir (yetmezse iki) **Create: New Age elektrik
