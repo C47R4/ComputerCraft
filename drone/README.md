@@ -63,7 +63,7 @@ Hız motoru ana gövdedeyse pod gerekmez; kurulum onu doğrudan bulur.
 1. Programları yükleyin:
    - Ana bilgisayar: `wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/drone/install.lua drone`
    - Her pod: `... install.lua pod`
-   - Cep bilgisayarı: `... install.lua remote`
+   - Cep bilgisayarı: `... install.lua remote` (telefon uygulamasını kurar, aşağıya bakın)
 2. Pod'ları açın (ekranda "eslesmedi" yazar).
 3. Drone **yerde**, kanatlar **düz** (pervaneler yukarı bakıyor) iken ana bilgisayarda `drone setup` çalıştırın:
    - Önce bulduğu tüm motorları / hız kontrolcülerini (ve pod'ları) 0 RPM'e çeker; yeni konan
@@ -79,10 +79,40 @@ Hız motoru ana gövdedeyse pod gerekmez; kurulum onu doğrudan bulur.
    - Pod'ların pervanelerini sırayla döndürüp hangi köşe olduğunu sorar.
    - `3` dediğiniz motoru vinç olarak seçebilirsiniz.
    - Kumanda cep bilgisayarı ID'lerini sorar (boş bırakırsanız herkes kumanda edebilir).
-4. `drone` ile başlatın (yeniden açılışta kendiliğinden başlar). Cep bilgisayarında `remote`.
+4. `drone` ile başlatın (yeniden açılışta kendiliğinden başlar). Cep bilgisayarında uygulama
+   kendiliğinden açılır: **4 DRONE**.
 5. Swivel bearing olmayan kanatların açısı hesapla takip edilir ve zamanla biraz kayabilir.
    Kanatlar eğik kalırsa drone yerdeyken `drone sifirla` çalıştırın: her köşede ok tuşlarıyla
    kanadı dikleştirip Enter'a basın.
+
+## Cep bilgisayarı (telefon) kumandası
+
+Drone, madencilerle gelen cep bilgisayarı uygulamasıyla (`personel_computer.lua`) kumanda edilir.
+Uygulama **madenci sistemi (hivemind) olmadan da çalışır**; kontrolcü bulunamazsa madenci takip
+bölümü "kontrolcu yok" der, harita / depo / drone bölümleri normal çalışır.
+
+```
+wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/drone/install.lua remote
+```
+(`hivemind/install.lua pocket` aynı uygulamayı kurar.) Gelişmiş pocket + **ender modem** önerilir;
+"yanıma çağır" için GPS kulesi gerekir.
+
+- Ana ekranda **4 DRONE**. İlk açılışta drone aranır, listeden seçilir (seçim `/remote.cfg`'de
+  saklanır, eski `remote.lua` ile aynı dosya). Başka drone için alttaki **DRONE SEC**.
+- Ekranın üstünde: aktif/kapalı, mod, hedefe uzaklık, irtifa, hızlar, açılar, dronun **sana göre
+  yeri** (dokununca yol tarifi) ve drone'un son mesajı.
+- Hareket düğmeleri **basılı tutulur** (bırakınca durur): `<DON ILERI DON>`, `SOL GERI SAG`,
+  `YUK`/`ALC`, vinç. Tek dokunuşluk: kalkış/iniş, acil (1.5 sn'de 2 kez), çağır, eve, otopilot,
+  ev kaydet, uçuş kaydı.
+- Klavyeyle de aynı tuşlar (aşağıdaki tablo); `Backspace` ekrandan çıkar.
+- Drone komutu ekran açıkken gönderilir; drone ekranından çıkınca drone 1 sn içinde tuşları
+  bırakılmış sayar (yolculuk / irtifa tutma devam eder).
+- Haritada drone turuncu **D** ile görünür (bağlantı yoksa son bilinen yeri gri). D'ye dokunmak
+  onu hedef yapar, tekrar dokunmak drone ekranını açar; `HEDEF` listesinde de **DRONE** var.
+- Drone kurulumunda kumanda ID'leri girildiyse cep bilgisayarının ID'si (drone ekranında yazar)
+  listede olmalı.
+
+Eski tek ekranlık klavye kumandası hâlâ var: `install.lua remote_basit` (`remote` / `remote ara`).
 
 ## Tuşlar (bilgisayarda ve cep kumandasında aynı)
 

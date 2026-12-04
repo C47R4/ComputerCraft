@@ -455,9 +455,14 @@ return { invCheckEvery = 20, minerRefuelAt = 2000 }
 ## Cep bilgisayarı: harita ve madenci takip
 
 Yanında taşıdığın **pocket computer** için uygulama (`personel_computer.lua`). Ana ekranda:
-**1 HARITA**, **2 MADENCI TAKIP**, **3 DEPO DURUMU** (eski `storage_server.lua` doluluğu), **Q CIKIS**.
+**1 HARITA**, **2 MADENCI TAKIP**, **3 DEPO DURUMU** (eski `storage_server.lua` doluluğu),
+**4 DRONE** (kargo dronu kumandası, bkz. `drone/README.md`), **Q CIKIS**.
 
-Uygulama **salt okunurdur**: sadece kontrolcüye soru sorar (ayrı `hivemind_view` protokolü),
+Uygulama **kontrolcü olmadan da çalışır**: kontrolcü bir dakika bulunamazsa "kontrolcu yok" yazar ve
+15 sn'de bir arar; harita (diskteki kopya), depo ve drone bölümleri normal kullanılır. Modem yoksa da
+açılır (takılınca kendiliğinden bağlanır).
+
+Madenci tarafı **salt okunurdur**: sadece kontrolcüye soru sorar (ayrı `hivemind_view` protokolü),
 turtle'lara hiçbir mesaj göndermez ve kontrolcüye komut veremez. Kontrolcü tarafında bu isteklere
 `lib/viewsrv.lua` cevap verir (yalnızca okur, cevabı sadece soran cihaza gönderir).
 
