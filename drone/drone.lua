@@ -326,6 +326,13 @@ function M.control(cfg, st, s, cmd, dt, L)
   fwdTilt, sideTilt = fwdTilt * auth, sideTilt * auth
   st.auth = auth
   local yawEff = clamp(cfg.kYaw * (yawCmd * cfg.maxYawRate - s.yawRate), -cfg.maxTilt, cfg.maxTilt)
+  -- Kalkis bitene kadar (yerde ve govde duzlesene kadar) kanatlar duz: yerde kenari ustunde
+  -- donerken hiz sensoru bunu kayma, egik govdede gimbal da donus sanip kanatlari egiyordu;
+  -- itki yana donup drone'u deviriyordu (donus egimi govde egikken kisilmiyordu da).
+  if st.att0 then
+    fwdTilt, sideTilt, yawEff = 0, 0, 0
+    st.vfSp, st.vsSp = 0, 0
+  end
   -- Kanat egimi yavasca degisir: hepsi ayni yone egilince gövdeyi sallar (tiltRate).
   -- Donus icin sol/sag ters yone egilir; bunlarin tepkisi birbirini goturur, hizli olabilir
   -- (yavas olursa drone donmeyi gec durdurup savrulur).
