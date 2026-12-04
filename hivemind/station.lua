@@ -4,8 +4,9 @@
 --   * Kablosuz/Ender modem (kontrolcuyle konusmak icin)
 --   * Kablolu modem agi: tum sandiklar (nokta sandiklari + genel depo) bu aga bagli
 --
+-- Karakol cizgilerden olusur (bkz. lib/outpost.lua): yol, park ve servis cizgileri.
 -- Gorevi sadece su:
---   * Noktalarini (yakit / bosaltma) kontrolcuye bildirmek
+--   * Cizgilerini ve noktalarini (yakit / bosaltma, servis cizgilerinde) kontrolcuye bildirmek
 --   * Bosaltma sandiklarindaki her esyaya bakmak: yakitsa yakit noktalarinin sandigina,
 --     degilse genel depoya tasimak. (temizlik/ayiklama yapmaz)
 --   Bir noktaya atanmamis her sandik genel depodur.
@@ -15,7 +16,7 @@ local net = require("lib.net")
 local Outpost = require("lib.outpost")
 
 local CFG_FILE = "/hivemind/station.cfg"
-local S = { name = nil, dock = nil, dir = 0, points = {}, nextId = 1, floor = true }
+local S = { name = nil, lines = {}, entry = nil, nextLine = 1, points = {}, nextId = 1, floor = true }
 local status = { fuel = 0, storageFree = 0, storageSlots = 0, pending = 0, moved = 0, warn = nil }
 local controller = nil
 
@@ -23,8 +24,41 @@ local controller = nil
 local function save()
   local f = fs.open(CFG_FILE, "w")
   if not f then printError("Ayarlar kaydedilemedi (disk dolu?)"); return end
-  f.write(textutils.serialize({ name = S.name, dock = S.dock, dir = S.dir, points = S.points, nextId = S.nextId, floor = S.floor }))
+  f.write(textutils.serialize({ name = S.name, lines = S.lines, entry = S.entry, nextLine = S.nextLine,
+    points = S.points, nextId = S.nextId, floor = S.floor }))
   f.close()
+end
+
+-- Eski ayar (dock + yon) -> cizgiler: dock'tan yone bir yol, sag yaninda park cizgisi,
+-- her eski nokta icin 1 blokluk bir servis cizgisi.
+local function migrate(d)
+  if not d.dock then return end
+  local h = U.DIRS[d.dir or 0]
+  local rx, rz = -h.z, h.x
+  local maxJ = 0
+  for _, p in ipairs(S.points) do
+    local j = (p.pos.x - d.dock.x) * h.x + (p.pos.z - d.dock.z) * h.z
+    if j > maxJ then maxJ = j end
+  end
+  local len = math.min(Outpost.MAXLEN, math.max(32, maxJ + 2))
+  S.lines = {
+    { id = 1, kind = "road", pos = d.dock, dir = d.dir or 0, len = len },
+    { id = 2, kind = "park", pos = { x = d.dock.x + h.x + rx, y = d.dock.y, z = d.dock.z + h.z + rz }, dir = d.dir or 0, len = len - 1 },
+  }
+  S.entry, S.nextLine = 1, 3
+  local keep = {}
+  for _, p in ipairs(S.points) do
+    if U.eq(p.pos, d.dock) then
+      print("Nokta #" .. p.id .. " giriste (yol hucresi) kaldi; silindi, servis cizgisine yeniden ekleyin")
+    else
+      S.lines[#S.lines + 1] = { id = S.nextLine, kind = "service", pos = p.pos, dir = d.dir or 0, len = 1 }
+      S.nextLine = S.nextLine + 1
+      keep[#keep + 1] = p
+    end
+  end
+  S.points = keep
+  print("Eski dock ayari cizgilere cevrildi ('lines' ile bakin)")
+  save()
 end
 
 local function load()
@@ -33,9 +67,40 @@ local function load()
   local d = textutils.unserialize(f.readAll())
   f.close()
   if type(d) == "table" then
-    S.name, S.dock, S.dir, S.points, S.nextId = d.name, d.dock, d.dir or 0, d.points or {}, d.nextId or 1
+    S.name, S.points, S.nextId = d.name, d.points or {}, d.nextId or 1
+    S.lines, S.entry, S.nextLine = d.lines or {}, d.entry, d.nextLine or 1
     S.floor = d.floor ~= false
+    if #S.lines == 0 then migrate(d) end
   end
+end
+
+---------------------------------------------------------------- cizgiler
+local function lineById(id)
+  for i, l in ipairs(S.lines) do if l.id == id then return l, i end end
+  return nil
+end
+
+local function entryLine(lines)
+  return Outpost.entryLine(lines or S.lines, S.entry)
+end
+
+-- Cizgi listesini (ve noktalari) dogrula
+local function checkLines(lines, floor)
+  local e = Outpost.entryLine(lines, S.entry)
+  local ok, why = Outpost.check(lines, { floorY = (floor and e) and (e.pos.y - 1) or nil })
+  if not ok then return false, why end
+  for _, p in ipairs(S.points) do
+    if not Outpost.serviceCellOf(lines, p.pos) then
+      return false, "nokta #" .. p.id .. " " .. U.key(p.pos) .. " bir servis cizgisinde kalmiyor (once noktayi silin)"
+    end
+  end
+  return true
+end
+
+-- Kontrolcunun gorecegi karakol (yerlesim hesabi icin)
+local function outpostObj()
+  local e = entryLine()
+  return { pos = e and e.pos, dir = e and e.dir, lines = S.lines, entry = e and e.id, points = S.points }
 end
 
 ---------------------------------------------------------------- sandiklar
@@ -150,12 +215,15 @@ end
 
 ---------------------------------------------------------------- kontrolcu
 local function announce()
-  if not S.name or not S.dock then return end
+  local e = entryLine()
+  if not S.name or not e then return end
   local pts = {}
   for _, p in ipairs(S.points) do
     pts[#pts + 1] = { id = p.id, type = p.type, pos = p.pos, side = p.side, stock = p.stock }
   end
-  local msg = { t = "station", name = S.name, dock = S.dock, dir = S.dir, points = pts, status = status, floor = S.floor }
+  -- dock/dir: giris (eski kontrolcu de anlasin diye)
+  local msg = { t = "station", name = S.name, dock = e.pos, dir = e.dir, lines = S.lines, entry = e.id,
+    points = pts, status = status, floor = S.floor }
   if controller then net.send(controller, msg) else net.broadcast(msg) end
 end
 
@@ -182,37 +250,108 @@ end
 ---------------------------------------------------------------- komut satiri
 local HELP = [[
 name <ad>                     karakol adi
-dock <x> <y> <z>              serit baslangici (dock)
-dir north|east|south|west     serit/park yonu
+line add road|park|service <x> <y> <z> <yon> <uzunluk>
+   cizgi: baslangic blogu, yon (north/east/south/west),
+   max uzunluk. yol her yere konur; park ve servis
+   cizgileri bir yol cizgisine bitisik olmali.
+line del <id>   line len <id> <n>   lines
+entry <id>                    giris yolu (eski dock): bu yol
+   cizgisinin baslangici; turtle'lar buradan girer/cikar
 chests                        bagli sandiklar (numarali)
 point add fuel|deposit <x> <y> <z> <up|down> <sandik>
-   turtle'in duracagi hucre + sandigin o hucreye gore
-   yonu + sandigin numarasi ya da adi (chests listesi)
+   turtle'in duracagi hucre (bir servis cizgisinde) +
+   sandigin o hucreye gore yonu + sandik no ya da adi
 point del <id>     points     status     exit
-floor on|off       dock'un alti zemin: turtle'lar zemin
-   katina sadece dock sutunundan girer (varsayilan on)
-Noktalar seride bitisik olmali (sol, ust ya da alt),
-dock'tan en az 1 blok ileride. Atanmamis sandiklar
-genel depodur.]]
-
-local function dockObj()
-  return { pos = S.dock, dir = S.dir }
-end
+floor on|off       girisin alti zemin: turtle'lar zemin
+   katina sadece giris sutunundan girer (varsayilan on)
+Atanmamis sandiklar genel depodur.]]
 
 local CMDS = {}
 CMDS.help = function() print(HELP) end
 CMDS.name = function(a) S.name = a[1]; save(); print("Tamam") end
-CMDS.dock = function(a)
-  local x, y, z = tonumber(a[1]), tonumber(a[2]), tonumber(a[3])
-  if not (x and y and z) then error("dock <x> <y> <z>", 0) end
-  S.dock = { x = x, y = y, z = z }
-  save(); print("Tamam")
+local function moved() error("dock/dir kalkti: cizgi kullanin (line add road <x> <y> <z> <yon> <uzunluk>; 'help')", 0) end
+CMDS.dock, CMDS.dir = moved, moved
+
+local function printLines()
+  if #S.lines == 0 then print("Cizgi yok. line add road <x> <y> <z> <yon> <uzunluk>"); return end
+  local e = entryLine()
+  local L = Outpost.layout(outpostObj())
+  local slotsOf = {}
+  for _, sl in ipairs(L.slots) do slotsOf[sl.line] = (slotsOf[sl.line] or 0) + 1 end
+  for _, l in ipairs(S.lines) do
+    local extra = ""
+    if e and l.id == e.id then extra = "  GIRIS"
+    elseif l.kind == "park" then extra = "  park yeri: " .. (slotsOf[l.id] or 0)
+    elseif l.kind == "service" then
+      local n = 0
+      for _, p in ipairs(S.points) do if Outpost.serviceCellOf({ l }, p.pos) then n = n + 1 end end
+      extra = "  nokta: " .. n
+    end
+    print(Outpost.lineText(l) .. extra)
+  end
+  print(("Toplam park yeri: %d  hizmet noktasi: %d"):format(#L.slots, #L.points))
+  for _, b in ipairs(L.bad) do printError("Uyari: " .. b) end
 end
-CMDS.dir = function(a)
-  local d = U.parseDir(a[1])
-  if not d then error("yon: north/east/south/west", 0) end
-  S.dir = d
-  save(); print("Tamam")
+
+CMDS.lines = printLines
+CMDS.line = function(a)
+  local sub = a[1]
+  if sub == "add" then
+    local kind = Outpost.KIND_PARSE[tostring(a[2]):lower()]
+    local x, y, z = tonumber(a[3]), tonumber(a[4]), tonumber(a[5])
+    local d, len = U.parseDir(a[6]), tonumber(a[7])
+    if not (kind and x and y and z and d and len) then
+      error("line add road|park|service <x> <y> <z> <north|east|south|west> <uzunluk>", 0)
+    end
+    if #S.lines == 0 and kind ~= "road" then error("ilk cizgi bir yol (road) olmali", 0) end
+    local l = { id = S.nextLine, kind = kind, pos = { x = x, y = y, z = z }, dir = d, len = math.floor(len) }
+    local list = {}
+    for _, o in ipairs(S.lines) do list[#list + 1] = o end
+    list[#list + 1] = l
+    local ok, why = checkLines(list, S.floor)
+    if not ok then error(why, 0) end
+    S.lines = list
+    S.nextLine = S.nextLine + 1
+    if kind == "road" and not S.entry then S.entry = l.id end
+    save(); announce()
+    print("Cizgi eklendi: " .. Outpost.lineText(l) .. ((S.entry == l.id) and "  (GIRIS)" or ""))
+  elseif sub == "del" then
+    local id = tonumber(a[2])
+    local l, i = lineById(id)
+    if not l then error("cizgi yok", 0) end
+    local list = {}
+    for j, o in ipairs(S.lines) do if j ~= i then list[#list + 1] = o end end
+    local entry = S.entry
+    if S.entry == id then S.entry = nil end
+    local ok, why = checkLines(list, S.floor)
+    if not ok then S.entry = entry; error(why, 0) end
+    S.lines = list
+    if not S.entry then local e = entryLine(); S.entry = e and e.id end
+    save(); announce()
+    print("Silindi" .. ((entry == id) and ("; yeni giris: " .. tostring(S.entry)) or ""))
+  elseif sub == "len" then
+    local id, n = tonumber(a[2]), tonumber(a[3])
+    local l = lineById(id)
+    if not (l and n) then error("line len <id> <uzunluk>", 0) end
+    local old = l.len
+    l.len = math.floor(n)
+    local ok, why = checkLines(S.lines, S.floor)
+    if not ok then l.len = old; error(why, 0) end
+    save(); announce()
+    print("Tamam: " .. Outpost.lineText(l))
+  else
+    error("line add|del|len  (liste: lines)", 0)
+  end
+end
+CMDS.entry = function(a)
+  local l = lineById(tonumber(a[1]))
+  if not (l and l.kind == "road") then error("entry <yol cizgisi id>", 0) end
+  local old = S.entry
+  S.entry = l.id
+  local ok, why = checkLines(S.lines, S.floor)
+  if not ok then S.entry = old; error(why, 0) end
+  save(); announce()
+  print("Giris: " .. Outpost.lineText(l))
 end
 CMDS.chests = function()
   for i, n in ipairs(inventories()) do
@@ -233,16 +372,22 @@ CMDS.point = function(a)
       error("point add fuel|deposit <x> <y> <z> <up|down> <sandik no>", 0)
     end
     chest = resolveChest(chest)
-    if not S.dock then error("once dock ayarlayin", 0) end
+    if not entryLine() then error("once bir yol cizgisi ekleyin (line add road ...)", 0) end
     if not isInventory(chest) then error("sandik bulunamadi: " .. chest .. " ('chests' ile bakin)", 0) end
     if pointOfChest(chest) then error("bu sandik zaten bir noktada", 0) end
     local pos = { x = x, y = y, z = z }
-    local j, why = Outpost.laneIndex(dockObj(), pos)
-    if not j then error(why, 0) end
+    local l = Outpost.serviceCellOf(S.lines, pos)
+    if not l then error("nokta bir servis cizgisinin hucresinde olmali ('lines' ile bakin)", 0) end
+    for _, p in ipairs(S.points) do
+      if U.eq(p.pos, pos) then error("bu hucrede zaten nokta #" .. p.id .. " var", 0) end
+    end
+    local probe = outpostObj()
+    probe.points = { { id = 0, type = kind, pos = pos } }
+    if #Outpost.layout(probe).points ~= 1 then error("bu hucre girise bagli bir yol hucresine bitisik degil", 0) end
     S.points[#S.points + 1] = { id = S.nextId, type = kind, pos = pos, side = side, chest = chest }
     S.nextId = S.nextId + 1
     save(); announce()
-    print("Nokta eklendi: #" .. (S.nextId - 1) .. " " .. kind .. " -> " .. chest .. " (serit " .. j .. ")")
+    print("Nokta eklendi: #" .. (S.nextId - 1) .. " " .. kind .. " -> " .. chest .. " (servis cizgisi #" .. l.id .. ")")
   elseif a[1] == "del" then
     local id = tonumber(a[2])
     for i, p in ipairs(S.points) do
@@ -254,8 +399,14 @@ CMDS.point = function(a)
   end
 end
 CMDS.floor = function(a)
-  if a[1] == "on" then S.floor = true elseif a[1] == "off" then S.floor = false
+  local v
+  if a[1] == "on" then v = true elseif a[1] == "off" then v = false
   else print("Zemin: " .. (S.floor and "on" or "off")); return end
+  if v then
+    local ok, why = checkLines(S.lines, true)
+    if not ok then error(why, 0) end
+  end
+  S.floor = v
   save(); announce(); print("Tamam")
 end
 CMDS.points = function()
@@ -265,7 +416,9 @@ CMDS.points = function()
   end
 end
 CMDS.status = function()
-  print("Karakol: " .. tostring(S.name) .. "  dock: " .. (S.dock and U.key(S.dock) or "-") .. " " .. U.dirName(S.dir))
+  local e = entryLine()
+  print("Karakol: " .. tostring(S.name) .. "  giris: " .. (e and (U.key(e.pos) .. " " .. U.dirName(e.dir)) or "-")
+    .. "  cizgi: " .. #S.lines)
   print("Kontrolcu: " .. tostring(controller) .. "   Zemin: " .. (S.floor and "on" or "off"))
   print(("Yakit stogu: %d   Genel depo: %d/%d bos slot"):format(status.fuel, status.storageFree, status.storageSlots))
   print(("Bekleyen: %d   Tasinan toplam: %d"):format(status.pending, status.moved))
@@ -302,6 +455,10 @@ term.clear()
 term.setCursorPos(1, 1)
 print("== HIVEMIND KARAKOL #" .. os.getComputerID() .. " ==")
 load()
+do
+  local ok, why = checkLines(S.lines, S.floor)
+  if #S.lines > 0 and not ok then printError("Cizgi uyarisi: " .. tostring(why)) end
+end
 net.open()
-if not S.name then print("Ilk kurulum: name, dock, dir, point add ... komutlari") end
+if not S.name then print("Ilk kurulum: name, line add ..., point add ... komutlari ('help')") end
 parallel.waitForAny(shellLoop, netLoop, workLoop)

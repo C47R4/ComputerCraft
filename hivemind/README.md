@@ -43,7 +43,8 @@ Eksik slotlar boş kalabilir (ör. 2 miner + 1 loader'lık küçük grup); lider
 
 ## Karakollar
 
-Karakol, koordinatla tanımlanan bir yanaşma noktasıdır (dock). Birimler (solo/grup/sürü) bir karakola bağlanır:
+Karakol, ekiplerin döndüğü, park ettiği ve hizmet (boşaltma + yakıt) aldığı yerdir. Tek bir dock yerine
+**çizgilerden** oluşur. Birimler (solo/grup/sürü) bir karakola bağlanır:
 
 | Olay | Davranış |
 |---|---|
@@ -52,28 +53,47 @@ Karakol, koordinatla tanımlanan bir yanaşma noktasıdır (dock). Birimler (sol
 | Rota bitti | Karakola döner, hizmet alır ve park eder |
 | Karakol bağlı değil | Eski davranış: rota başına döner |
 
-**Kurulum** (dock koordinatı `D`):
-```
-  yan görünüm             üstten görünüm (park yönü: east)
-   [yakıt sandığı]          [D] [L1] [L2] [L3] ...   <- şerit (hizmete giden/dönen)
-   [D] (boş)                     [P1] [P2] [P3] ...  <- park yerleri (şeridin sağı)
-   [bırakma sandığı]
-```
-- `D` boş olmalı. **Altına** bırakma sandığı, **üstüne** yakıt (kömür) sandığı koyun.
-- Park sırası ve şerit `D`'den seçilen yöne uzanır; miner'lar gerekirse kendileri kazar (her birime 10 park yeri).
-- Turtle'lar karakola dönerken her biri **kendi yükseklik katında** gelir (dock'un altından), yolları kesişmez;
-  loader'lar miner'ların açtığı tünellerden, diğer turtle'ların durduğu hücrelerden kaçınarak gelir.
-- Hizmet: park → boşaltma noktası → yakıt noktası → park. Noktalar ayrı ayrı, şerit sadece yürürken kilitlenir;
-  basit karakolda tek nokta dock'tur (bırak + yakıt al birlikte).
+### Çizgiler
+
+Her çizginin bir **başlangıç bloğu**, bir **yönü** (north/east/south/west) ve bir **max uzunluğu** vardır;
+başlangıçtan o yöne uzanır. Aynı türden istediğiniz kadar çizgi olabilir.
+
+| Çizgi | Ne işe yarar | Kural |
+|---|---|---|
+| **yol** (`road`) | Turtle'ların karakolda yürüdüğü hücreler | Her yere konabilir. Birbirine bitişik/kesişen yollar tek bir yol ağı olur |
+| **park** (`park`) | Turtle'ların beklediği yerler | Bir yol çizgisine **bitişik** olmalı. Yola değen her hücresi bir park yeridir |
+| **servis** (`service`) | Yakıt alma / malzeme boşaltma noktalarının durduğu hücreler | Bir yol çizgisine **bitişik** olmalı. Hizmet, üzerindeki noktalardan yapılır |
+
+- **Bitişik**: hücrelerden en az biri bir yol hücresine yandan, üstten ya da alttan değer. Sadece yola değen hücreler
+  kullanılır; park/servis çizgisini yola **paralel** koyarsanız her hücresi kullanılır (yola dik koyarsanız sadece
+  yola değen ilk hücresi).
+- **Giriş**: giriş olarak seçilen yol çizgisinin başlangıç bloğu (varsayılan: ilk eklenen yol). Eski dock'un yerini
+  alır: karakola gelen turtle'lar girişten yol ağına çıkar, giderken girişten iner. Giriş yoluna bağlı olmayan yollar
+  ve onlara bitişik park/servis hücreleri kullanılmaz (`lines` uyarır).
+- Çizgiler birbiriyle çakışamaz (aynı hücre iki çizgide olamaz).
+- Turtle'lar karakolda sadece yol ağında yürür: park yeri → yol → servis noktası → yol → park yeri. Yol ağı sadece
+  yürürken kilitlenir; farklı noktalarda aynı anda hizmet alınır.
+- Park yerleri karakola bağlı ekiplere ada göre sırayla dağıtılır; her ekip üye sayısı kadar yer alır (çizgi no,
+  sonra hücre sırasıyla). Yer yetmezse ekip dönüşte `park yeri yetersiz` ile durur: park çizgisi ekleyin ya da uzatın.
+- Yol, park ve noktalar haritada bilinen boşluk değilse grubun lideri (loader'lar kazamaz) bunları ilk gelişte açar;
+  miner'lar gerekirse yürürken kazar. Karakolu açık havada kurarsanız kazı gerekmez.
   - Miner'lar `outpostMinerFuel` (5000) yakıta kadar yakar, yanında 16 kömür taşır.
   - Loader'lar `outpostLoaderFuel` (5000) yakıta kadar yakar, yanında 64 kömür taşır (zincirdeki aktarım için).
-  - Yakıt sandığı boşsa log'a uyarı düşer.
+
+```
+ üstten görünüm (örnek, yön east)
+                     [=][P]        kol yol (north) + yanında ikinci park çizgisi
+        [B][Y][ ]    [=][P]        servis çizgisi (B: boşaltma, Y: yakıt noktası)
+   [G][=][=][=][=][=][=][=][=]     giriş yolu (G: giriş = başlangıç bloğu)
+        [P][P][P][P][P]            park çizgisi (yolun sağında, paralel)
+```
 
 ### Karakol sunucusu (önerilen)
 
 Karakola bir bilgisayar koyup `station.lua` çalıştırırsan karakol bir sunucu olur:
-- Noktaları sen atarsın: **yakıt noktası** (turtle üstündeki/altındaki sandıktan kömür çeker) ve
-  **boşaltma noktası** (turtle sandığa bırakır). Birden fazla olabilir; turtle'lar farklı noktalarda **aynı anda** hizmet alır.
+- Çizgileri ve noktaları sen atarsın. **Yakıt noktası** (turtle üstündeki/altındaki sandıktan kömür çeker) ve
+  **boşaltma noktası** (turtle sandığa bırakır) bir **servis çizgisinin** hücresinde olmalı. Birden fazla olabilir;
+  turtle'lar farklı noktalarda **aynı anda** hizmet alır.
 - Sunucunun tek işi: boşaltma sandıklarındaki her eşyaya bakar; **yakıtsa yakıt noktalarının sandığına**,
   değilse **genel depoya** taşır. Temizlik/ayıklama yapmaz (genel depoyu sonradan kendi sistemin, ör. trenle toplar).
 - Bir noktaya atanmamış her sandık **genel depodur**. Sandık yerine Create **item vault** da olur
@@ -90,47 +110,53 @@ Karakolun chunk'ı yüklü olmalı.
 wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hivemind/install.lua station
 ```
 ```
-name base                                        -- karakol adı (kontrolcüde bu adla görünür)
-dock 20 60 2                                     -- şeridin başı
-dir east                                         -- şerit ve park sırası yönü
-chests                         -- kablolu ağdaki sandıklar (numaralı) ve rolleri
-point add deposit 21 60 1 down 1   -- turtle (21,60,1)'de durur, altındaki 1 numaralı sandığa bırakır
-point add fuel    22 60 1 up   2   -- turtle (22,60,1)'de durur, üstündeki 2 numaralı sandıktan yakıt çeker
+name base                                  -- karakol adı (kontrolcüde bu adla görünür)
+line add road    20 60 2 east 16           -- giriş yolu (ilk yol = giriş)
+line add park    21 60 3 east 10           -- yolun sağında 10 park yeri
+line add road    30 60 1 north 4           -- giriş yoluna bitişik kol yol
+line add park    31 60 1 north 4           -- kol yolun yanında 4 park yeri
+line add service 21 60 1 east 3            -- yolun solunda servis çizgisi
+chests                                     -- kablolu ağdaki sandıklar (numaralı) ve rolleri
+point add deposit 21 60 1 down 1           -- turtle (21,60,1)'de durur, altındaki 1 numaralı sandığa bırakır
+point add fuel    22 60 1 up   2           -- turtle (22,60,1)'de durur, üstündeki 2 numaralı sandıktan yakıt çeker
+lines                                      -- çizgiler, park yeri ve nokta sayıları, uyarılar
+line len <id> <n> / line del <id> / entry <id>   -- uzunluk değiştir, sil, giriş yolunu seç
 points / point del <id> / status
-floor on|off                   -- dock'un altı zemin (varsayılan on, aşağıya bakın)
+floor on|off                               -- girişin altı zemin (varsayılan on, aşağıya bakın)
 ```
-- Sandık numara (`chests` listesindeki sıra) ya da adıyla (`minecraft:chest_1`) verilebilir. Numara, kablolu ağa
-  sandık eklenince/çıkarılınca değişebilir; nokta eklemeden hemen önce `chests` ile bakın.
+- Sunucu geçersiz çizgiyi/noktayı reddeder: ilk çizgi yol olmalı; park/servis çizgisi bir yola bitişik olmalı;
+  çizgiler çakışamaz; nokta bir servis çizgisinin girişe bağlı bir yola bitişik hücresinde olmalı. Bir çizgiyi
+  silmek/kısaltmak bir noktayı ya da başka bir çizginin bağlantısını koparacaksa reddedilir.
+- Uzunluk 1..64. Sandık numara (`chests` listesindeki sıra) ya da adıyla (`minecraft:chest_1`) verilebilir. Numara,
+  kablolu ağa sandık eklenince/çıkarılınca değişebilir; nokta eklemeden hemen önce `chests` ile bakın.
 - Konsolda yazamadığınız karakter varsa **Ctrl+V** ile yapıştırabilirsiniz (sadece ilk satır); **yukarı ok** önceki komutu getirir.
-- Turtle'ın durduğu nokta hücresi **şeride bitişik** olmalı (şeridin sol yanı, üstü ya da altı; sağ taraf park sırası)
-  ve dock'tan en az 1 blok ileride. Sunucu geçersiz noktayı reddeder.
+- Eski (dock + dir) ayarlı bir sunucu güncellenince ayarı otomatik çizgilere çevrilir: dock'tan yöne 32 bloklık bir
+  giriş yolu, sağında park çizgisi ve her eski nokta için 1 bloklık bir servis çizgisi (`lines` ile kontrol edin).
 - Sonra kontrolcüde birimi bağla: `attach alpha base`. Karakolun ayarları sunucudan yönetilir.
 
+**Zemin** (`floor on`, varsayılan): girişin altındaki blok katmanı (`giriş.y - 1`) zemindir. Turtle'lar bu katmana
+**sadece girişin x,z sütunundan** girer; katmanın başka hiçbir bloğunu kazmaz, oradan geçmez. Karakolun her yerine
+zemin döşeyebilirsiniz; tek delik girişin tam altıdır (turtle'lar ilk gelişte açar). Zemin açıkken hiçbir çizgi zemin
+katında ya da altında olamaz.
 ```
- üstten görünüm (dir east)
-        [B1][Y2][  ]...        <- noktalar (şeridin solu): B = boşaltma, Y = yakıt
-   [D]  [L1][L2][L3]...        <- şerit (sadece yürürken kilitlenir)
-        [P1][P2][P3]...        <- park yerleri
-```
-
-**Zemin** (`floor on`, varsayılan): dock'un altındaki blok katmanı (`dock.y - 1`) zemindir. Turtle'lar bu katmana
-**sadece dock'un x,z sütunundan** girer; katmanın başka hiçbir bloğunu kazmaz, oradan geçmez. Karakolun her yerine
-zemin döşeyebilirsiniz; tek delik dock'un tam altıdır (turtle'lar ilk gelişte açar).
-```
- yandan görünüm (dir east)
-   y     [D][L1][L2][L3]...     dock + şerit (park sırası bir yanda)
-   y-1   ##[ ]##########...     ZEMİN: sadece dock'un altı delik
+ yandan görünüm (giriş yolu east)
+   y     [G][=][=][=][=]...     giriş + çizgiler
+   y-1   ##[ ]##########...     ZEMİN: sadece girişin altı delik
    y-2   ##[ ]##########...     sütun
-   y-3   ##[ ][ ][ ][ ][ ]...   galeri (şeridin altı); yanında her turtle'ın cebi (park yerinin altı)
+   y-3   ##[ ][ ][ ][ ][ ]...   galeri (giriş yolu yönünde); yanında her turtle'ın cebi
 ```
-- Gelirken: lider galeriyi ve sütunu kazar, şeride çıkar; diğerleri kendi katlarından ceplerine gelir, sonra
-  hep birlikte galeri → sütun → dock → şerit → park yeri.
-- Giderken tersi: park → şerit → dock → sütun → galeri → cep; kazı oradan başlar.
-- Zemin bölgesi dock'un etrafında en az 32 blok (bağlı ekip arttıkça büyür). Dock'un 2-3 blok altını boş
-  bırakın (sütun ve galeri), oraya bir şey kurmayın.
+- Gelirken: lider galeriyi ve sütunu kazar, girişe çıkar; diğerleri kendi katlarından ceplerine gelir, sonra
+  hep birlikte galeri → sütun → giriş → yol ağı → park yeri.
+- Giderken tersi: park → yol ağı → giriş → sütun → galeri → cep; kazı oradan başlar.
+- Zemin bölgesi girişin etrafında en az 32 blok (çizgiler ve bağlı ekip arttıkça büyür). Girişin 2-3 blok altını
+  boş bırakın (sütun ve galeri), oraya bir şey kurmayın.
 - Turtle'ların zemini bilmesi için ajanın güncel olması gerekir (`update github`; eski ajan için panelde uyarı çıkar).
 
 ### Basit karakol (sunucusuz)
+
+Sunucusuz karakol hâlâ tek koordinat + yönle kurulur ve içeride otomatik olarak çizgilere çevrilir: dock'tan
+seçilen yöne bir giriş yolu, yolun sağında park çizgisi, dock'un kendisi tek hizmet noktası
+(**altına** boşaltma sandığı, **üstüne** yakıt/kömür sandığı; dock bloğu boş kalmalı).
 
 **Terminal:**
 ```
@@ -316,7 +342,7 @@ Turtle'lar kolayca kaybolabildiği için kontrolcü birkaç saniyede bir her şe
 | Art arda başarısızlık | Bir turtle 4 komutu üst üste yapamadı (sebebiyle) |
 | Envanter dolu, GPS yok, hiç bağlanmadı, eski ajan sürümü | |
 | Otomatik kazı takıldı | Ekip duraklamış/hata vermiş; rota yeniden deneniyor (3 denemeden sonra atlanır) |
-| Karakol | Sunucu çevrimdışı, sunucu uyarısı (yakıt yok, depo dolu), yakıt noktası boş, şerit 10 dk'dır kilitli |
+| Karakol | Sunucu çevrimdışı, sunucu uyarısı (yakıt yok, depo dolu), yakıt noktası boş, yol ağı 10 dk'dır kilitli, kullanılamayan çizgi/nokta |
 
 Kontrolcüye bir **hoparlör** (speaker) bağlıysa yeni kritik uyarıda ses çıkar; Advanced Peripherals
 **chatBox** bağlıysa uyarı oyun sohbetine de yazılır. Terminal: `alerts`.
@@ -531,7 +557,7 @@ Gri = boş/kazılmış, açık gri = taş, siyah = bilinmiyor. Listedeki bloklar
 gösterilir (varsayılanlar: kahverengi kömür, pembe demir, turuncu bakır, sarı altın, kırmızı redstone,
 mavi lapis, açık mavi elmas, yeşil zümrüt, mor antik kalıntı). `~` mavi su, turuncu lav.
 Turtle'lar: `@` lider, `<` `>` kollar, `M` ana loader, `s` yedek loader (sarı = görevde, kırmızı = çevrimdışı).
-Turuncu `K` karakol (dock), `Y`/`B` yakıt/boşaltma noktası; kırmızı `X` uyarıdan "haritada göster" ile işaretlenen nokta.
+Turuncu `K` karakol girişi, `Y`/`B` yakıt/boşaltma noktası, `=` yol, `P` park, `S` servis çizgisi; kırmızı `X` uyarıdan "haritada göster" ile işaretlenen nokta.
 
 ## Dosyalar
 
@@ -545,7 +571,7 @@ Turuncu `K` karakol (dock), `Y`/`B` yakıt/boşaltma noktası; kırmızı `X` uy
 | `lib/map.lua` | 3B harita deposu |
 | `lib/astar.lua` | Loaderlar için yol bulma |
 | `lib/blocks.lua` | Focus / good listeleri, eşya tahmini |
-| `lib/outpost.lua` | Karakol geometrisi (dock, şerit, park yerleri, noktalar) |
+| `lib/outpost.lua` | Karakol geometrisi (çizgiler: yol ağı, park yerleri, servis noktaları; doğrulama, yol bulma, zemin) |
 | `station.lua` | Karakol sunucusu: noktalar + yakıt/genel depo taşıma |
 | `lib/panel.lua` | Monitör arayüzü |
 | `lib/viewsrv.lua` | Cep bilgisayarı için salt okunur durum ve harita eşitleme sunucusu (`hivemind_view` protokolü) |

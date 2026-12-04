@@ -223,7 +223,7 @@ local function collect(ctl)
         add("srvwarn:" .. name, "warn", "Karakol " .. name .. ": " .. tostring(o.status.warn), { pos = o.pos })
       end
       if o.lockedBy and now - (o.lockedAt or now) > 600 then
-        add("lane:" .. name, "warn", ("Karakol %s seridi %s'dir kilitli (%s)"):format(name, U.dur(now - o.lockedAt), tostring(o.lockedBy)),
+        add("lane:" .. name, "warn", ("Karakol %s yol agi %s'dir kilitli (%s)"):format(name, U.dur(now - o.lockedAt), tostring(o.lockedBy)),
           { pos = o.pos })
       end
       for _, p in ipairs(Outpost.points(o)) do

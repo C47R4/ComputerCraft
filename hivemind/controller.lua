@@ -93,7 +93,8 @@ end
 function Ctl.save()
   local data = { units = {}, swarms = {}, members = {}, blocks = Blocks.export(), mapBounds = Map.bounds, outposts = {} }
   for n, o in pairs(Ctl.outposts) do
-    data.outposts[n] = { name = o.name, pos = o.pos, dir = o.dir, server = o.server, points = o.points, autoNext = o.autoNext, floor = o.floor }
+    data.outposts[n] = { name = o.name, pos = o.pos, dir = o.dir, server = o.server, points = o.points, autoNext = o.autoNext, floor = o.floor,
+      lines = o.lines, entry = o.entry }
   end
   for name, u in pairs(Ctl.units) do data.units[name] = u:serialize() end
   for name, sw in pairs(Ctl.swarms) do data.swarms[name] = sw:serialize() end
@@ -149,7 +150,8 @@ function Ctl.load()
   if data.blocks then Blocks.import(data.blocks) end
   if data.mapBounds then Map.bounds = data.mapBounds end
   for n, o in pairs(data.outposts or {}) do
-    Ctl.outposts[n] = { name = n, pos = o.pos, dir = o.dir or 0, server = o.server, points = o.points, autoNext = o.autoNext, floor = o.floor }
+    Ctl.outposts[n] = { name = n, pos = o.pos, dir = o.dir or 0, server = o.server, points = o.points, autoNext = o.autoNext, floor = o.floor,
+      lines = o.lines, entry = o.entry }
   end
   for id, m in pairs(data.members or {}) do
     Ctl.members[id] = { id = id, label = m.label, kind = m.kind, pos = m.pos, dir = m.dir, lastDone = 0, acc = m.acc,
@@ -1056,11 +1058,22 @@ function Ctl.onStation(id, msg)
   elseif o.server ~= id then
     Ctl.log("Karakol " .. msg.name .. " artik sunucu #" .. id .. " tarafindan yonetiliyor")
   end
-  local changed = not U.eq(o.pos, msg.dock) or o.dir ~= msg.dir or #(o.points or {}) ~= #(msg.points or {})
+  -- Yeni sunucu cizgileri (lines) ve giris cizgisini (entry) gonderir; dock/dir = giris
+  -- (girisin baslangic blogu ve yonu). Eski sunucu sadece dock/dir/points gonderir.
+  local lines = type(msg.lines) == "table" and #msg.lines > 0 and msg.lines or nil
+  local function sig(pts, ls)
+    local r = {}
+    for _, p in ipairs(pts or {}) do r[#r + 1] = tostring(p.id) .. p.type .. (p.pos and U.key(p.pos) or "") .. tostring(p.side) end
+    for _, l in ipairs(ls or {}) do r[#r + 1] = tostring(l.id) .. l.kind .. U.key(l.pos) .. l.dir .. "x" .. l.len end
+    return table.concat(r, ";")
+  end
+  local changed = not U.eq(o.pos, msg.dock) or o.dir ~= msg.dir or sig(o.points, o.lines) ~= sig(msg.points, lines)
+    or o.entry ~= (lines and msg.entry or nil)
   if (o.floor ~= false) ~= (msg.floor ~= false) then changed = true end
   o.pos, o.dir, o.server = msg.dock, msg.dir or 0, id
   o.floor = msg.floor ~= false
   o.points = msg.points or {}
+  o.lines, o.entry = lines, lines and msg.entry or nil
   o.status = msg.status
   o.lastSeen = U.now()
   if o.status and o.status.warn and o.status.warn ~= o.lastWarn then
@@ -1412,8 +1425,16 @@ CMDS.outposts = function()
       print(("   sunucu #%d %s  yakit:%s  depo bos:%s/%s  bekleyen:%s%s"):format(o.server, on and "cevrimici" or "CEVRIMDISI",
         tostring(st.fuel or "?"), tostring(st.storageFree or "?"), tostring(st.storageSlots or "?"), tostring(st.pending or "?"),
         st.warn and ("  UYARI: " .. st.warn) or ""))
+      for _, l in ipairs(o.lines or {}) do
+        print("   cizgi " .. Outpost.lineText(l) .. ((l.id == o.entry) and "  GIRIS" or ""))
+      end
       for _, p in ipairs(o.points or {}) do
         print(("   #%d %-7s %s %s%s"):format(p.id, p.type, U.key(p.pos), p.side, p.stock and ("  yakit:" .. p.stock) or ""))
+      end
+      if o.lines then
+        local L = Outpost.layout(o)
+        print(("   park yeri: %d  hizmet noktasi: %d"):format(#L.slots, #L.points))
+        for _, b in ipairs(L.bad) do print("   UYARI: " .. b) end
       end
     else
       print("   basit karakol: dock alti bosaltma, ustu yakit")

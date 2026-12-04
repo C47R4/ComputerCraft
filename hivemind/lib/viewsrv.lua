@@ -122,7 +122,7 @@ function V.status(ctl)
   for n, o in pairs(ctl.outposts) do
     r.outposts[#r.outposts + 1] = { name = n, pos = U.copyPos(o.pos), dir = o.dir, server = o.server,
       online = o.server and o.lastSeen and (now - o.lastSeen) < 30 or nil,
-      warn = o.status and o.status.warn, points = o.points }
+      warn = o.status and o.status.warn, points = o.points, lines = o.lines, entry = o.entry }
   end
   table.sort(r.outposts, function(a, b) return a.name < b.name end)
   return r

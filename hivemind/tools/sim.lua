@@ -47,13 +47,15 @@ for _, c in ipairs({ { 2, 39, -30 }, { 2, 40, -30 }, { 1, 40, -30 } }) do World.
 for _, c in ipairs({ { 15, 43, -12 }, { 16, 43, -12 }, { 16, 44, -12 }, { 16, 44, -13 } }) do
   World.set(c[1], c[2], c[3], "minecraft:diamond_ore"); oreCells[K(c[1], c[2], c[3])] = "minecraft:diamond_ore"
 end
--- karakol sunucusu: dock (20,60,2) dogu; bosaltma noktasi (21,60,1) altinda chest_1,
--- yakit noktasi (22,60,1) ustunde chest_2 (6 stak komur); chest_3, chest_4 genel depo
+-- karakol sunucusu: giris yolu (20,60,2) dogu; servis cizgisi (21..23,60,1): bosaltma noktasi
+-- (21,60,1) altinda chest_1, yakit noktasi (22,60,1) ustunde chest_2 (20 stak komur);
+-- chest_3, chest_4 genel depo. Not: sim gps'i turtle'larin konumunu x/z'de +1 kaymis gosterir,
+-- bu yuzden sandiklar dunyada (turtle koordinatlarina gore) x-1, z-1'dedir.
 World.inv = {}
 local function chestAt(x, y, z) World.set(x, y, z, "minecraft:chest"); World.inv[K(x, y, z)] = {}; return K(x, y, z) end
 local WIRED = {
-  ["minecraft:chest_1"] = chestAt(21, 59, 1),
-  ["minecraft:chest_2"] = chestAt(22, 61, 1),
+  ["minecraft:chest_1"] = chestAt(20, 59, 0),
+  ["minecraft:chest_2"] = chestAt(21, 61, 0),
   ["minecraft:chest_3"] = chestAt(30, 50, -8),
   ["minecraft:chest_4"] = chestAt(31, 50, -8),
 }
@@ -140,6 +142,10 @@ local function makeComputer(opts)
     modemOpen = false, script = opts.script or {}, log = {} }
   nextId = nextId + 1
   os.execute("mkdir -p " .. c.files)
+  for path, text in pairs(opts.seed or {}) do
+    os.execute("mkdir -p " .. (c.files .. path):match("^(.*)/"))
+    local f = io.open(c.files .. path, "w"); f:write(text); f:close()
+  end
   for i = 1, 16 do c.inv[i] = nil end
   if opts.items then for i, it in pairs(opts.items) do c.inv[i] = { name = it[1], count = it[2] } end end
   computers[c.id] = c
@@ -653,13 +659,36 @@ if os.getenv("SIM_SCEN") == "veins" then
   TOUCHES, SCREENS = {}, {}
   NO_EVENTS = true
 end
+-- SIM_OUTPOST=simple: sunucusuz basit karakol (dock alti bosaltma, ustu yakit sandigi); sunucu bos kalir
+local SIMPLE = os.getenv("SIM_OUTPOST") == "simple"
+if SIMPLE then
+  table.insert(script, 1, { 0.9, "outpost add base 20 60 2 east" })
+  chestAt(19, 59, 1)
+  local fc = chestAt(19, 61, 1)
+  for i = 1, 20 do World.inv[fc][i] = { name = "minecraft:coal", count = 64 } end
+end
 local ctl = makeComputer({ program = "controller.lua", label = "ctl", script = script, monitor = true, verbose = true,
   diskQuota = tonumber(os.getenv("SIM_DISK") or "") })
-local station = makeComputer({ program = "station.lua", label = "karakol", wired = WIRED, verbose = true, script = {
-  { 0.5, "name base" }, { 0.7, "dock 20 60 2" }, { 0.9, "dir east" },
+-- SIM_STATION_OLD=1: sunucu eski (dock + yon) ayar dosyasiyla acilir; cizgilere cevrilmeli
+local OLDCFG = os.getenv("SIM_STATION_OLD") and {
+  ["/hivemind/station.cfg"] = [[{ name = "base", dock = { x = 20, y = 60, z = 2 }, dir = 1, nextId = 3, floor = true,
+    points = { { id = 1, type = "deposit", pos = { x = 21, y = 60, z = 1 }, side = "down", chest = "minecraft:chest_1" },
+               { id = 2, type = "fuel", pos = { x = 22, y = 60, z = 1 }, side = "up", chest = "minecraft:chest_2" } } }]] } or nil
+local station = makeComputer({ program = "station.lua", label = "karakol", wired = WIRED, verbose = true, seed = OLDCFG,
+  script = OLDCFG and { { 1, "lines" }, { 1.2, "points" } } or SIMPLE and {} or {
+  { 0.5, "name base" },
+  { 0.6, "line add park 21 60 3 east 10" },          -- ilk cizgi yol olmali: reddedilmeli
+  { 0.7, "line add road 20 60 2 east 16" },          -- giris yolu
+  { 0.8, "line add park 21 60 3 east 10" },
+  { 0.9, "line add road 30 60 1 north 4" },          -- kol yol (giris yoluna bitisik)
+  { 0.95, "line add park 31 60 1 north 4" },
+  { 1.0, "line add service 21 60 1 east 3" },
+  { 1.05, "line add park 0 60 10 east 3" },          -- yola bitisik degil: reddedilmeli
+  { 1.07, "line add road 40 59 2 east 3" },          -- zemin katinda: reddedilmeli
   { 1.1, "point add deposit 21 60 1 down minecraft:chest_1" },
   { 1.3, "point add fuel 22 60 1 up 2" },   -- numarayla (chests listesi)
-  { 1.5, "point add fuel 20 61 2 up minecraft:chest_3" },  -- dock bitisigi: reddedilmeli
+  { 1.5, "point add fuel 25 60 2 up minecraft:chest_3" },  -- yol hucresi: reddedilmeli
+  { 1.6, "lines" },
   { 1.7, "chests" },
   { 600, "status" },
 } })

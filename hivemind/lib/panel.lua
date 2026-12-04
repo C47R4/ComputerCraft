@@ -13,6 +13,7 @@ local Blocks = require("lib.blocks")
 local R3 = require("lib.render3d")
 local Score = require("lib.score")
 local Watch = require("lib.watch")
+local Outpost = require("lib.outpost")
 
 local P = {
   selName = nil, sub = nil, y = nil, follow = true, panX = 0, panZ = 0,
@@ -389,6 +390,10 @@ local function depthItem(o)
     end }
 end
 
+-- Haritada karakol cizgileri
+local LINE_COLOR = { road = colors.lightGray, park = colors.lime, service = colors.yellow }
+local LINE_CHAR = { road = "=", park = "P", service = "S" }
+
 local function outpostEditor(o)
   local ctl = P.ctl
   P.menu("Karakol: " .. o.name, function()
@@ -400,14 +405,23 @@ local function outpostEditor(o)
       local st = o.status or {}
       local items = {
         { label = ("Sunucu #%d  %s"):format(o.server, on and "cevrimici" or "CEVRIMDISI"), fg = on and colors.lime or colors.red },
-        { label = "Dock: " .. U.key(o.pos) .. "  park yonu: " .. U.dirName(o.dir), fg = colors.lightGray },
-        { label = "Zemin (y=" .. (o.pos.y - 1) .. "): " .. (o.floor == false and "kapali" or "sadece dock sutunundan gecilir"),
+        { label = "Giris: " .. U.key(o.pos) .. "  yon: " .. U.dirName(o.dir), fg = colors.lightGray },
+        { label = "Zemin (y=" .. (o.pos.y - 1) .. "): " .. (o.floor == false and "kapali" or "sadece giris sutunundan gecilir"),
           fg = colors.lightGray },
         { label = ("Yakit stogu: %s   Genel depo: %s/%s bos slot"):format(tostring(st.fuel or "?"),
           tostring(st.storageFree or "?"), tostring(st.storageSlots or "?")), fg = colors.white },
         { label = ("Bosaltmada bekleyen: %s   Tasinan: %s"):format(tostring(st.pending or "?"), tostring(st.moved or "?")), fg = colors.white },
       }
       if st.warn then items[#items + 1] = { label = "UYARI: " .. st.warn, fg = colors.red } end
+      if o.lines then
+        local L = Outpost.layout(o)
+        items[#items + 1] = { label = ("Cizgiler:  park yeri %d  hizmet noktasi %d"):format(#L.slots, #L.points), fg = colors.yellow }
+        for _, l in ipairs(o.lines) do
+          items[#items + 1] = { label = "  " .. Outpost.lineText(l) .. ((l.id == o.entry) and "  GIRIS" or ""),
+            fg = LINE_COLOR[l.kind] or colors.white }
+        end
+        for _, b in ipairs(L.bad) do items[#items + 1] = { label = "  UYARI: " .. b, fg = colors.red } end
+      end
       items[#items + 1] = { label = "Noktalar:", fg = colors.yellow }
       for _, p in ipairs(o.points or {}) do
         items[#items + 1] = {
@@ -883,6 +897,14 @@ local function drawMap(ctl, X0, Y0, w, h)
       if p.pos.y == P.y then
         local k = p.pos.x .. "," .. p.pos.z
         if not occ[k] then occ[k] = { c = p.type == "fuel" and "Y" or "B", fg = colors.orange } end
+      end
+    end
+    for _, l in ipairs(o.lines or {}) do
+      if l.pos.y == P.y then
+        for _, c in ipairs(Outpost.cells(l)) do
+          local k = c.x .. "," .. c.z
+          if not occ[k] then occ[k] = { c = LINE_CHAR[l.kind] or "?", fg = LINE_COLOR[l.kind] or colors.white } end
+        end
       end
     end
   end
