@@ -8,8 +8,15 @@
 local POD_PROTO = "kargo_drone_pod"
 local CFG = "/pod.cfg"
 
-local motor = peripheral.find("Create_CreativeMotor")
-if not motor then error("Bu bilgisayara bagli creative motor yok.", 0) end
+-- creative motor, ya da New Age elektrik motoru + Rotation Speed Controller
+local motor
+local c = peripheral.find("Create_CreativeMotor")
+if c then motor = { set = c.setGeneratedSpeed } end
+if not motor then
+  local sc = peripheral.find("Create_RotationSpeedController")
+  if sc then motor = { set = sc.setTargetSpeed } end
+end
+if not motor then error("Bu bilgisayara bagli creative motor veya rotation speed controller yok.", 0) end
 local modem = peripheral.find("modem", function(_, m) return m.isWireless() end)
 if not modem then error("Ender/kablosuz modem gerekli.", 0) end
 rednet.open(peripheral.getName(modem))
@@ -65,7 +72,7 @@ local function applier()
     if target ~= applied then
       local t = target
       -- motor bir an ulasilamazsa pod cokmesin; bir sonraki turda tekrar dener
-      if pcall(motor.setGeneratedSpeed, t) then applied = t else sleep(0.1) end
+      if pcall(motor.set, t) then applied = t else sleep(0.1) end
     else
       local tm = os.startTimer(0.1)
       while true do

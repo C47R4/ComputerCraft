@@ -541,7 +541,37 @@ local function askCorner(allowSkip)
   end
 end
 
-local function setRPM(name, rpm) peripheral.call(name, "setGeneratedSpeed", round(rpm)) end
+-- Desteklenen motorlar (tur -> hiz verme fonksiyonu):
+--  * Creative motor
+--  * Rotation Speed Controller: Create: New Age elektrik motorunun (ComputerCraft destegi yok)
+--    hemen arkasina konur; motor sabit hizda doner, bilgisayar kontrolcunun cikis hizini ayarlar.
+local MOTOR_TYPES = {
+  { type = "Create_CreativeMotor", fn = "setGeneratedSpeed" },
+  { type = "Create_RotationSpeedController", fn = "setTargetSpeed" },
+}
+local function motorFn(name)
+  for _, m in ipairs(MOTOR_TYPES) do
+    if peripheral.hasType(name, m.type) then return m.fn end
+  end
+  return "setGeneratedSpeed"
+end
+local function motorNames()
+  local out = {}
+  for _, n in ipairs(peripheral.getNames()) do
+    for _, m in ipairs(MOTOR_TYPES) do
+      if peripheral.hasType(n, m.type) then out[#out + 1] = n; break end
+    end
+  end
+  table.sort(out)
+  return out
+end
+-- calisma aninda kullanilan sarmalayici: m.set(rpm)
+local function wrapMotor(name)
+  local p = name and peripheral.wrap(name)
+  if not p then return nil end
+  return { set = p[motorFn(name)] }
+end
+local function setRPM(name, rpm) peripheral.call(name, motorFn(name), round(rpm)) end
 local function angleOf(name) return peripheral.call(name, "getTargetAngle") end
 -- motoru belli sure dondur; gercek donme suresini dondurur (setRPM bir tick bekler)
 local function spinFor(name, rpm, dur)
@@ -587,10 +617,10 @@ local function setup()
   if not (cfg.velF and cfg.velS) then print("  (sensorsuz drone birakinca kayar; 2 velocity sensor onerilir)") end
 
   -- her motoru yavasca cevir, kullaniciya ne oldugunu sor
-  local motors = namesOfType("Create_CreativeMotor")
+  local motors = motorNames()
   local swivels = namesOfType("swivel_bearing")
   print("")
-  print(#motors .. " creative motor bulundu" .. (#swivels > 0 and (", " .. #swivels .. " swivel bearing") or "") .. ".")
+  print(#motors .. " motor (creative / hiz kontrolcusu) bulundu" .. (#swivels > 0 and (", " .. #swivels .. " swivel bearing") or "") .. ".")
   print("Drone YERDE, kanatlar DUZ (pervaneler yukari")
   print("bakiyor) olmali. Enter...")
   read()
@@ -723,15 +753,15 @@ local function fly()
   local gimbal, altS, nav = wrap(cfg.gimbal), wrap(cfg.alt), wrap(cfg.nav)
   local velF = cfg.velF and wrap(cfg.velF.name)
   local velS = cfg.velS and wrap(cfg.velS.name)
-  local winch = wrap(cfg.winch)
+  local winch = wrapMotor(cfg.winch)
   if not gimbal or not altS then error("Sensorlere ulasilamiyor (avionics controller / kablo?)", 0) end
   local rt = {}
   for _, k in ipairs(ORDER) do
     local c = cfg.corners[k]
     rt[k] = {
       cfg = c,
-      swivel = wrap(c.swivel), tiltMotor = wrap(c.tiltMotor),
-      speedMotor = c.speed.motor and wrap(c.speed.motor) or nil,
+      swivel = wrap(c.swivel), tiltMotor = wrapMotor(c.tiltMotor),
+      speedMotor = c.speed.motor and wrapMotor(c.speed.motor) or nil,
     }
   end
 
@@ -1032,7 +1062,7 @@ local function fly()
         last.rpm[k] = rpm
         jobs[#jobs + 1] = function()
           -- motor ulasilamazsa program cokmesin; sonraki karede tekrar denenir
-          if not pcall(r.speedMotor.setGeneratedSpeed, rpm) then last.rpm[k] = nil end
+          if not pcall(r.speedMotor.set, rpm) then last.rpm[k] = nil end
         end
       end
       if r.tiltMotor then
@@ -1050,7 +1080,7 @@ local function fly()
             est[k], estAt[k], estRpm[k] = estAngle(k, t), t, mr
           end
           jobs[#jobs + 1] = function()
-            if not pcall(r.tiltMotor.setGeneratedSpeed, mr) then last.tilt[k] = nil end
+            if not pcall(r.tiltMotor.set, mr) then last.tilt[k] = nil end
           end
         end
       end
@@ -1059,7 +1089,7 @@ local function fly()
       local w = round(cmd.winch * cfg.winchRPM)
       if w ~= last.winch then
         last.winch = w
-        jobs[#jobs + 1] = function() if not pcall(winch.setGeneratedSpeed, w) then last.winch = nil end end
+        jobs[#jobs + 1] = function() if not pcall(winch.set, w) then last.winch = nil end end
       end
     end
     return jobs
@@ -1295,11 +1325,11 @@ local function fly()
   -- cikis (sadece yerdeyken): her seyi durdur
   for _, k in ipairs(ORDER) do
     local r = rt[k]
-    if r.tiltMotor then pcall(r.tiltMotor.setGeneratedSpeed, 0) end
-    if r.speedMotor then pcall(r.speedMotor.setGeneratedSpeed, 0) end
+    if r.tiltMotor then pcall(r.tiltMotor.set, 0) end
+    if r.speedMotor then pcall(r.speedMotor.set, 0) end
     if r.cfg.speed.pod then rednet.send(r.cfg.speed.pod, { t = "spd", v = 0 }, POD_PROTO) end
   end
-  if winch then pcall(winch.setGeneratedSpeed, 0) end
+  if winch then pcall(winch.set, 0) end
   estFold(now())
   for _, k in ipairs(ORDER) do estRpm[k] = 0 end
   writeState()

@@ -5,9 +5,33 @@ klavye ya da cep bilgisayarından kumanda edilen kargo dronu.
 
 Her köşede bir **kanat seti** var:
 
-- **eğim motoru** (creative motor, gövdede): kanadı (pervaneyi) öne/arkaya veya sağa/sola eğer.
+- **eğim motoru** (gövdede): kanadı (pervaneyi) öne/arkaya veya sağa/sola eğer.
   Arada swivel bearing varsa açı ondan okunur; yoksa motorun ne kadar döndüğünden hesaplanır.
-- **hız motoru** (creative motor) → **propeller bearing**: pervaneyi döndürür (itki)
+- **hız motoru** → **propeller bearing**: pervaneyi döndürür (itki)
+
+"Motor" şunlardan biri olabilir (karışık da olur):
+
+- **Creative motor**
+- **Create: New Age elektrik motoru + Rotation Speed Controller** (aşağıya bakın)
+
+### Create: New Age elektrik motoru ile
+
+New Age'ın elektrik motorunun ComputerCraft desteği yok: hızı sadece anahtarla (wrench) ayarlanır,
+redstone ise motoru yalnızca açıp kapatır. Bilgisayar motorun hızını değiştiremediği için
+her motorun çıkışına Create'in **Rotation Speed Controller**'ı konur:
+
+```
+[elektrik motoru] → [Rotation Speed Controller] → (dişli/şaft) → propeller bearing / swivel
+```
+
+- Elektrik motorunu anahtarla **en yüksek hıza** ayarlayın ve sürekli enerji verin (redstone
+  ile kapatmayın). Motor hep aynı hızda döner; pervanenin hızını ve yönünü kontrolcü belirler.
+- Bilgisayar **kontrolcüyü** görür (`Create_RotationSpeedController`), motoru değil. Kontrolcü
+  creative motorun olduğu yere, aynı şekilde avionics controller'ın gördüğü gövdeye (ya da
+  kanattaysa pod bilgisayarına değecek şekilde) konmalı.
+- Motorun SU (stres) kapasitesi pervanenin yüksek RPM'deki yükünü kaldırmalı; yetmezse ağ
+  durur (overstress) ve drone düşer. Gerekirse advanced/reinforced motor ya da motor extension kullanın.
+- Kurulumda (`drone setup`) kontrolcüler creative motor gibi tek tek denenir; aynı sorular sorulur.
 
 ## Gerekenler
 
@@ -20,14 +44,14 @@ Her köşede bir **kanat seti** var:
 | 2 × Velocity Sensor (biri ileri, biri yan eksende) | Tuşu bırakınca drone yerinde durur; yoksa rüzgârda kayar | şiddetle önerilir |
 | **Ender modem** (bilgisayara, pod'lara, cep bilgisayarına) | Kumanda ve pod bağlantısı. Gemideki bilgisayarlar uzak "plot" koordinatlarında durduğu için normal kablosuz modemin menzili yetmeyebilir | kumanda için evet |
 | Navigation Table (oku drone'un önüne bakacak) + mıknatıs pusula / harita | Otopilot: hedefe uç, in | isteğe bağlı |
-| Rope Winch + creative motor | Kargo halatı indir/topla | isteğe bağlı |
+| Rope Winch + motor (creative ya da elektrik motoru + speed controller) | Kargo halatı indir/topla | isteğe bağlı |
 
 ### Hız motoru kanadın üstündeyse: pod bilgisayarı
 
 Avionics Controller sadece **kendi bulunduğu** gemi gövdesindeki blokları görür. Kanat ayrı bir
 parça olarak döndüğü için, hız motoru kanadın üstündeyse ana bilgisayar onu göremez. O zaman her köşeye:
 
-- hız motoruna değen küçük bir bilgisayar + ender modem koyun, `pod.lua` kurun.
+- hız motoruna (veya o motorun rotation speed controller'ına) değen küçük bir bilgisayar + ender modem koyun, `pod.lua` kurun.
 
 Ana bilgisayar hız komutunu pod'a gönderir. Bağlantı koparsa pod 2 sn son hızda kalır, sonra
 yavaşça (10 RPM/sn) yavaşlar, drone yumuşakça alçalır.
