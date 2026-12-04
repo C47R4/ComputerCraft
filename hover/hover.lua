@@ -17,7 +17,7 @@
 --   hover setup             -> sensorleri bulur, her kanali dondurup ne oldugunu sorar
 --   hover                   -> surus (klavye ya da cep kumandasi)
 --   hover ayar [ad] [deger] -> ayarlari listele / degistir
---   hover cevir <rol|kanal> -> yonu ters olan kanal(lar)i cevir (rol: kaldir / itis / takla)
+--   hover cevir <rol|kanal> -> yonu ters olan kanal(lar)i cevir (rol: kaldir / itis / takla / donus)
 
 local args = { ... }
 local M = {}
@@ -107,7 +107,7 @@ function M.gyroLearn(st, ax, fd, g, dt)
 end
 
 -- ---------------------------------------------------------------- kontrol
--- chans: { {role="lift"|"drive"|"air", x=-1..1 (sag +), y=-1..1 (on +)}, ... }
+-- chans: { {role="lift"|"drive"|"air"|"yaw", x=-1..1 (sag +), y=-1..1 (on +), pair=bool}, ... }
 -- s: sensor verisi (phi, pitch, roll, up, phiRate, pitchRate, rollRate, yawRate, vz)
 -- cmd: fwd, turn, roll (-1..1), jump (bool), boost (bool)
 -- donus: out[i] = kanalin istenen hizi (itki yonunde, isaretli RPM)
@@ -178,8 +178,12 @@ function M.control(cfg, st, s, cmd, dt, chans)
       -- sol pervane fazla iterse arac (govdeye gore) saga doner
       v = clamp(driveBase - yawBody * (c.x or 0), -maxR, maxR)
     elseif c.role == "air" then
-      -- sol taraf govde-yukari itilirse arac saga (sag taraf asagi) takla atar
-      v = clamp(airLift - torque * (c.x or 0), -cfg.airMax, cfg.airMax)
+      -- sol taraf govde-yukari itilirse arac saga (sag taraf asagi) takla atar.
+      -- cift (pair): iki itici ayni milde, biri yukari biri asagi iter; sadece takla yapar
+      v = clamp((c.pair and 0 or airLift) - torque * (c.x or 0), -cfg.airMax, cfg.airMax)
+    elseif c.role == "yaw" then
+      -- donus iticisi: + = arac (govdeye gore) saga doner
+      v = clamp(yawBody, -maxR, maxR)
     end
     out[i] = v
   end
@@ -269,7 +273,7 @@ local LIFT_POS = {
   { "on", 0, 1 }, { "arka", 0, -1 }, { "sol", -1, 0 }, { "sag", 1, 0 }, { "orta", 0, 0 },
 }
 local SIDE = { sol = -1, sag = 1, orta = 0 }
-local ROLE_NAME = { lift = "kaldirma", drive = "itis", air = "takla" }
+local ROLE_NAME = { lift = "kaldirma", drive = "itis", air = "takla", yaw = "donus" }
 
 local function setup()
   term.clear(); term.setCursorPos(1, 1)
@@ -307,9 +311,10 @@ local function setup()
     print("Ne donuyor?")
     print("  1 = KALDIRMA fani (nozzle'li, ust+alt)")
     print("  2 = ITIS pervanesi (yatay, ileri/geri)")
-    print("  3 = TAKLA pervanesi (yanda, dik)")
-    print("  4 = hicbiri / baska bir sey")
-    local what = askChoice("Secim", { "1", "2", "3", "4" }, nil, spin)
+    print("  3 = TAKLA iticisi (yanda, yukari/asagi iter)")
+    print("  4 = DONUS iticisi (bir ucta, yana iter)")
+    print("  5 = hicbiri / baska bir sey")
+    local what = askChoice("Secim", { "1", "2", "3", "4", "5" }, nil, spin)
     setRPM(m, 0)
     local c
     if what == "1" then
@@ -331,13 +336,32 @@ local function setup()
       print("Emin degilseniz 'e'; W geri goturse: hover cevir itis")
       c.dir = askYes("Ileri", true, spin) and 1 or -1
     elseif what == "3" then
-      local side = askChoice("Hangi tarafta?", { "sol", "sag" }, nil, spin)
+      print("Bu kanal iki iticiyi birlikte mi donduruyor?")
+      print("(sol ve sag ayni milde, biri yukari biri asagi)")
+      if askYes("Cift", false, spin) then
+        setRPM(m, 0)
+        local side = askChoice("Hangi taraftaki YUKARI itiyor?", { "sol", "sag" }, nil, spin)
+        -- sol yukari = sol tek iticinin + yonu gibi
+        c = { name = m, role = "air", x = -1, pair = true, label = "cift", dir = side == "sol" and 1 or -1 }
+      else
+        setRPM(m, 0)
+        local side = askChoice("Hangi tarafta?", { "sol", "sag" }, nil, spin)
+        setRPM(m, 0)
+        c = { name = m, role = "air", x = SIDE[side], label = side }
+        print("Itici aracin o tarafini YUKARI mi itiyor?")
+        print("(hava asagi akiyor). Emin degilseniz 'e';")
+        print("havada Q/E ters donerse: hover cevir takla")
+        c.dir = askYes("Yukari", true, spin) and 1 or -1
+      end
+    elseif what == "4" then
+      local end_ = askChoice("Hangi ucta?", { "on", "arka" }, nil, spin)
       setRPM(m, 0)
-      c = { name = m, role = "air", x = SIDE[side], label = side }
-      print("Pervane aracin o tarafini YUKARI mi itiyor?")
-      print("(hava asagi akiyor). Emin degilseniz 'e';")
-      print("havada Q/E ters donerse: hover cevir takla")
-      c.dir = askYes("Yukari", true, spin) and 1 or -1
+      print("Itici o ucu SAGA mi itiyor? (hava sola akiyor)")
+      local right = askYes("Saga", true, spin)
+      -- on uc saga itilirse arac saga doner; arka uc saga itilirse sola
+      local d = right and 1 or -1
+      if end_ == "arka" then d = -d end
+      c = { name = m, role = "yaw", x = 0, y = end_ == "on" and 1 or -1, label = end_, dir = d }
     end
     setRPM(m, 0)
     if c then
@@ -352,13 +376,22 @@ local function setup()
   for id in ids:gmatch("%d+") do cfg.pilots[#cfg.pilots + 1] = tonumber(id) end
   cfg.name = ask("Arac adi", cfg.name or ("hover" .. os.getComputerID()))
 
-  local n = { lift = 0, drive = 0, air = 0 }
-  for _, c in ipairs(cfg.chans) do n[c.role] = n[c.role] + 1 end
-  print(("Kaldirma %d, itis %d, takla %d kanal."):format(n.lift, n.drive, n.air))
+  local n = { lift = 0, drive = 0, air = 0, yaw = 0 }
+  local sides = {}
+  for _, c in ipairs(cfg.chans) do
+    n[c.role] = n[c.role] + 1
+    if c.role == "drive" and c.x ~= 0 then sides[c.x] = true end
+    if c.role == "air" then
+      if c.pair then sides.l, sides.r = true, true elseif c.x < 0 then sides.l = true else sides.r = true end
+    end
+  end
+  print(("Kaldirma %d, itis %d, takla %d, donus %d kanal."):format(n.lift, n.drive, n.air, n.yaw))
   if n.lift == 0 then print("UYARI: kaldirma fani yok, arac yerden kalkmaz.") end
   if n.drive == 0 then print("UYARI: itis pervanesi yok, W/S calismaz.") end
-  if n.drive == 1 then print("Not: tek itis pervanesi: A/D donmez (sol+sag gerekir).") end
-  if n.air < 2 then print("Not: sol+sag takla pervanesi yok: havada Q/E calismaz.") end
+  if n.yaw == 0 and not (sides[-1] and sides[1]) then
+    print("Not: A/D donmez: sol+sag itis ya da donus iticisi gerekir.")
+  end
+  if not (sides.l and sides.r) then print("Not: sol+sag takla iticisi yok: havada Q/E calismaz.") end
   saveTable(CFG_PATH, cfg)
   saveTable(STATE_PATH, { armed = false })
   print("Kaydedildi. 'hover' ile baslatin.")
@@ -606,12 +639,12 @@ end
 
 local function flipCmd(what)
   local cfg = loadCfg()
-  local role = ({ kaldir = "lift", kaldirma = "lift", itis = "drive", takla = "air" })[what or ""]
+  local role = ({ kaldir = "lift", kaldirma = "lift", itis = "drive", takla = "air", donus = "yaw" })[what or ""]
   local n = 0
   for _, c in ipairs(cfg.chans) do
     if (role and c.role == role) or c.name == what then c.dir = -(c.dir or 1); n = n + 1 end
   end
-  if n == 0 then error("Kullanim: hover cevir <kaldir|itis|takla|kanal adi>", 0) end
+  if n == 0 then error("Kullanim: hover cevir <kaldir|itis|takla|donus|kanal adi>", 0) end
   saveTable(CFG_PATH, cfg)
   print(n .. " kanalin yonu cevrildi.")
 end

@@ -91,6 +91,26 @@ Yandan bakış (sol taraf)                      Arkadan bakış (pervane diski)
 Pervanelerin hava yönünü baştan doğru tutturmak gerekmez: `hover setup` sorar, yanlışsa
 `hover cevir itis` / `hover cevir takla` ile çevrilir.
 
+### Tek bloklu iticilerle (küçük araç)
+
+Bearing'li pervane yerine tek bloklu iticiler de olur; RSC ile dönmeleri ve ters dönünce ters
+itmeleri yeter. Kanal sayısını azaltan iki düzen:
+
+- **Çift takla iticisi (1 RSC):** sol ve sağ kenara birer itici, ikisi de yukarı bakar, **aynı
+  milde**. Biri yukarı, diğeri aşağı iter: araç takla atar. Kurulumda `3` → `Cift: e` → hangi taraf
+  yukarı itiyor. (Zıplarken yardım etmez, sadece takla.)
+- **Dönüş iticisi (1 RSC):** aracın ön ya da arka ucuna, **yana** bakan bir itici. Ucu sağa-sola
+  iterek aracı döndürür. Tek itiş pervanesi ortadaysa A/D için bu gerekir. Kurulumda `4` → hangi uç → o ucu sağa mı itiyor.
+
+```
+Üstten bakış (örnek)
+  [K]               [K]          K = kaldırma kolonu
+       [takla ↑]                 takla: aynı milde iki itici
+[İ]═[GB]═══[PC]═══[GB]═[D→]      İ = itiş (ortada), D = dönüş iticisi (yana bakar)
+       [takla ↓]
+  [K]               [K]
+```
+
 ### Motorlar: tek motor, çok kanal
 
 Her hareket eden parçaya ayrı motor gerekmez. Bir (yetmezse iki) **Create: New Age elektrik
@@ -136,8 +156,9 @@ bu milden beslenen bir **Rotation Speed Controller (RSC)**'dir:
    - Her RSC'yi cevap verene kadar 3 sn döndürür, 1.5 sn durdurur ve ne olduğunu sorar:
      - `1` kaldırma fanı → hangi köşe; nozzle'lardan hava **dışarı** çıkıyor mu?
      - `2` itiş pervanesi → sol / sağ; aracı **ileri** itiyor mu?
-     - `3` takla pervanesi → sol / sağ; aracın o tarafını **yukarı** itiyor mu?
-     - `4` hiçbiri
+     - `3` takla iticisi → çift mi (iki itici aynı milde)? tek ise sol / sağ; o tarafı **yukarı** itiyor mu?
+     - `4` dönüş iticisi → ön / arka uç; o ucu **sağa** itiyor mu?
+     - `5` hiçbiri
    - Kumanda cep bilgisayarı ID'lerini sorar (boş = herkes).
 3. `hover` ile başlatın (bilgisayar açılınca kendiliğinden başlar), **T** ile fanları açın.
    Cep bilgisayarında `remote`.
