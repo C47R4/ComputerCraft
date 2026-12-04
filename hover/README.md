@@ -160,7 +160,7 @@ bu milden beslenen bir **Rotation Speed Controller (RSC)**'dir:
    - Her RSC'yi cevap verene kadar 3 sn döndürür, 1.5 sn durdurur ve ne olduğunu sorar:
      - `1` kaldırma fanı → hangi köşe → bu kanal **alt**, **üst** ya da **ikisi** birden mi → nozzle'lardan hava **dışarı** çıkıyor mu?
      - `2` itiş pervanesi → sol / sağ; aracı **ileri** itiyor mu?
-     - `3` takla iticisi → çift mi (iki itici aynı milde)? tek ise sol / sağ; o tarafı **yukarı** itiyor mu?
+     - `3` takla iticisi → çift mi (iki itici aynı milde)? tek ise konumu (1-8: köşeler, ön, arka, sol, sağ); o tarafı **yukarı** itiyor mu?
      - `4` dönüş iticisi → ön / arka uç; o ucu **sağa** itiyor mu?
      - `5` hiçbiri
    - Kumanda cep bilgisayarı ID'lerini sorar (boş = herkes).
@@ -209,6 +209,8 @@ Takla için: Space'e bas, havadayken E'yi basılı tut. Yarım dönüşü geçin
   Dönüş iticisi (yana iten) varsa yan sensörle yana kaymayı da keser. Sensör yoksa araç kayarak yavaşlar.
 - **Dönüş:** gimbal'in açısal hızıyla (yukarıdan bakınca) dönüş hızı kontrol edilir. Sırt üstüyken
   pervanelerin döndürme yönü dünyaya göre ters olduğu için program farkı ters uygular.
+- **Köşede takla iticileri:** 4 köşeye konursa sol-sağ farkı takla attırır, ön-arka farkı burnu
+  her zaman (havada da, sırt üstü de) yere paralel tutar; araç yamuk durup W'de yere/göğe fırlamaz.
 - **Takla:** Q/E basılıyken belli bir takla hızı tutulur; bırakınca en yakın düz duruma oturur (`autoFlat`).
 - **Gyro ölçeği:** gimbal'in açısal hız birimi araç dönerken açı değişimiyle karşılaştırılıp öğrenilir
   (`gyroK`, kapatınca kaydedilir).
@@ -240,6 +242,7 @@ hover ayar kYaw varsayilan
 | `yawSign` | 1 | A/D bırakınca araç giderek hızlanan bir dönüşe giriyorsa `-1` |
 | `airRollRate`, `kRoll` | 240, 1.0 | Q/E takla hızı (derece/sn) ve kontrolü |
 | `autoFlat` | true | Q/E bırakınca en yakın düz duruma otur |
+| `airLevel`, `kpPitch`, `kdPitch` | true, 2.5, 1.2 | Takla iticileri köşelerdeyse (ön/arka) burnu da havada yere paralel tutar. Burun sallanıyorsa `kpPitch` düşürün / `kdPitch` artırın |
 | `kpFlat`, `kdFlat` | 2.5, 1.2 | Düzelme kuvveti / sönümü |
 | `jumpMin`, `jumpMax`, `jumpCool` | 0.25, 0.8, 0.8 | Zıplama süresi ve iki zıplama arası (sn) |
 | `jumpAir` | 256 | Zıplarken takla pervanelerinin yukarı itişi (0 = sadece fanlar) |

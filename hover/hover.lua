@@ -61,6 +61,8 @@ local DEFAULTS = {
   kRoll = 1.0,       -- takla hizi kontrolu (RPM / (derece/sn))
   autoFlat = true,   -- Q/E birakilinca en yakin duz duruma (duz / sirt ustu) otur
   kpFlat = 2.5, kdFlat = 1.2,
+  -- koselerde (on/arka) takla iticisi varsa burnu da hep yere paralel tutar (havada da)
+  airLevel = true, kpPitch = 2.5, kdPitch = 1.2,
   airMax = 256,
   -- ziplama (Space)
   jumpMin = 0.25, jumpMax = 0.8, -- Space basili tutuldukca uzar (sn)
@@ -205,7 +207,14 @@ function M.control(cfg, st, s, cmd, dt, chans)
   end
   torque = clamp(torque, -cfg.airMax, cfg.airMax)
   -- ziplarken takla pervaneleri de yukari iter; ama takla (Q/E) onceliklidir
-  local airLift = sign(vert) * math.max(0, math.min(math.abs(vert), cfg.airMax - math.abs(torque))) * up
+  -- burun dengesi: on/arkadaki takla iticileriyle burun hep yere paralel (duz ve sirt ustu).
+  -- Govdenin onu govde-yukari itilince burun duzken yukari, sirt ustundeyken asagi gider.
+  local pitchBody = 0
+  if cfg.airLevel and s.pitch then
+    pitchBody = clamp(-(cfg.kpPitch * s.pitch + cfg.kdPitch * (s.pitchRate or 0)), -cfg.airMax, cfg.airMax) * up
+  end
+  local airLift = sign(vert) * math.max(0, math.min(math.abs(vert),
+    cfg.airMax - math.abs(torque) - math.abs(pitchBody))) * up
 
   for i, c in ipairs(chans) do
     local v = 0
@@ -224,7 +233,7 @@ function M.control(cfg, st, s, cmd, dt, chans)
     elseif c.role == "air" then
       -- sol taraf govde-yukari itilirse arac saga (sag taraf asagi) takla atar.
       -- cift (pair): iki itici ayni milde, biri yukari biri asagi iter; sadece takla yapar
-      v = clamp((c.pair and 0 or airLift) - torque * (c.x or 0), -cfg.airMax, cfg.airMax)
+      v = clamp((c.pair and 0 or airLift) - torque * (c.x or 0) + pitchBody * (c.y or 0), -cfg.airMax, cfg.airMax)
     elseif c.role == "yaw" then
       -- donus iticisi: + = arac (govdeye gore) saga doner. Uctaki itici yana da iter:
       -- on uc saga itilirse arac saga doner VE saga kayar. side (+ = saga it) yana kaymayi durdurur
@@ -442,9 +451,19 @@ local function setup()
         c = { name = m, role = "air", x = -1, pair = true, label = "cift", dir = side == "sol" and 1 or -1 }
       else
         setRPM(m, 0)
-        local side = askChoice("Hangi tarafta?", { "sol", "sag" }, nil, spin)
+        print("Nerede?")
+        for j = 1, 8 do write(j .. "=" .. LIFT_POS[j][1] .. " ") end
+        print("")
+        local p
+        while true do
+          local a = ask("Konum (1-8)", nil, spin)
+          p = LIFT_POS[tonumber(a) or 0]
+          for _, q in ipairs(LIFT_POS) do if q[1] == a:lower() then p = q end end
+          if p and p[1] ~= "orta" then break end
+          print("Numarasini yazin (ornek: 1 = on-sol, 7 = sol).")
+        end
         setRPM(m, 0)
-        c = { name = m, role = "air", x = SIDE[side], label = side }
+        c = { name = m, role = "air", x = p[2], y = p[3], label = p[1] }
         print("Itici aracin o tarafini YUKARI mi itiyor?")
         print("(hava asagi akiyor). Emin degilseniz 'e';")
         print("havada Q/E ters donerse: hover cevir takla")
@@ -483,7 +502,7 @@ local function setup()
     n[c.role] = n[c.role] + 1
     if c.role == "drive" and c.x ~= 0 then sides[c.x] = true end
     if c.role == "air" then
-      if c.pair then sides.l, sides.r = true, true elseif c.x < 0 then sides.l = true else sides.r = true end
+      if c.pair then sides.l, sides.r = true, true elseif c.x < 0 then sides.l = true elseif c.x > 0 then sides.r = true end
     end
   end
   print(("Kaldirma %d, itis %d, takla %d, donus %d kanal."):format(n.lift, n.drive, n.air, n.yaw))
