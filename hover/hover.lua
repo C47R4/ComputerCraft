@@ -211,8 +211,16 @@ local function saveTable(path, t)
     local f = fs.open(path, "w"); f.write(textutils.serialize(t)); f.close()
   end)
 end
+-- Varsayilan ayarlar degisince bu sayi artar; eski dosyadaki ayarlar yenileriyle degisir
+-- (ogrenilen / tusla ayarlanan liftRPM, gyroK, yawSign korunur)
+local CFG_VER = 2
+local KEEP = { liftRPM = true, gyroK = true, yawSign = true }
 local function loadCfg()
   local c = loadTable(CFG_PATH) or {}
+  if c.ver ~= CFG_VER then
+    for k, v in pairs(DEFAULTS) do if not KEEP[k] then c[k] = v end end
+    c.ver = CFG_VER
+  end
   for k, v in pairs(DEFAULTS) do if c[k] == nil then c[k] = v end end
   c.chans = c.chans or {}
   c.pilots = c.pilots or {}
