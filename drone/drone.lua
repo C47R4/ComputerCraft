@@ -77,6 +77,12 @@ local DEFAULTS = {
   travelYawRate = 20,   -- yolculukta en fazla donus hizi (derece/sn)
   travelDescent = 3,    -- hedefin ustunde alcalma hizi (m/s), son 6 blok yavas
   arriveDist = 6,       -- hedefe bu kadar yaklasinca varmis sayilir
+  -- takip ("pesime"): oyuncunun yaninda havada bekler, inis komutu gelene kadar inmez
+  followHeight = 8,     -- oyuncunun bu kadar blok ustunde
+  followDist = 6,       -- oyuncudan bu kadar blok uzakta (yatay)
+  followArrive = 3,     -- takip noktasina bu kadar yaklasinca durur
+  followFar = 48,       -- bundan uzaktaysa seyir irtifasinda yaklasir
+  followTimeout = 15,   -- bu kadar sn oyuncunun konumu gelmezse oldugu yerde bekler
   useNavHeading = true, -- yon icin navigation table getHeading kullan
   winchRPM = 32,
 }
@@ -457,15 +463,77 @@ local function makeLocator(cfg, F, altS, nav)
   end, function() return lastBad end
 end
 
--- cagri / eve donus: hedefe ucus komutu (cmd.speed, cmd.yaw, st.altHold doldurur)
+-- hedef noktasi: cagirana/takip edilene degil, drone tarafinda biraz yanina
+function M.aim(cfg, g, pos)
+  g.sx, g.sz = g.x, g.z
+  local off = (g.kind == "call" and cfg.callOffset) or (g.kind == "follow" and cfg.followDist) or 0
+  if off > 0 and pos then
+    local dx, dz = pos.x - g.x, pos.z - g.z
+    local d = math.sqrt(dx * dx + dz * dz)
+    if d > 1 then g.sx, g.sz = g.x + dx / d * off, g.z + dz / d * off end
+  end
+end
+
+-- hedefe don ve hizlan (cmd.yaw, cmd.speed); donus: ekran mesaji
+local function steer(cfg, st, s, cmd, g, dx, dz, dist)
+  if not st.hdg then
+    cmd.speed = cmd.speed or 4
+    return "Yon belirleniyor (ileri gidiliyor)"
+  end
+  local err = wrap180(yawOf({ dx, 0, dz }) - st.hdg)
+  -- saga donus aciyi kucultur; hedefe cok yakinken aci hizla degisir, sakin don
+  -- istenen donus hizi hatayla orantili ve sinirli (ani donus savrulmaya yol acar)
+  local yr = clamp(-err * 0.35, -cfg.travelYawRate, cfg.travelYawRate)
+  cmd.yaw = clamp(yr / cfg.maxYawRate, -1, 1) * clamp(dist / 20, 0.3, 1)
+  if cmd.speed then return nil end
+  -- son ana kadar tam hiz; durabilecegi en son mesafede fren
+  local arrive = g.kind == "follow" and cfg.followArrive or cfg.arriveDist
+  local vmax = math.min(cfg.cruiseSpeed, math.sqrt(2 * cfg.travelBrake * 0.8 * math.max(dist - arrive, 0)))
+  -- son metrelerde yavas yaklas (takipte daha atik: yuruyen oyuncunun gerisinde kalmasin)
+  vmax = math.min(vmax, math.max(2, dist * (g.kind == "follow" and 0.7 or 0.35)))
+  if math.abs(s.yawRate or 0) > 30 then vmax = math.min(vmax, 3) end -- hizla donerken ilerleme
+  local align = math.cos(math.rad(math.min(math.abs(err), 90)))
+  cmd.speed = math.abs(err) < 45 and vmax * align * align or 0
+  local msg = string.format("%s: %d blok", (g.kind == "home" and "Eve") or (g.kind == "follow" and "Takip") or "Cagirana",
+    round(dist))
+  if (s.vf or 0) > 2 and g.kind ~= "follow" then msg = msg .. string.format(" (~%d sn)", round(dist / s.vf)) end
+  return msg
+end
+
+-- takip: oyuncunun yaninda havada kal; inmez (inis sadece T / IN ile)
+local function follow(cfg, st, s, cmd, g, dx, dz, dist, tnow)
+  local near = dist < cfg.followFar
+  st.altHold = near and (g.y + cfg.followHeight) or math.max(g.cruise or 0, g.y + cfg.followHeight)
+  cmd.maxTilt, cmd.brake, cmd.climb = cfg.cruiseTilt, cfg.travelBrake, cfg.travelClimb
+  if near then cmd.descent = cfg.travelDescent end
+  -- yerden kalkarken once yuksel (oyuncuya carpmasin)
+  if not g.climbed and s.alt >= st.altHold - 3 then g.climbed = true end
+  if not g.at or tnow < g.at or tnow - g.at > cfg.followTimeout then
+    cmd.speed, cmd.yaw = 0, 0
+    return "Takip: konumun gelmiyor, bekliyor"
+  end
+  if not g.climbed then
+    cmd.speed = 0
+    return string.format("Takip: yukseliyor (%d / %d)", round(s.alt), round(st.altHold))
+  end
+  if dist <= cfg.followArrive then
+    cmd.speed, cmd.yaw = 0, 0
+    return "Takipte (inmek icin IN)"
+  end
+  return steer(cfg, st, s, cmd, g, dx, dz, dist)
+end
+
+-- cagri / eve donus / takip: hedefe ucus komutu (cmd.speed, cmd.yaw, st.altHold doldurur)
 -- donus: ekran mesaji (veya nil), varildi mi
 function M.travel(cfg, st, s, cmd, tnow)
   local g, p = st.goal, st.pos
   if not g then st.mode = "manuel"; return nil, false end
   if not p or tnow - p.t > 3 then return "Konum alinamiyor, bekleniyor", false end
+  if g.kind == "follow" then M.aim(cfg, g, p) end
   local dx, dz = g.sx - p.x, g.sz - p.z
   local dist = math.sqrt(dx * dx + dz * dz)
   st.goalDist = dist
+  if g.kind == "follow" then return follow(cfg, st, s, cmd, g, dx, dz, dist, tnow), false end
   -- hedefin ustunden gectiyse (hedef arkada kaldi) geri donmeye ugrasma: oldugu yere in
   local behind = st.hdg and math.abs(wrap180(yawOf({ dx, 0, dz }) - st.hdg)) > 100
   if dist <= cfg.arriveDist or (dist < 25 and behind and (s.vf or 0) > -1) then
@@ -493,26 +561,8 @@ function M.travel(cfg, st, s, cmd, tnow)
     cmd.speed = 0
     msg = string.format("Yukseliyor (%d / %d)", round(s.alt), round(g.cruise))
   end
-  if not st.hdg then
-    cmd.speed = cmd.speed or 4
-    return "Yon belirleniyor (ileri gidiliyor)", false
-  end
-  local err = wrap180(yawOf({ dx, 0, dz }) - st.hdg)
-  -- saga donus aciyi kucultur; hedefe cok yakinken aci hizla degisir, sakin don
-  -- istenen donus hizi hatayla orantili ve sinirli (ani donus savrulmaya yol acar)
-  local yr = clamp(-err * 0.35, -cfg.travelYawRate, cfg.travelYawRate)
-  cmd.yaw = clamp(yr / cfg.maxYawRate, -1, 1) * clamp(dist / 20, 0.3, 1)
-  if not cmd.speed then
-    -- son ana kadar tam hiz; durabilecegi en son mesafede fren
-    local vmax = math.min(cfg.cruiseSpeed, math.sqrt(2 * cfg.travelBrake * 0.8 * math.max(dist - cfg.arriveDist, 0)))
-    vmax = math.min(vmax, math.max(2, dist * 0.35)) -- son metrelerde yavas yaklas
-    if math.abs(s.yawRate or 0) > 30 then vmax = math.min(vmax, 3) end -- hizla donerken ilerleme
-    local align = math.cos(math.rad(math.min(math.abs(err), 90)))
-    cmd.speed = math.abs(err) < 45 and vmax * align * align or 0
-    msg = string.format("%s: %d blok", g.kind == "home" and "Eve" or "Cagirana", round(dist))
-    if (s.vf or 0) > 2 then msg = msg .. string.format(" (~%d sn)", round(dist / s.vf)) end
-  end
-  return msg, false
+  local m = steer(cfg, st, s, cmd, g, dx, dz, dist)
+  return m or msg, false
 end
 
 -- ---------------------------------------------------------------- kurulum
@@ -1010,14 +1060,23 @@ local function fly()
       else
         killAt = now(); msg = "Acil durdurma icin K'ye tekrar basin"
       end
-    elseif a == "call" or a == "home" then
+    elseif a == "fpos" then
+      -- takip edilen oyuncunun yeni konumu (takip kapaliysa yok sayilir)
+      local g = st.goal
+      if st.mode == "travel" and g and g.kind == "follow" and type(arg) == "table" and type(arg.x) == "number" then
+        g.x, g.y, g.z, g.at = arg.x, arg.y or g.y, arg.z, now()
+        g.cruise = math.max(g.cruise or -1000, cfg.travelAltMin, g.y + cfg.travelHeight)
+      end
+    elseif a == "call" or a == "home" or a == "follow" then
       local g
       if a == "home" then
         if not cfg.home then msg = "Ev konumu yok: drone'da 'drone ev'"; return end
         g = { x = cfg.home.x, y = cfg.home.y, z = cfg.home.z, kind = "home" }
       else
-        if type(arg) ~= "table" or type(arg.x) ~= "number" then msg = "Cagri: konum gelmedi"; return end
-        g = { x = arg.x, y = arg.y, z = arg.z, kind = "call" }
+        if type(arg) ~= "table" or type(arg.x) ~= "number" or type(arg.y) ~= "number" then
+          msg = "Cagri: konum gelmedi"; return
+        end
+        g = { x = arg.x, y = arg.y, z = arg.z, kind = a, at = now() }
       end
       if not st.pos then
         msg = ({ gps_yok = "Drone GPS cevabi alamiyor (modem/GPS menzili?)",
@@ -1026,12 +1085,7 @@ local function fly()
         return
       end
       -- cagirana degil, biraz yanina in
-      g.sx, g.sz = g.x, g.z
-      if g.kind == "call" then
-        local dx, dz = st.pos.x - g.x, st.pos.z - g.z
-        local d = math.sqrt(dx * dx + dz * dz)
-        if d > 1 then g.sx, g.sz = g.x + dx / d * cfg.callOffset, g.z + dz / d * cfg.callOffset end
-      end
+      M.aim(cfg, g, st.pos)
       g.cruise = math.max(cfg.travelAltMin, math.max(s.alt or g.y, g.y) + cfg.travelHeight)
       g.startAlt = s.alt or g.y
       st.goal = g
@@ -1039,7 +1093,7 @@ local function fly()
         st.armed, st.iz, st.landT, st.landStill = true, 0, 0, 0
       end
       st.mode = "travel"
-      msg = (a == "home") and "Eve donuluyor" or "Cagriliyor, yola cikildi"
+      msg = ({ home = "Eve donuluyor", call = "Cagriliyor, yola cikildi", follow = "Takip basladi (inmek icin IN)" })[a]
       saveState()
     elseif a == "log" then
       if logF then logStop() else logStart() end
@@ -1150,6 +1204,7 @@ local function fly()
     term.setCursorPos(1, 1); term.clear()
     local function line(t) print(t) end
     local modeName = ({ manuel = "manuel", auto = "otopilot", land = "inis", travel = "yolda" })[st.mode] or st.mode
+    if st.mode == "travel" and st.goal and st.goal.kind == "follow" then modeName = "takip" end
     line(cfg.name .. "  " .. (st.armed and "[AKTIF]" or "[KAPALI]") .. " mod:" .. modeName)
     line(string.format("Irtifa %.1f hedef %s  Vz %+.1f", s.alt or 0,
       st.altHold and string.format("%.1f", st.altHold) or "-", s.vz or 0))
@@ -1344,7 +1399,7 @@ local function fly()
         local tel = { t = "tel", name = cfg.name, armed = st.armed, mode = st.mode, alt = s.alt, vz = s.vz,
           vf = s.vf, vs = s.vs, pitch = s.pitch, roll = s.roll, hold = st.altHold, msg = msg,
           dist = (st.mode == "travel" and st.goalDist) or (s.nav and s.nav.dist), rpm = out.rpm,
-          pos = st.pos }
+          pos = st.pos, goal = st.mode == "travel" and st.goal and st.goal.kind or nil }
         for id, at in pairs(remoteIds) do
           if t - at < 5 then rednet.send(id, tel, PROTO) else remoteIds[id] = nil end
         end

@@ -98,19 +98,27 @@ wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/drone/instal
 "yanıma çağır" için GPS kulesi gerekir.
 
 - Ana ekranda **4 DRONE**. İlk açılışta drone aranır, listeden seçilir (seçim `/remote.cfg`'de
-  saklanır, eski `remote.lua` ile aynı dosya). Başka drone için alttaki **DRONE SEC**.
-- Ekranın üstünde: aktif/kapalı, mod, hedefe uzaklık, irtifa, hızlar, açılar, dronun **sana göre
-  yeri** (dokununca yol tarifi) ve drone'un son mesajı.
-- Hareket düğmeleri **basılı tutulur** (bırakınca durur): `<DON ILERI DON>`, `SOL GERI SAG`,
-  `YUK`/`ALC`, vinç. Tek dokunuşluk: kalkış/iniş, acil (1.5 sn'de 2 kez), çağır, eve, otopilot,
-  ev kaydet, uçuş kaydı.
-- Klavyeyle de aynı tuşlar (aşağıdaki tablo); `Backspace` ekrandan çıkar.
-- Drone komutu ekran açıkken gönderilir; drone ekranından çıkınca drone 1 sn içinde tuşları
-  bırakılmış sayar (yolculuk / irtifa tutma devam eder).
+  saklanır, eski `remote.lua` ile aynı dosya).
+- Panel sadedir:
+  - Üstte drone'un **sana uzaklığı** büyük yazılır ("64 BLOK UZAKTA / kuzeydoğu, 17 yukarıda");
+    dokununca yol tarifi açılır. Altında durum (YERDE / HAVADA, SANA GELIYOR, TAKIPTE, EVE GIDIYOR...).
+  - **CAGIR → KONUMUMA (C):** o anki konumuna (`callOffset` blok yanına) gelir ve iner.
+  - **CAGIR → PESIME (P):** peşine düşer: senin `followHeight` (8) blok üstünde, `followDist` (6)
+    blok yanında havada durur, yürüdükçe takip eder. **İN'e basana kadar inmez.** Telefon ekranı
+    kapalıyken de konumun saniyede bir gönderilir (uygulama açık kalmalı). Konumun 15 sn gelmezse
+    olduğu yerde havada bekler. Elle kumanda takibi bitirir.
+  - **EVE GONDER (H)**, **KALK / IN (T)**, **ACIL (K, 1.5 sn'de 2 kez)**.
+  - **... DIGER (M):** elle kumanda (basılı tutulan yön / yükseklik / vinç tuşları), otopilot,
+    dronun yerini ev yapma, uçuş kaydı, drone değiştirme. `Backspace` ana panele döner.
+- Klavye kısayolları düğmelerin üstünde yazar ve **sadece o an ekranda görünen düğmeler** için
+  çalışır (ana panelde W/A/S/D çalışmaz; DIGER panelinde çalışır).
+- Drone ekranından çıkınca drone 1 sn içinde tuşları bırakılmış sayar (yolculuk, takip ve irtifa
+  tutma devam eder).
 - Haritada drone turuncu **D** ile görünür (bağlantı yoksa son bilinen yeri gri). D'ye dokunmak
   onu hedef yapar, tekrar dokunmak drone ekranını açar; `HEDEF` listesinde de **DRONE** var.
-- Drone kurulumunda kumanda ID'leri girildiyse cep bilgisayarının ID'si (drone ekranında yazar)
+- Drone kurulumunda kumanda ID'leri girildiyse cep bilgisayarının ID'si (DIGER panelinde yazar)
   listede olmalı.
+- Takip için drone bilgisayarı da bu sürümle güncellenmeli (`install.lua drone`).
 
 Eski tek ekranlık klavye kumandası hâlâ var: `install.lua remote_basit` (`remote` / `remote ara`).
 
@@ -126,7 +134,8 @@ Eski tek ekranlık klavye kumandası hâlâ var: `install.lua remote_basit` (`re
 | G | Otopilot (navigation table hedefine uçar, varınca iner) |
 | Z / X | Vinç halatı indir / topla |
 | K, K | Acil durdurma (1.5 sn içinde iki kez): pervaneler durur, drone düşer |
-| C | (cep kumandası) Drone'u yanıma çağır |
+| C | (cep kumandası) Drone'u yanıma çağır (gelir ve iner) |
+| P | (cep kumandası) Peşime düş (İN'e kadar havada takip eder) |
 | H | Eve dön |
 | J | Dronun şu anki yerini ev olarak kaydet |
 | L | Uçuş kaydı aç/kapa |
@@ -244,6 +253,11 @@ drone ayar kdAtt varsayilan
 | `travelClimb` | 5 | Yolculukta tırmanma hızı (m/s) |
 | `travelYawRate` | 20 | Yolculukta en fazla dönüş hızı (derece/sn) |
 | `travelDescent` | 3 | Hedefin üstünde alçalma hızı (m/s) |
+| `followHeight` | 8 | Takipte (peşime) oyuncunun kaç blok üstünde dursun |
+| `followDist` | 6 | Takipte oyuncudan kaç blok yanda dursun |
+| `followArrive` | 3 | Takip noktasına bu kadar yaklaşınca durur |
+| `followFar` | 48 | Oyuncu bundan uzaktaysa seyir irtifasında yaklaşır |
+| `followTimeout` | 15 | Oyuncunun konumu bu kadar sn gelmezse havada bekler |
 
 ## Uçuş kaydı (ayar yapmak için)
 

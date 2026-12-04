@@ -6,8 +6,9 @@
 --                   secilen turtle'a / noktaya yol tarifi verir.
 --   MADENCI TAKIP : ekiplerin, turtle'larin ve uyarilarin durumu; "haritada goster" ile haritaya gecer.
 --   DEPO DURUMU   : storage_server.lua'dan doluluk bilgisi.
---   DRONE         : kargo dronu kumandasi (drone/drone.lua, "kargo_drone" protokolu). Dokunmatik
---                   tuslar (basili tut) ya da klavye: WASD QE Space/Shift, T K G Z X C H J L.
+--   DRONE         : kargo dronu kumandasi (drone/drone.lua, "kargo_drone" protokolu). Sade panel:
+--                   CAGIR (konumuma / pesime), EVE GONDER, KALK/IN, ACIL; "..." altinda elle
+--                   kumanda ve ayarlar. Kisayollar dugmelerde yazar, sadece gorunen dugmeler icin.
 --
 -- Her bolum tek basina calisir: madenci kontrolcusu (hivemind) olmasa da harita, depo ve drone
 -- kullanilir; kontrolcu bulunamazsa madenci takip "kontrolcu yok" der, uygulama beklemez.
@@ -423,7 +424,7 @@ end
 
 ---------------------------------------------------------------- uygulama durumu
 local App = {
-  screen = "home",     -- home | hive | map | target | nav | storage | drone | dronefind
+  screen = "home",     -- home | hive | map | target | nav | storage | drone | dronemore | dronefind
   tab = "ekip",        -- ekip | liste | uyari (madenci takip)
   stack = {},          -- madenci takip ayrinti sayfalari: {kind="team",name} {kind="turtle",id} {kind="alert",key}
   scroll = {},
@@ -459,6 +460,8 @@ local function back()
     App.screen = App.navRet or "map"
   elseif App.screen == "target" then
     App.screen = App.targetRet or "map"
+  elseif App.screen == "dronemore" then
+    App.screen = "drone"
   elseif App.screen == "map" then
     App.screen = App.mapRet or "home"
     App.mapRet = "home"
@@ -1278,24 +1281,35 @@ end
 --   {t="find"} -> drone {t="here", name}
 --   {t="cmd", fwd, side, up, yaw, winch}: drone 1 sn icinde yenisi gelmezse komutu sifirlar,
 --     bu yuzden drone ekranindayken surekli gonderilir (tus basili degilken sifir).
---   {t="act", a="arm|kill|auto|home|sethome|log|call", x, y, z}
---   drone, son 5 sn'de komut gonderen kumandalara 4 Hz {t="tel", ...} yollar.
+--   {t="act", a="arm|kill|auto|home|sethome|log|call|follow", x, y, z}
+--   {t="act", a="fpos", x, y, z}: takipteyken (pesime) saniyede bir oyuncunun konumu; ekran
+--     kapaliyken de gider. Drone takipte degilse yok sayar.
+--   drone, son 5 sn'de komut gonderen kumandalara 4 Hz {t="tel", goal="call|home|follow", ...} yollar.
+--
+-- Ekranlar: "drone" (sade: cagir, eve, kalk/in, acil) ve "dronemore" ("..." : elle kumanda, ayarlar).
+-- Klavye kisayollari sadece o an ekranda gorunen dugmeler icin calisir.
 local D = {
   cfg = {}, held = {}, touchKey = nil,
   tel = nil, telAt = 0, pos = nil, posAt = 0,
   note = nil, noteAt = 0, found = {}, findAt = 0,
   timer = nil, frame = 0, killAt = 0,
+  follow = nil,        -- pesime: { since, sentAt } (drone takipteyken konum gonderilir)
 }
 local D_AXES = {
   w = { "fwd", 1 }, s = { "fwd", -1 }, d = { "side", 1 }, a = { "side", -1 },
   e = { "yaw", 1 }, q = { "yaw", -1 }, space = { "up", 1 }, leftShift = { "up", -1 }, rightShift = { "up", -1 },
   z = { "winch", 1 }, x = { "winch", -1 },
 }
-local D_ACTS = { t = "arm", k = "kill", g = "auto", h = "home", j = "sethome", l = "log", c = "call" }
-local DKEY, DACT = {}, {}
+-- ekrana gore kisayollar (ekranda olmayan dugmenin kisayolu calismaz)
+local D_MAIN_ACTS = { c = "call", p = "follow", h = "home", t = "arm", k = "kill", m = "more" }
+local D_MORE_ACTS = { g = "auto", j = "sethome", l = "log", r = "pick" }
+local DKEY, DMAIN, DMORE = {}, {}, {}
 for n, v in pairs(D_AXES) do if keys[n] then DKEY[keys[n]] = v end end
-for n, v in pairs(D_ACTS) do if keys[n] then DACT[keys[n]] = v end end
-local D_MODES = { manuel = "MANUEL", auto = "OTOPILOT", land = "INIS", travel = "YOLDA" }
+for n, v in pairs(D_MAIN_ACTS) do if keys[n] then DMAIN[keys[n]] = v end end
+for n, v in pairs(D_MORE_ACTS) do if keys[n] then DMORE[keys[n]] = v end end
+local D_MODES = { manuel = "MANUEL", auto = "OTOPILOT", land = "INIYOR", travel = "YOLDA" }
+local D_GOALS = { call = "SANA GELIYOR", home = "EVE GIDIYOR", follow = "TAKIPTE" }
+local function droneScreen(sc) return sc == "drone" or sc == "dronemore" end
 local D_TICK = 0.15
 
 function D.load()
@@ -1338,12 +1352,22 @@ end
 
 function D.act(a)
   if not D.cfg.drone then return end
-  if a == "call" then
-    if not M.me or now() - M.meAt > 10 then D.say("GPS yok, cagrilamadi"); return end
-    D.send({ t = "act", a = "call", x = M.me.x + 0.5, y = M.me.y, z = M.me.z + 0.5 })
-    D.say(("Cagrildi: %d %d %d"):format(M.me.x, M.me.y, M.me.z))
+  if a == "more" then App.screen = "dronemore"; return end
+  if a == "pick" then App.screen = "dronefind"; D.find(); return end
+  if a == "call" or a == "follow" then
+    if not M.me or now() - M.meAt > 10 then D.say("GPS yok, konumun bilinmiyor"); return end
+    D.send({ t = "act", a = a, x = M.me.x + 0.5, y = M.me.y, z = M.me.z + 0.5 })
+    if a == "follow" then
+      D.follow = { since = now(), sentAt = now() }
+      D.say("Takip: inmesi icin IN")
+    else
+      D.follow = nil
+      D.say(("Konumuna geliyor: %d %d %d"):format(M.me.x, M.me.y, M.me.z))
+    end
     return
   end
+  if a == "home" or a == "arm" then D.follow = nil end
+  if a == "home" then D.say("Eve gonderildi") end
   if a == "kill" then
     if now() - D.killAt < 1.5 then D.say("ACIL DURDURMA gonderildi"); D.killAt = 0
     else D.killAt = now(); D.say("Acil durdurma: 1.5 sn icinde tekrar bas") end
@@ -1377,12 +1401,54 @@ function D.leave()
   end
 end
 
+-- Takip ediliyor mu (telefon tarafi; drone'dan gelen durumla dogrulanir)
+function D.following() return D.follow ~= nil end
+
+-- Her 0.5 sn (hangi ekranda olursa olsun): takipteyken konumu gonder
+function D.tick()
+  local f = D.follow
+  if not f then return end
+  local t = now()
+  -- drone takipten cikti mi (IN, elle kumanda, acil durdurma, baska telefon...)
+  if D.live() and t - f.since > 3 and (D.tel.mode ~= "travel" or D.tel.goal ~= "follow") then
+    D.follow = nil
+    D.say("Takip bitti")
+    return
+  end
+  if t - f.sentAt >= 1 and M.me and t - M.meAt < 5 then
+    f.sentAt = t
+    D.send({ t = "act", a = "fpos", x = M.me.x + 0.5, y = M.me.y, z = M.me.z + 0.5 })
+  end
+end
+
+-- Uzaklik kutusu: 2 satir + renk
+function D.distText()
+  if not D.pos then return "DRONE KONUMU YOK", "baglaninca gorunur", colors.lightGray end
+  local rt = route(M.me, D.pos)
+  if not rt then return "SENIN KONUMUN YOK", "GPS menzilinde ol", colors.lightGray end
+  local d = math.floor(math.sqrt(rt.dx * rt.dx + rt.dz * rt.dz + rt.dy * rt.dy) + 0.5)
+  local l1 = d <= 2 and "YANINDA" or (d .. " BLOK UZAKTA")
+  local parts = {}
+  if rt.dist > 1 then parts[#parts + 1] = SECTOR[sectorOf(rt.ang) + 1] end
+  if rt.dy ~= 0 then parts[#parts + 1] = math.abs(rt.dy) .. (rt.dy > 0 and " yukarida" or " asagida") end
+  local l2 = table.concat(parts, ", ")
+  if not D.live() and D.posAt > 0 then l2 = "son gorulme " .. dur(now() - D.posAt) .. " once" end
+  return l1, l2, D.live() and colors.white or colors.lightGray
+end
+
+-- Mesaj satiri: once bizim notumuz (yeniyse), sonra drone'un mesaji
+function D.message()
+  if D.note and now() - D.noteAt < 4 then return D.note, colors.yellow end
+  if D.live() and D.tel.msg and D.tel.msg ~= "" then return D.tel.msg, colors.white end
+  if not D.live() then return "Bu cihazin ID'si: " .. os.getComputerID(), colors.gray end
+end
+
 function D.startTimer() if not D.timer then D.timer = os.startTimer(D_TICK) end end
 
 -- Periyodik komut; ciz gerekirse true
 function D.onTimer()
   D.timer = nil
-  if App.screen ~= "drone" then return false end
+  if not droneScreen(App.screen) then return false end
   D.sendCmd()
   D.startTimer()
   D.frame = D.frame + 1
@@ -1405,15 +1471,22 @@ function D.onNet(sender, msg)
       D.posAt = now()
     end
     if msg.name and msg.name ~= D.cfg.name then D.cfg.name = msg.name; D.save() end
-    return App.screen == "drone"
+    if D.follow == nil and msg.mode == "travel" and msg.goal == "follow" then
+      D.follow = { since = now(), sentAt = 0 }   -- telefon yeniden acildi, takip suruyor
+    end
+    return droneScreen(App.screen)
   end
   return false
 end
 
--- Klavye (drone ekraninda); islendiyse true
+-- Klavye (drone ekranlarinda); islendiyse true. Sadece ekrandaki dugmelerin kisayollari.
 function D.onKey(k, rep)
-  if DKEY[k] then if not rep then D.press(k) end; return true end
-  if DACT[k] then if not rep then D.act(DACT[k]) end; return true end
+  if App.screen == "dronemore" then
+    if DKEY[k] then if not rep then D.press(k) end; return true end
+    if DMORE[k] then if not rep then D.act(DMORE[k]) end; return true end
+  elseif App.screen == "drone" then
+    if DMAIN[k] then if not rep then D.act(DMAIN[k]) end; return true end
+  end
   return false
 end
 
@@ -1506,6 +1579,18 @@ local function pageDroneFind()
   end
 end
 
+-- Buyuk dugme: w x h kutu, ortada etiket, altta (varsa) kisayol
+local function bigBtn(x, y, w, h, label, hint, bg, fg, fn)
+  local function center(s) local p = math.max(0, math.floor((w - #s) / 2)); return padr(string.rep(" ", p) .. s, w) end
+  local ly = y + math.floor((h - 1) / 2)
+  if hint and h >= 3 then ly = y + math.floor((h - 2) / 2) end
+  for r = y, y + h - 1 do
+    local s = (r == ly and label) or (hint and r == ly + 1 and hint) or ""
+    text(x, r, center(s), (r == ly) and (fg or colors.black) or colors.gray, bg)
+  end
+  buttons[#buttons + 1] = { x1 = x, x2 = x + w - 1, y = y, y2 = y + h - 1, fn = fn }
+end
+
 -- Basili tutulan tus (2 satir): ustte etiket, altta klavye tusu
 local function holdBtn(x, y, w, label, keyName, hint)
   local k = keys[keyName]
@@ -1517,82 +1602,90 @@ local function holdBtn(x, y, w, label, keyName, hint)
   if k then buttons[#buttons + 1] = { x1 = x, x2 = x + w - 1, y = y, y2 = y + 1, hold = k } end
 end
 
-local function tapBtn(x, y, w, label, bg, fn)
-  local p = math.max(0, math.floor((w - #label) / 2))
-  text(x, y, padr(string.rep(" ", p) .. label, w), colors.black, bg)
-  buttons[#buttons + 1] = { x1 = x, x2 = x + w - 1, y = y, fn = fn }
+local function titleBar(y, s)
+  fillLine(y, colors.gray)
+  text(1, y, " " .. s, colors.yellow, colors.gray)
+end
+
+-- Ust kisim: durum satiri (y=2)
+local function droneStatus(y)
+  local tel = D.tel
+  if not D.live() then
+    text(1, y, fit(tel and (" Baglanti koptu (" .. dur(now() - D.telAt) .. ")") or " Drone'a baglaniliyor...", W),
+      tel and colors.red or colors.yellow)
+    return
+  end
+  local x = 1
+  local st = tel.armed and " HAVADA " or " YERDE "
+  text(x, y, st, colors.black, tel.armed and colors.lime or colors.lightGray); x = x + #st + 1
+  local md = D_MODES[tel.mode] or tostring(tel.mode or "?")
+  if tel.mode == "travel" then md = D_GOALS[tel.goal or ""] or md end
+  if tel.mode ~= "manuel" or tel.armed then text(x, y, fit(md, W - x + 1), colors.white) end
 end
 
 local function drawDrone()
   local live = D.live()
-  drawHeader("DRONE " .. tostring(D.cfg.name or "") .. " #" .. tostring(D.cfg.drone),
-    live and "BAGLI" or "YOK", live and colors.lime or colors.red)
+  drawHeader("DRONE " .. tostring(D.cfg.name or "#" .. tostring(D.cfg.drone)), live and "BAGLI" or "YOK",
+    live and colors.lime or colors.red)
+  droneStatus(2)
+  -- uzaklik (buyuk, belirgin)
+  local l1, l2, col = D.distText()
+  fillLine(3, col); fillLine(4, col)
+  text(math.max(1, math.floor((W - #l1) / 2) + 1), 3, fit(l1, W), colors.black, col)
+  text(math.max(1, math.floor((W - #l2) / 2) + 1), 4, fit(l2, W), colors.black, col)
+  if D.pos and M.me then buttons[#buttons + 1] = { x1 = 1, x2 = W, y = 3, y2 = 4, fn = function() openNav({ kind = "drone" }) end } end
+  local m, mc = D.message()
+  if m then text(1, 5, "> " .. fit(m, W - 2), mc) end
+
+  titleBar(7, "CAGIR")
+  bigBtn(1, 8, 13, 3, "KONUMUMA", "(C)", colors.cyan, nil, function() D.act("call") end)
+  local fol = D.following()
+  bigBtn(15, 8, 12, 3, fol and "TAKIPTE" or "PESIME", "(P)", fol and colors.yellow or colors.cyan, nil,
+    function() D.act("follow") end)
+  bigBtn(1, 12, W, 3, "EVE GONDER", "(H)", colors.orange, nil, function() D.act("home") end)
+  local armed = live and D.tel.armed
+  bigBtn(1, 16, 13, 2, armed and "IN (T)" or "KALK (T)", nil, colors.lime, nil, function() D.act("arm") end)
+  bigBtn(15, 16, 12, 2, "ACIL 2x (K)", nil, colors.red, nil, function() D.act("kill") end)
+  fillLine(H - 1, colors.black)
+  bigBtn(1, H - 1, W, 2, "...  DIGER (M)", nil, colors.lightGray, nil, function() App.screen = "dronemore" end)
+end
+
+-- "..." paneli: elle kumanda ve ayarlar
+local function drawDroneMore()
+  local live = D.live()
+  drawHeader("DRONE: DIGER", live and "BAGLI" or "YOK", live and colors.lime or colors.red)
   local tel = D.tel
   if live then
-    local x = 1
-    local st = tel.armed and " AKTIF " or " KAPALI "
-    text(x, 2, st, colors.black, tel.armed and colors.lime or colors.lightGray); x = x + #st + 1
-    local md = D_MODES[tel.mode] or tostring(tel.mode or "?")
-    text(x, 2, md, colors.white); x = x + #md + 2
-    if tel.dist then text(x, 2, fit(string.format("hedef %.0fm", tel.dist), W - x + 1), colors.lightGray) end
-    text(1, 3, fit(string.format(" Irtifa %.1f  Vz %+.1f", tel.alt or 0, tel.vz or 0), W), colors.white)
-    text(1, 4, fit(string.format(" Ileri %s  Yan %s",
-      tel.vf and string.format("%+.1f", tel.vf) or "-", tel.vs and string.format("%+.1f", tel.vs) or "-"), W), colors.lightGray)
-    text(1, 5, fit(string.format(" Burun %+.0f  Yatis %+.0f", tel.pitch or 0, tel.roll or 0), W), colors.lightGray)
+    text(1, 2, fit(string.format(" Irtifa %.0f  Vz %+.1f  Ileri %s", tel.alt or 0, tel.vz or 0,
+      tel.vf and string.format("%+.0f", tel.vf) or "-"), W), colors.lightGray)
   else
-    text(1, 2, fit(tel and (" Baglanti koptu (" .. dur(now() - D.telAt) .. ")") or " Drone'a baglaniliyor...", W),
-      tel and colors.red or colors.yellow)
-    text(1, 3, fit(" Bu cihazin ID'si: " .. os.getComputerID(), W), colors.lightGray)
-    text(1, 4, fit(" Drone'da 'drone' acik mi?", W), colors.gray)
-    if not Net.modem then text(1, 5, " MODEM YOK!", colors.red) end
+    droneStatus(2)
   end
-  -- drone nerede (sana gore)
-  local rt = route(M.me, D.pos)
-  if rt then
-    local s = "D: " .. routeShort(rt)
-    if not live and D.posAt > 0 then s = s .. " (" .. dur(now() - D.posAt) .. " once)" end
-    text(1, 6, " " .. fit(s, W - 1), colors.cyan)
-    buttons[#buttons + 1] = { x1 = 1, x2 = W, y = 6, fn = function() openNav({ kind = "drone" }) end }
-  elseif D.pos then
-    text(1, 6, " " .. fit("D: " .. key(D.pos) .. (M.me and "" or " (GPS yok)"), W - 1), colors.cyan)
+  local m, mc = D.message()
+  if m then text(1, 3, "> " .. fit(m, W - 2), mc) end
+  titleBar(4, "ELLE KUMANDA (basili tut)")
+  holdBtn(1, 5, 6, "<DON", "q", "Q")
+  holdBtn(8, 5, 6, "ILERI", "w", "W")
+  holdBtn(15, 5, 6, "DON>", "e", "E")
+  holdBtn(22, 5, 5, "YUK", "space", "Spc")
+  holdBtn(1, 8, 6, "SOL", "a", "A")
+  holdBtn(8, 8, 6, "GERI", "s", "S")
+  holdBtn(15, 8, 6, "SAG", "d", "D")
+  holdBtn(22, 8, 5, "ALC", "leftShift", "Shf")
+  holdBtn(1, 11, 12, "VINC IN", "z", "Z")
+  holdBtn(14, 11, 13, "VINC TOPLA", "x", "X")
+  titleBar(14, "AYARLAR")
+  local function row(y, label, bg, fn)
+    text(1, y, padr(" " .. label, W), colors.black, bg)
+    buttons[#buttons + 1] = { x1 = 1, x2 = W, y = y, fn = fn }
   end
-  -- mesaj: once bizim notumuz (yeniyse), sonra drone'un mesaji
-  local m, mc = nil, colors.yellow
-  if D.note and now() - D.noteAt < 4 then m = D.note
-  elseif live and tel.msg and tel.msg ~= "" then m, mc = tel.msg, colors.white end
-  if m then text(1, 7, "> " .. fit(m, W - 2), mc) end
-
-  -- hareket tuslari (basili tut)
-  holdBtn(1, 9, 6, "<DON", "q", "Q")
-  holdBtn(8, 9, 6, "ILERI", "w", "W")
-  holdBtn(15, 9, 6, "DON>", "e", "E")
-  holdBtn(22, 9, 5, "YUK", "space", "Spc")
-  holdBtn(1, 12, 6, "SOL", "a", "A")
-  holdBtn(8, 12, 6, "GERI", "s", "S")
-  holdBtn(15, 12, 6, "SAG", "d", "D")
-  holdBtn(22, 12, 5, "ALC", "leftShift", "Shf")
-  -- vinc (basili tut) ve tek dokunusluk komutlar
-  local function holdLine(x, y, w, label, keyName)
-    local k = keys[keyName]
-    local on = k and D.held[k]
-    text(x, y, padr(" " .. label, w), colors.black, on and colors.yellow or colors.lightGray)
-    if k then buttons[#buttons + 1] = { x1 = x, x2 = x + w - 1, y = y, hold = k } end
-  end
-  holdLine(1, 15, 12, "Z VINC IN", "z")
-  holdLine(14, 15, 13, "X VINC TOPLA", "x")
-  local armed = live and tel.armed
-  tapBtn(1, 17, 12, armed and "T INIS" or "T KALKIS", colors.lime, function() D.act("arm") end)
-  tapBtn(14, 17, 13, "K ACIL (2x)", colors.red, function() D.act("kill") end)
-  tapBtn(1, 18, 8, "C CAGIR", colors.cyan, function() D.act("call") end)
-  tapBtn(10, 18, 7, "H EVE", colors.cyan, function() D.act("home") end)
-  tapBtn(18, 18, 9, "G OTO", (live and tel.mode == "auto") and colors.yellow or colors.lightBlue, function() D.act("auto") end)
-  tapBtn(1, 19, 12, "J EV KAYDET", colors.lightGray, function() D.act("sethome") end)
-  tapBtn(14, 19, 13, "L UCUS KAYDI", colors.lightGray, function() D.act("log") end)
-  fillLine(H, colors.gray)
-  local x = btn(1, H, " HARITA ", colors.lightGray, colors.black, function()
-    if D.pos then openMap({ kind = "drone" }, true) else openMap() end
-  end) + 1
-  btn(x, H, " DRONE SEC ", colors.lightGray, colors.black, function() App.screen = "dronefind"; D.find() end)
+  local auto = live and tel.mode == "auto"
+  row(15, "G  OTOPILOT " .. (auto and "(ACIK)" or "(nav table)"), auto and colors.yellow or colors.lightBlue,
+    function() D.act("auto") end)
+  row(16, "J  DRONUN YERI = EV", colors.lightGray, function() D.act("sethome") end)
+  row(17, "L  UCUS KAYDI AC/KAPA", colors.lightGray, function() D.act("log") end)
+  row(18, "R  DRONE DEGISTIR", colors.lightGray, function() App.screen = "dronefind"; D.find() end)
+  text(1, H, fit(" Bu cihazin ID'si: " .. os.getComputerID(), W), colors.gray)
 end
 
 local function drawHome()
@@ -1628,7 +1721,8 @@ local function drawHome()
   if D.cfg.drone then
     dsub = tostring(D.cfg.name or "drone") .. " #" .. D.cfg.drone
     local rt = route(M.me, D.pos)
-    if rt then dsub = dsub .. " " .. rt.dist .. " blok " .. SECTOR_S[sectorOf(rt.ang) + 1] end
+    if D.follow then dsub, dcol = "TAKIPTE" .. (rt and (" " .. rt.dist .. " blok") or ""), colors.black
+    elseif rt then dsub = dsub .. " " .. rt.dist .. " blok " .. SECTOR_S[sectorOf(rt.ang) + 1] end
   end
   big("4 DRONE", dsub, colors.orange, D.open, dcol)
   big("Q CIKIS", "", colors.lightGray, function() App.running = false end)
@@ -1656,6 +1750,7 @@ local function draw()
   term.clear()
   rows = {}
   if App.screen == "drone" then drawDrone(); return end
+  if App.screen == "dronemore" then drawDroneMore(); return end
   if App.screen == "dronefind" then
     drawHeader("DRONE SEC", "", colors.gray)
     pageDroneFind()
@@ -1788,6 +1883,7 @@ end
 local function tick()
   local t = now()
   if not Net.modem then return end
+  D.tick()
   if not connected() then
     if Net.ctl and t - Net.lastReply > 2 * LOST_AFTER then Net.ctl = nil end
     -- kontrolcu uzun suredir yoksa (madenci sistemi kurulmamis olabilir) seyrek ara
@@ -1845,7 +1941,7 @@ local function onKey(k)
 end
 
 local function onChar(c)
-  if App.screen == "drone" then return end
+  if droneScreen(App.screen) then return end
   if App.screen == "home" then
     if c == "1" then openMap()
     elseif c == "2" then App.screen, App.stack = "hive", {}
@@ -1932,10 +2028,10 @@ local function handle(ev)
     if App.screen == "map" then M.dy = M.dy - ev[2]
     else scrollBy(ev[2]) end
   elseif e == "key" then
-    if App.screen == "drone" and D.onKey(ev[2], ev[3]) then return true end
+    if droneScreen(App.screen) and D.onKey(ev[2], ev[3]) then return true end
     onKey(ev[2])
   elseif e == "key_up" then
-    if App.screen ~= "drone" or not D.held[ev[2]] then return false end
+    if not D.held[ev[2]] then return false end
     D.release(ev[2])
   elseif e == "peripheral" or e == "peripheral_detach" then
     Net.modem = openModems()
@@ -1965,8 +2061,9 @@ local function mainLoop()
     else
       redraw = handle(ev)
     end
-    if prev == "drone" and App.screen ~= "drone" then D.leave() end
-    if App.screen == "drone" then D.startTimer() end
+    if droneScreen(prev) and not droneScreen(App.screen) then D.leave() end
+    if prev == "dronemore" and App.screen ~= "dronemore" then D.releaseAll() end
+    if droneScreen(App.screen) then D.startTimer() end
     if redraw ~= false then draw() end
   end
   D.leave()
@@ -1975,7 +2072,7 @@ end
 -- GPS ayri gorevde (gps.locate beklerken diger olaylari yutmasin). Yurudukce yonunu de hesaplar.
 local function gpsLoop()
   while true do
-    local fast = onMapScreen() or App.screen == "drone"
+    local fast = onMapScreen() or droneScreen(App.screen) or D.follow ~= nil
     local x, y, z = gps.locate(fast and 0.5 or 1)
     if x then
       local p = { x = math.floor(x), y = math.floor(y), z = math.floor(z) }
