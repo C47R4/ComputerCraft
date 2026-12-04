@@ -196,6 +196,11 @@ navigation table'dan ya da uçarken gittiği rotadan bulunur.
   (`hoverRPM`) uçarken öğrenir ve kaydeder; ağır kargo takınca kendini ayarlar.
   - Kalkışta pervaneler yavaşça hızlanır; drone yerden kesildiği anki hız asılı kalma hızı
     kabul edilir, böylece fırlamaz.
+  - **Yamaçta kalkış:** drone yerdeyken zemine karşı düzelmeye çalışmaz (eskiden alçak taraftaki
+    pervaneler hızlanıp drone'u yukarı kenarının üstünde döndürüyor, yerden kesilince karşı tarafa
+    savurup ters çeviriyordu). Yerdeyken hedef, kalkış anındaki eğimdir; yerden kesilince gövde
+    `liftLevelTime` (2 sn) içinde yavaşça düzleşir. Bu yüzden yamaçta kalkarken drone biraz
+    yokuş aşağı kayabilir. Yerdeyken kalkış eğiminden `tipAbort` (45°) fazla devrilirse motorlar kesilir.
   - Alçalırken pervaneler hiç durmaz, yavaşlayıp drone'u süzülerek indirir.
 - **Gövde hep düz kalır** (`levelBody = true`): drone hiçbir zaman gövdesini yatırarak hareket etmez,
   sadece kanatlar (swivel'lar) eğilir. Böylece içine konan kargo yerinden oynamaz.
@@ -227,6 +232,8 @@ drone ayar kdAtt varsayilan
 
 | Ayar | Varsayılan | Açıklama |
 |---|---|---|
+| `liftLevelTime` | 2 | Yamaçta kalkışta gövdenin yerden kesildikten sonra düzleşme süresi (sn) |
+| `tipAbort` | 45 | Yerdeyken kalkış eğiminden bu kadar (derece) devrilirse motorlar kesilir |
 | `levelBody` | true | Gövde hep düz. `false` yaparsanız eğilemeyen yönde gövdeyi yatırarak gider |
 | `kpAtt`, `kdAtt`, `kiAtt` | 0.5, 2, 0.2 | Denge. Sallanıyorsa `kpAtt` düşürün / `kdAtt` artırın; yavaş toparlıyorsa `kpAtt` artırın |
 | `accel` | 3 | Yatay hızlanma sınırı (m/s²). Kargo için düşük tutun |
@@ -273,6 +280,10 @@ Dosya tek oyunculu dünyada şurada:
 
 ## Sorun giderme
 
+- **Engebeli/eğik yerde kalkarken ters dönüyor:** bu sürümde düzeltildi (yukarıdaki "Yamaçta kalkış").
+  Hâlâ oluyorsa kargo bir kenara çok ağırdır: `drone ayar trimP 0` / `trimR 0` ile öğrenilmiş
+  dengeyi sıfırlayın, kargoyu ortalayın veya önce düz bir yerde bir kez kalkıp asılı bekletin
+  (denge öğrenilir). "Kalkış iptal: devriliyordu" yazarsa motorlar kesilmiştir.
 - **Kalkışta bir köşe çöküyor / takla atıyor:** o köşenin pervanesi havayı yukarı itiyordur.
   `drone setup`'ı tekrar çalıştırıp doğru cevaplayın veya propeller bearing'in thrust yönünü (scroll ayarı) çevirin.
 - **Pervaneler eğilmiyor:** swivel bearing'in kilit (locking) ayarını kontrol edin.

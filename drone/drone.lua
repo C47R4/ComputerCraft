@@ -45,6 +45,8 @@ local DEFAULTS = {
   minLift = 0.6,    -- havadayken toplam itki hover'in bu oranindan asla dusmez (motor kapanmaz)
   propFloor = 0.35, -- tek pervane hover'in bu oranindan asagi inmez
   liftRate = 40,    -- kalkista pervanelerin hizlanma hizi (RPM/sn, hover 100 icin)
+  liftLevelTime = 2, -- yamacta kalkis: yerden kesildikten sonra govde bu surede (sn) duzlesir
+  tipAbort = 45,    -- yerdeyken govde kalkis anindaki egiminden bu kadar (derece) saparsa motorlar kesilir
   kpAtt = 0.5, kdAtt = 2, kiAtt = 0.2, -- denge kazanci (hover 100 RPM icin, RPM / derece)
   iAttMax = 60,     -- dengesiz yuk (kargo bir kenarda) icin kalici duzeltme siniri (RPM)
   trimP = 0, trimR = 0, -- agirlik dengesizligi icin ogrenilen on/arka, sag/sol RPM farki (hover 100 icin)
@@ -156,7 +158,7 @@ function M.control(cfg, st, s, cmd, dt, L)
     for _, c in ipairs(L) do out.rpm[c.key] = 0; out.tilt[c.key] = 0 end
     st.iz, st.altHold, st.prevPitch, st.vfSp, st.vsSp, st.ip, st.ir = 0, nil, nil, 0, 0, nil, nil
     st.vzSp, st.coll, st.spinUp, st.groundAlt, st.takeoff = 0, 0, true, nil, true
-    st.landFastTo = nil
+    st.landFastTo, st.att0, st.liftT, st.levelB = nil, nil, nil, 1
     st.tilt, st.tc, st.auth, st.leanF, st.accF, st.prevVf = {}, nil, 1, nil, 0, nil
     return out
   end
@@ -209,6 +211,25 @@ function M.control(cfg, st, s, cmd, dt, L)
   st.groundAlt = st.groundAlt or s.alt
   if st.takeoff ~= false and s.alt > st.groundAlt + 0.5 then st.takeoff = false end
   local onGround = st.takeoff ~= false
+  -- Yamacta kalkis: yerdeyken govdeyi duzeltmeye calismak (alcak taraftaki pervaneler hizli)
+  -- drone'u yukari kenarinin ustunde dondurur, denge integrali de birikir; yerden kesilince
+  -- karsi tarafa savrulup ters donuyordu. Yerdeyken hedef = kalkis anindaki egim (pervaneler
+  -- esit iter); yerden kesilince govde liftLevelTime icinde yavasca duzlesir.
+  if onGround and not st.att0 then
+    st.att0 = { p = clamp(s.pitch, -35, 35), r = clamp(s.roll, -35, 35) }
+  end
+  local lb = 1
+  if st.att0 then
+    st.liftT = onGround and 0 or (st.liftT or 0) + dt
+    lb = clamp(st.liftT / math.max(cfg.liftLevelTime, 0.1), 0, 1)
+    -- yerdeyken devriliyorsa (bir kenari kalkip donuyor) motorlari hemen kes: drone yere geri
+    -- oturur. Yavasca durdurmak, havadaki kenarin ustune devrilmesine yol aciyordu.
+    if onGround and (math.abs(s.pitch - st.att0.p) > cfg.tipAbort or math.abs(s.roll - st.att0.r) > cfg.tipAbort) then
+      st.armed, st.mode, st.tipAbort = false, "manuel", true
+      return M.control(cfg, st, s, cmd, dt, L)
+    end
+  end
+  st.levelB = st.att0 and 0 or 1 -- 1: kalkis bitti, govde duz (trim ogrenimi icin)
   local ki = cfg.kiVz * (onGround and 4 or 1)
   if st.spinUp == false and not (hoverEst + pTerm >= cfg.maxRPM and ez > 0) then
     st.iz = clamp(st.iz + ki * sc * ez * dt, izLo, izHi)
@@ -278,6 +299,13 @@ function M.control(cfg, st, s, cmd, dt, L)
   local fwdTilt, sideTilt, pitchSp, rollSp = 0, 0, 0, 0
   if L.tiltF then fwdTilt = aF elseif not level then pitchSp = clamp(-aF * cfg.attPerTilt, -cfg.maxAtt, cfg.maxAtt) end
   if L.tiltS then sideTilt = aS elseif not level then rollSp = clamp(aS * cfg.attPerTilt, -cfg.maxAtt, cfg.maxAtt) end
+  if lb < 1 then
+    pitchSp = pitchSp * lb + st.att0.p * (1 - lb)
+    rollSp = rollSp * lb + st.att0.r * (1 - lb)
+  elseif st.att0 and ((math.abs(s.pitch - pitchSp) < 5 and math.abs(s.roll - rollSp) < 5)
+      or st.liftT > cfg.liftLevelTime + 4) then -- (kargo kenardaysa integral olmadan tam duzelmez)
+    st.att0 = nil -- duzlesti; yeniden kalkisa kadar normal denge
+  end
   -- govde egilmeye baslarsa once duzelt: kanat egimini azalt
   -- Kanat egimi gövdeyi devirmeye calisir. Govde levelTol'u gecerse kanat egimi kisilir.
   -- Eskiden bu aninda yapiliyordu: egim kisilir -> govde duzelir -> egim geri gelir -> govde
@@ -312,11 +340,13 @@ function M.control(cfg, st, s, cmd, dt, L)
   local iLim = cfg.iAttMax * sc
   -- agirlik dengesizligi: integral her kalkista sifirdan degil, ogrenilmis degerden baslar
   if st.ip == nil then st.ip, st.ir = (cfg.trimP or 0) * sc, (cfg.trimR or 0) * sc end
+  -- Yerdeyken de hedef kalkis anindaki egim oldugu icin yamac egimi integralde birikmez;
+  -- kargo kenardaysa hafif taraf kalkmaya baslayinca integral bunu yerden kesilmeden karsilar.
   st.ip = clamp((st.ip or 0) + cfg.kiAtt * sc * (pitchSp - s.pitch) * dt, -iLim, iLim)
   st.ir = clamp((st.ir or 0) + cfg.kiAtt * sc * (s.roll - rollSp) * dt, -iLim, iLim)
   -- kanat egimi govdeyi ne kadar deviriyor? ucarken ogrenilir, egimle birlikte onceden karsilanir
   local fT, sT = st.tilt and st.tilt.__f or 0, st.tilt and st.tilt.__s or 0
-  if cfg.kffRate > 0 then
+  if cfg.kffRate > 0 and st.att0 == nil then
     cfg.ffF = clamp((cfg.ffF or 0) + cfg.kffRate * (pitchSp - s.pitch) * fT / cfg.maxTilt * dt, -cfg.ffMax, cfg.ffMax)
     cfg.ffS = clamp((cfg.ffS or 0) + cfg.kffRate * (s.roll - rollSp) * sT / cfg.maxTilt * dt, -cfg.ffMax, cfg.ffMax)
   end
@@ -1336,6 +1366,11 @@ local function fly()
 
         out = M.control(cfg, st, s, cmd, dt, L)
         primed = true
+        if st.tipAbort then
+          st.tipAbort = nil
+          msg = "Kalkis iptal: devriliyordu, motorlar kesildi (kargo dengesiz / zemin?)"
+          saveState()
+        end
 
         -- inis algilama
         if st.armed and st.mode == "land" then
@@ -1361,7 +1396,7 @@ local function fly()
         end
         -- agirlik dengesizligi (trim) ogrenme: havada, manevra yokken integralin tuttugu
         -- on/arka - sag/sol farki yavasca kaydedilir; sonraki kalkis bundan baslar
-        if st.armed and st.mode ~= "land" and st.takeoff == false and st.ip
+        if st.armed and st.mode ~= "land" and st.takeoff == false and st.ip and (st.levelB or 1) >= 1
             and math.abs(st.vfSp or 0) < 0.5 and math.abs(st.vsSp or 0) < 0.5 and math.abs(cmd.yaw) == 0 then
           trimT = trimT + dt
           if trimT > 1 then
