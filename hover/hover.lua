@@ -34,6 +34,7 @@ local DEFAULTS = {
   -- kaldirma
   liftRPM = 160,   -- surus sirasinda fanlarin temel hizi (R / F ile degisir, kaydedilir)
   liftStep = 16, liftMin = 32,
+  liftIdle = 0,    -- ust/alt ayri kanalsa: o an GOGE bakan fanlarin hizi (yere bakanlar calisir)
   spinUp = 2,      -- calistirinca (T) fanlar bu surede (sn) hizlanir
   kVz = 25,        -- dikey hiz sonumu (RPM / (m/s)); altitude sensor varsa ziplamayi keser
   kpAtt = 3, kdAtt = 1.2, attMax = 80, -- kaldirma fanlariyla denge (RPM/derece, RPM/(derece/sn))
@@ -181,7 +182,14 @@ function M.control(cfg, st, s, cmd, dt, chans)
   for i, c in ipairs(chans) do
     local v = 0
     if c.role == "lift" then
-      v = clamp(base - ap * (c.y or 0) + ar * (c.x or 0), 0, maxR)
+      -- layer: "alt" / "ust" ayri kanal; o an yere bakan taraf calisir, goge bakan bosta.
+      -- (layer yoksa kanal ust ve alt fani birlikte surer)
+      local ground = (c.layer == "alt" and up > 0) or (c.layer == "ust" and up < 0)
+      if c.layer and not ground then
+        v = math.min(cfg.liftIdle, maxR)
+      else
+        v = clamp(base - ap * (c.y or 0) + ar * (c.x or 0), 0, maxR)
+      end
     elseif c.role == "drive" then
       -- sol pervane fazla iterse arac (govdeye gore) saga doner
       v = clamp(driveBase - yawBody * (c.x or 0), -maxR, maxR)
@@ -358,6 +366,11 @@ local function setup()
       repeat p = LIFT_POS[tonumber(ask("Konum", nil, spin)) or 0] until p
       setRPM(m, 0)
       c = { name = m, role = "lift", x = p[2], y = p[3], label = p[1] }
+      print("Bu kanal hangi fani donduruyor? (arac DUZ dururken)")
+      print("  alt = sadece alttaki, ust = sadece ustteki, ikisi = ikisi birden")
+      local layer = askChoice("Fan", { "alt", "ust", "ikisi" }, "ikisi", spin)
+      setRPM(m, 0)
+      if layer ~= "ikisi" then c.layer = layer; c.label = p[1] .. " " .. layer end
       print("Nozzle'lardan hava DISARI mi cikiyor? (partikuller")
       print("nozzle'dan uzaklasiyor; iceri cekiyorsa 'h')")
       c.dir = askYes("Disari", true, spin) and 1 or -1
@@ -410,6 +423,10 @@ local function setup()
   cfg.name = ask("Arac adi", cfg.name or ("hover" .. os.getComputerID()))
 
   local n = { lift = 0, drive = 0, air = 0, yaw = 0 }
+  local layers = {}
+  for _, c in ipairs(cfg.chans) do if c.role == "lift" then layers[c.layer or "ikisi"] = true end end
+  if layers.alt and not (layers.ust or layers.ikisi) then print("Not: sadece alt fanlar var; sirt ustu kalkamaz.") end
+  if layers.ust and not (layers.alt or layers.ikisi) then print("UYARI: sadece ust fanlar var; duzken kalkamaz.") end
   local sides = {}
   for _, c in ipairs(cfg.chans) do
     n[c.role] = n[c.role] + 1

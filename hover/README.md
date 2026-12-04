@@ -31,7 +31,9 @@ K = kaldırma köşesi   T = takla pervanesi   İ = itiş pervanesi
   de ucunda nozzle var. Hangisi yere bakıyorsa o taşır; araç ters dönünce diğeri devreye girer.
   Aradaki blok bir **gearbox** olsun ve mili yandan gearbox'a verin: gearbox düz karşı tarafları
   ters çevirdiği için iki fan da dışarı üfler. (Fanları aynı mile doğrudan bağlarsanız biri üfler, biri çeker.)
-  Köşedeki iki fan aynı kanala (aynı RSC'ye) bağlıdır.
+  Köşedeki iki fan aynı kanala (aynı RSC'ye) bağlı olabilir ya da üst ve alt fanın **ayrı RSC'si**
+  olabilir (8 kaldırma kanalı). Ayrıysa program sadece o an **yere bakan** fanları çalıştırır, göğe
+  bakanlar durur (`liftIdle`, varsayılan 0): stres yarıya iner. Araç ters dönünce taraflar yer değiştirir.
 - **İtiş (İ):** arkada, sol ve sağda yatay (eksen ileri bakan) iki pervane. Hız farkı aracı döndürür.
 - **Takla (T):** sol ve sağ kenarda, dışarı uzanan kolların ucunda, ekseni dik (yukarı bakan) iki
   küçük pervane. Biri yukarı, diğeri aşağı iterek aracı yuvarlar; zıplarken ikisi de yukarı iter.
@@ -155,7 +157,7 @@ bu milden beslenen bir **Rotation Speed Controller (RSC)**'dir:
    - Bütün RSC'leri 0'a çeker.
    - Aracın monte edildiği andaki **ön** yönünü sorar (F3'te `Facing`).
    - Her RSC'yi cevap verene kadar 3 sn döndürür, 1.5 sn durdurur ve ne olduğunu sorar:
-     - `1` kaldırma fanı → hangi köşe; nozzle'lardan hava **dışarı** çıkıyor mu?
+     - `1` kaldırma fanı → hangi köşe → bu kanal **alt**, **üst** ya da **ikisi** birden mi → nozzle'lardan hava **dışarı** çıkıyor mu?
      - `2` itiş pervanesi → sol / sağ; aracı **ileri** itiyor mu?
      - `3` takla iticisi → çift mi (iki itici aynı milde)? tek ise sol / sağ; o tarafı **yukarı** itiyor mu?
      - `4` dönüş iticisi → ön / arka uç; o ucu **sağa** itiyor mu?
