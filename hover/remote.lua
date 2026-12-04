@@ -58,8 +58,12 @@ local function send()
   rednet.send(cfg.id, cmd, PROTO)
 end
 
+-- ekran silinmeden satir satir yazilir (titremesin)
+local drawn = 0
 local function draw()
-  term.clear(); term.setCursorPos(1, 1)
+  local W, H = term.getSize()
+  local lines = {}
+  local function print(t) lines[#lines + 1] = t end
   print((cfg.name or "hover") .. " #" .. cfg.id)
   if not tel or os.clock() - telAt > 2 then
     print("Baglanti yok...")
@@ -76,10 +80,17 @@ local function draw()
   print("Shift turbo  T calistir")
   print("R/F kaldirma +/-")
   print("K K acil")
+  for i = 1, math.max(#lines, drawn) do
+    if i > H then break end
+    term.setCursorPos(1, i); term.clearLine()
+    if lines[i] then term.write(lines[i]:sub(1, W)) end
+  end
+  drawn = #lines
 end
 
 local tick = os.startTimer(0.1)
 local frame = 0
+term.clear()
 draw()
 while true do
   local e, a, b, c = os.pullEvent()

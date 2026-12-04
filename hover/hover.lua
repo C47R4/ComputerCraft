@@ -561,8 +561,12 @@ local function drive()
     return jobs
   end
 
+  -- Ekran silinmeden satir satir yazilir (term.clear her karede ekrani titretiyordu)
+  local drawn = 0
   local function draw(out, cmd)
-    term.setCursorPos(1, 1); term.clear()
+    local W, H = term.getSize()
+    local lines = {}
+    local function print(t) lines[#lines + 1] = t end
     print(cfg.name .. "  " .. (st.armed and "[CALISIYOR]" or "[KAPALI]") ..
       ((s.up or 1) < 0 and "  SIRT USTU" or ""))
     print(string.format("Takla %+4.0f  Burun %+3.0f  Yatis %+3.0f", s.phi or 0, s.pitch or 0, s.roll or 0))
@@ -576,11 +580,18 @@ local function drive()
     print("Space zipla  Shift turbo  R/F kaldirma +/-")
     print("K K acil")
     if msg ~= "" then print("> " .. msg) end
+    for i = 1, math.max(#lines, drawn) do
+      if i > H then break end
+      term.setCursorPos(1, i); term.clearLine()
+      if lines[i] then term.write(lines[i]:sub(1, W)) end
+    end
+    drawn = #lines
   end
 
   local function controlLoop()
     local jobs, last, frame = {}, now(), 0
-    local errAt = 0
+    local errAt, drawAt = 0, -1
+    term.clear()
     while true do
       local t = now()
       local dt = clamp(t - last, 0.02, 0.25)
@@ -592,7 +603,8 @@ local function drive()
         local out = M.control(cfg, st, s, cmd, dt, cfg.chans)
         jobs = outputs(out)
         frame = frame + 1
-        if frame % 4 == 0 then
+        if t - drawAt >= 0.25 then
+          drawAt = t
           draw(out, cmd)
           if modem and remote and now() - remote.at < 3 then
             rednet.send(remote.id, { t = "tel", armed = st.armed, up = s.up, phi = s.phi, pitch = s.pitch,
@@ -609,6 +621,10 @@ local function drive()
         end
         sleep(0.05)
       end
+      -- Sensor/motor cagrilari bazi surumlerde beklemeden (yield etmeden) donuyor; o zaman
+      -- dongu hic durmadan donup "Too long without yielding" hatasi veriyordu. Her kare en az
+      -- 1 tick (0.05 sn) surer.
+      if now() - t < 0.04 then sleep(0.05) end
     end
   end
 
