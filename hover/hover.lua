@@ -38,11 +38,14 @@ local DEFAULTS = {
   kVz = 25,        -- dikey hiz sonumu (RPM / (m/s)); altitude sensor varsa ziplamayi keser
   kpAtt = 3, kdAtt = 1.2, attMax = 80, -- kaldirma fanlariyla denge (RPM/derece, RPM/(derece/sn))
   -- itis
-  driveRPM = 160,  -- W/S ile itis pervanesi hizi
+  driveRPM = 200,  -- W/S ile itis pervanesi hizi
   boostRPM = 256,  -- Shift (turbo)
   driveRate = 2.5, -- W/S tusu bu hizla (1/sn) tam guce cikar: yumusak kalkis
-  maxYawRate = 90, -- A/D tam tusta donus hizi (derece/sn)
-  kYaw = 1.2, yawFF = 50, yawMax = 140, -- donus kontrolu (RPM)
+  maxYawRate = 120, -- A/D tam tusta donus hizi (derece/sn)
+  kYaw = 2.5, yawFF = 100, yawMax = 256, -- donus kontrolu (RPM); tus birakilinca donusu durdurur
+  -- tus birakilinca fren (velocity sensor gerekir): ileri-geri ve yana kaymayi sifirlar
+  kBrake = 40, brakeMax = 256, -- itis pervaneleriyle (RPM / (m/s))
+  kSide = 40,                  -- donus iticileriyle yana kaymayi durdurma (RPM / (m/s))
   -- takla (havada)
   airRollRate = 240, -- Q/E basiliyken takla hizi (derece/sn)
   kRoll = 1.0,       -- takla hizi kontrolu (RPM / (derece/sn))
@@ -152,7 +155,12 @@ function M.control(cfg, st, s, cmd, dt, chans)
   -- asagisi oldugu icin donus yonu cevrilir: A/D yine yukaridan bakinca sola/saga dondurur.
   local f = clamp(cmd.fwd or 0, -1, 1)
   st.fwd = (st.fwd or 0) + clamp(f - (st.fwd or 0), -cfg.driveRate * dt, cfg.driveRate * dt)
-  local driveBase = st.fwd * (cmd.boost and cfg.boostRPM or cfg.driveRPM)
+  -- W/S birakilinca: velocity sensor varsa itis pervaneleri araci durdurur
+  local brake = 0
+  if f == 0 and s.vf then brake = clamp(-cfg.kBrake * s.vf, -cfg.brakeMax, cfg.brakeMax) end
+  local driveBase = clamp(st.fwd * (cmd.boost and cfg.boostRPM or cfg.driveRPM) + brake, -maxR, maxR)
+  -- yana kayma: donus iticileri (on/arka uclarda, yana iten) varsa durdurur
+  local side = s.vs and clamp(-cfg.kSide * s.vs, -maxR, maxR) or 0
   local turn = clamp(cmd.turn or 0, -1, 1)
   local yawErr = turn * cfg.maxYawRate - (s.yawRate or 0)
   local yawBody = clamp(up * (cfg.kYaw * yawErr + cfg.yawFF * turn), -cfg.yawMax, cfg.yawMax)
@@ -182,8 +190,9 @@ function M.control(cfg, st, s, cmd, dt, chans)
       -- cift (pair): iki itici ayni milde, biri yukari biri asagi iter; sadece takla yapar
       v = clamp((c.pair and 0 or airLift) - torque * (c.x or 0), -cfg.airMax, cfg.airMax)
     elseif c.role == "yaw" then
-      -- donus iticisi: + = arac (govdeye gore) saga doner
-      v = clamp(yawBody, -maxR, maxR)
+      -- donus iticisi: + = arac (govdeye gore) saga doner. Uctaki itici yana da iter:
+      -- on uc saga itilirse arac saga doner VE saga kayar. side (+ = saga it) yana kaymayi durdurur
+      v = clamp(yawBody + side * (c.y or 0), -maxR, maxR)
     end
     out[i] = v
   end
@@ -247,6 +256,18 @@ local function motorNames()
   table.sort(out)
   return out
 end
+-- Velocity sensor: biri on eksende, biri yan eksende (getAxis ile bulunur)
+local function findVel(cfg)
+  local F, R = M.vectors(cfg.front)
+  cfg.velF, cfg.velS = nil, nil
+  local idx = { x = 1, y = 2, z = 3 }
+  for _, n in ipairs(namesOfType("velocity_sensor")) do
+    local ok, ax = pcall(peripheral.call, n, "getAxis")
+    local i = ok and idx[tostring(ax):lower()]
+    if i and F[i] ~= 0 and not cfg.velF then cfg.velF = { name = n, sign = F[i] }
+    elseif i and R[i] ~= 0 and not cfg.velS then cfg.velS = { name = n, sign = R[i] } end
+  end
+end
 local function setRPM(name, rpm) peripheral.call(name, motorFn(name), round(rpm)) end
 
 -- ---------------------------------------------------------------- kurulum
@@ -296,6 +317,10 @@ local function setup()
   print("Araci monte ettiginiz (assemble) anda ON tarafi")
   print("hangi yone bakiyordu? (F3 ekraninda Facing)")
   cfg.front = askChoice("On yonu", { "north", "south", "east", "west" }, cfg.front or "north")
+  findVel(cfg)
+  print("Hiz sensoru ileri: " .. (cfg.velF and cfg.velF.name or "YOK") ..
+    ", yan: " .. (cfg.velS and cfg.velS.name or "YOK"))
+  if not cfg.velF then print("  (ileri eksende velocity sensor yoksa tus birakinca fren yapamaz)") end
   print("")
   print("Arac YERDE ve DUZ (sirt ustu degil) olmali. Enter...")
   read()
@@ -405,6 +430,9 @@ local function drive()
   local F, R = M.vectors(cfg.front)
   local gimbal = peripheral.wrap(cfg.gimbal)
   local altS = cfg.alt and peripheral.wrap(cfg.alt)
+  findVel(cfg) -- sonradan eklenen velocity sensor icin kurulumu tekrarlamak gerekmesin
+  local velF = cfg.velF and peripheral.wrap(cfg.velF.name)
+  local velS = cfg.velS and peripheral.wrap(cfg.velS.name)
   if not gimbal then error("Gimbal sensore ulasilamiyor (avionics controller / kablo?)", 0) end
   local rt = {}
   for i, c in ipairs(cfg.chans) do
@@ -495,15 +523,17 @@ local function drive()
   -- sensorler ve bir onceki karenin motor yazmalari AYNI tick'te (paralel) calisir
   local s, prev, lastRpm = {}, nil, {}
   local function read(extra)
-    local g, w, vz
+    local g, w, vz, vf, vs
     local jobs = {
       function() local ok, v = pcall(gimbal.getGravity); if ok then g = v end end,
       function() local ok, v = pcall(gimbal.getAngularRates); if ok then w = v end end,
     }
     if altS then jobs[#jobs + 1] = function() local ok, v = pcall(altS.getVerticalSpeed); if ok then vz = v end end end
+    if velF then jobs[#jobs + 1] = function() local ok, v = pcall(velF.getVelocity); if ok then vf = v end end end
+    if velS then jobs[#jobs + 1] = function() local ok, v = pcall(velS.getVelocity); if ok then vs = v end end end
     for _, j in ipairs(extra) do jobs[#jobs + 1] = j end
     parallel.waitForAll(table.unpack(jobs))
-    return g, w, vz
+    return g, w, vz, vf, vs
   end
   local function vec(v)
     if type(v) ~= "table" then return nil end
@@ -514,7 +544,7 @@ local function drive()
 
   local lastGood = now()
   local function step(dt, jobs)
-    local g, w, vz = read(jobs)
+    local g, w, vz, vf, vs = read(jobs)
     g, w = vec(g), vec(w)
     local a = g and M.attitude(g, F, R)
     if a then
@@ -546,6 +576,8 @@ local function drive()
       msg = "Gimbal okunamiyor!"
     end
     s.vz = type(vz) == "number" and vz or nil
+    s.vf = type(vf) == "number" and vf * cfg.velF.sign or nil
+    s.vs = type(vs) == "number" and vs * cfg.velS.sign or nil
   end
 
   local function outputs(out)
@@ -570,7 +602,8 @@ local function drive()
     print(cfg.name .. "  " .. (st.armed and "[CALISIYOR]" or "[KAPALI]") ..
       ((s.up or 1) < 0 and "  SIRT USTU" or ""))
     print(string.format("Takla %+4.0f  Burun %+3.0f  Yatis %+3.0f", s.phi or 0, s.pitch or 0, s.roll or 0))
-    print(string.format("Donus %+4.0f d/s  Vz %s", s.yawRate or 0, s.vz and string.format("%+.1f", s.vz) or "-"))
+    local function f1(v) return v and string.format("%+.1f", v) or "-" end
+    print(string.format("Donus %+4.0f d/s  Vz %s  Ileri %s  Yan %s", s.yawRate or 0, f1(s.vz), f1(s.vf), f1(s.vs)))
     print(string.format("Kaldirma %d RPM%s", cfg.liftRPM, st.jumping and "  ZIPLIYOR!" or ""))
     for i, c in ipairs(cfg.chans) do
       print(string.format(" %-8s %-8s %+4d", ROLE_NAME[c.role], c.label, round(out[i] or 0)))

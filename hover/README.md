@@ -142,6 +142,7 @@ bu milden beslenen bir **Rotation Speed Controller (RSC)**'dir:
 | Create: Avionics + Avionics Controller | Sensörleri ve RSC'leri bilgisayara `ship_...` adlarıyla bağlar. Bilgisayarda wired modem, controller'a **düz kablo** değmeli (drone ile aynı) |
 | Gimbal Sensor | Duruş: düz mü, sırt üstü mü, ne kadar yatık (zorunlu) |
 | Altitude Sensor | Dikey hız: araç fanların üstünde zıplamasın (önerilir) |
+| 2 × Velocity Sensor (biri ön-arka, biri sağ-sol ekseninde) | Tuş bırakınca araç durur: ileri-geri kaymayı itiş pervaneleri, yana kaymayı dönüş iticileri keser. Program açılışta kendisi bulur (önerilir) |
 | Ender modem | Cep bilgisayarı kumandası için |
 | RSC'ler, encased fan + nozzle, propeller bearing + kanatlar | Yukarıda |
 
@@ -177,7 +178,7 @@ hover cevir itis
 |---|---|
 | T | Fanları aç (2 sn'de hızlanır) / kapat |
 | W / S | İleri / geri |
-| A / D | Sola / sağa dön (sırt üstüyken de yukarıdan bakınca aynı yöne) |
+| A / D | Sola / sağa dön (sırt üstüyken de yukarıdan bakınca aynı yöne). Bırakınca dönüş durur |
 | Space | Zıpla: fanlar tam hız (0.25 sn, basılı tutarsan 0.8 sn'ye kadar) |
 | Q / E | Havada sola / sağa takla |
 | Shift | Turbo (itiş tam hız) |
@@ -194,6 +195,8 @@ Takla için: Space'e bas, havadayken E'yi basılı tut. Yarım dönüşü geçin
 - **Kaldırma:** fanlar `liftRPM`'de döner; nozzle yere yaklaştıkça daha çok iter, böylece araç
   kendi yüksekliğini bulur. Altitude sensor'ün dikey hızıyla zıplama sönümlenir. Alçalan köşenin
   fanı hızlanır (denge). Bir fan hep aracı yerden **uzaklaştırdığı** için aynı formül sırt üstüyken de çalışır.
+- **Fren:** W/S bırakılınca ileri velocity sensor'e göre itiş pervaneleri ters iterek aracı durdurur.
+  Dönüş iticisi (yana iten) varsa yan sensörle yana kaymayı da keser. Sensör yoksa araç kayarak yavaşlar.
 - **Dönüş:** gimbal'in açısal hızıyla (yukarıdan bakınca) dönüş hızı kontrol edilir. Sırt üstüyken
   pervanelerin döndürme yönü dünyaya göre ters olduğu için program farkı ters uygular.
 - **Takla:** Q/E basılıyken belli bir takla hızı tutulur; bırakınca en yakın düz duruma oturur (`autoFlat`).
@@ -214,9 +217,11 @@ hover ayar kYaw varsayilan
 | `maxRPM` | 256 | Bütün kanallar için en yüksek hız |
 | `kVz` | 25 | Dikey zıplama sönümü. Araç fanların üstünde zıplıyorsa artırın |
 | `kpAtt`, `kdAtt` | 3, 1.2 | Kaldırma fanlarıyla denge. Sallanıyorsa `kpAtt` düşürün / `kdAtt` artırın |
-| `driveRPM`, `boostRPM` | 160, 256 | Normal ve turbo itiş |
+| `driveRPM`, `boostRPM` | 200, 256 | Normal ve turbo itiş |
+| `kBrake`, `brakeMax` | 40, 256 | Tuş bırakınca ileri-geri fren gücü (RPM / (m/s)). Durunca ileri-geri sallanıyorsa düşürün |
+| `kSide` | 40 | Dönüş iticileriyle yana kaymayı durdurma gücü |
 | `driveRate` | 2.5 | W/S'nin tam güce çıkma hızı |
-| `maxYawRate`, `kYaw`, `yawFF` | 90, 1.2, 50 | Dönüş hızı ve kontrolü |
+| `maxYawRate`, `kYaw`, `yawFF`, `yawMax` | 120, 2.5, 100, 256 | Dönüş hızı (derece/sn) ve kontrolü. Yavaş dönüyorsa `yawFF` artırın; bırakınca sağa-sola sallanıyorsa `kYaw` düşürün |
 | `yawSign` | 1 | A/D bırakınca araç giderek hızlanan bir dönüşe giriyorsa `-1` |
 | `airRollRate`, `kRoll` | 240, 1.0 | Q/E takla hızı (derece/sn) ve kontrolü |
 | `autoFlat` | true | Q/E bırakınca en yakın düz duruma otur |
