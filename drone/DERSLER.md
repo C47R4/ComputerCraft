@@ -25,11 +25,15 @@ Bunları bir daha deneyerek keşfetmek zorunda kalmayalım:
 - **Controller sadece kendi gövdesindeki blokları görür.** Swivel bearing üstündeki (dönen)
   alt-gemideki motorlar ana bilgisayara görünmez. Çözüm: o alt-gemiye küçük bir **pod
   bilgisayarı** + ender modem; ana bilgisayar komutu rednet ile yollar.
-- **Gemideki bilgisayar dünyada değil, uzak bir "plot" koordinatında durur.** Bu yüzden:
-  - Normal GPS gemideki bilgisayara **yanlış konum** verir. Konum sırası:
-    CC: Sable (`sublevel.getLogicalPose()`, konum + yön, en iyisi) → Astrocompass → GPS
-    (irtifa sensörüyle karşılaştırılır, 8 bloktan fazla tutmuyorsa reddedilir).
-  - Normal kablosuz modemin menzili yetmeyebilir → her yerde **ender modem**.
+- **Konum: gemideki bilgisayarda normal GPS çalışıyor** (oyunda denendi). Başta gemideki
+  bilgisayarın uzak bir "plot" koordinatında durduğunu ve GPS'in yanlış konum vereceğini
+  varsaymıştık; bu yanlış çıktı. Kod hâlâ sırayla CC: Sable (`sublevel.getLogicalPose()`,
+  konum + yön) → Astrocompass → GPS deniyor ve GPS'i irtifa sensörüyle karşılaştırıyor
+  (8 bloktan fazla farkta reddediyor). Bu sıra zararsız ama gereksiz olabilir; yeni araçta
+  doğrudan GPS ile başlanabilir. GPS **yön** vermez: yön için CC: Sable, navigation table
+  ya da uçarken gidilen rota gerekir.
+  - Ender modem kumanda ve pod'lar için yine öneriliyor (uzak mesafede menzil); "plot yüzünden
+    menzil yetmez" gerekçesi GPS varsayımıyla aynı kaynaktan geliyor, ayrıca doğrulanmadı.
 - **CC: Sable yönü quaternion nesnesi olarak verir** (`q.v = {x,y,z}`, `q.a = w`); düz tablo
   ya da dizi de gelebilir. `quatParts()` hepsini kabul ediyor, aynısını kullanın.
 - **Gimbal sensörü:** `getGravity()` gövde ekseninde yerçekimi vektörü verir → burun/yatış
@@ -178,13 +182,12 @@ Bunları bir daha deneyerek keşfetmek zorunda kalmayalım:
 | Seyirde ±12° salınım | `ffF` öğrenmesi çok hızlı, yetki ani kesilip açılıyor | Öğrenme 10× yavaş, yetki süzülmüş eğimle |
 | Ctrl+T ile havada kapanıyor | `terminate` olayı | `pullEventRaw` |
 | Yamaçta kalkarken ters dönüyor | Yerdeyken zemine karşı düzeltme | Yerde kalkış eğimini hedefle, sonra yavaş düzleş |
-| GPS yanlış konum | Bilgisayar plot alanında | CC: Sable / Astrocompass, GPS'i irtifayla doğrula |
 | Disk doldu | Sınırsız log | Boyut sınırı, `pcall` ile yazma |
 
 ## 11. Yeni bir uçan araç için kontrol listesi
 
 1. Peripheral'lar gerçekten görünüyor mu? (kablo, controller, alt-gemi → pod)
-2. Konum ve yön kaynağı ne? (gemideki bilgisayarda GPS'e güvenme)
+2. Konum ve yön kaynağı ne? (konum için GPS yeterli; yön için ayrı kaynak gerekir)
 3. `readSensors` paralel, motor yazma aynı tick'te; döngü süresi ekranda.
 4. Uçuş kaydı ve `ayar` komutu **ilk sürümde** olsun.
 5. `M.control` saf fonksiyon; simülasyonda dene.
@@ -202,5 +205,7 @@ Bunları bir daha deneyerek keşfetmek zorunda kalmayalım:
 - Yamaçta kalkış düzeltmesi oyunda henüz doğrulanmadı.
 - Swivel'sız kanat açısı tahmini zamanla kayıyor; daha iyi bir çözüm yok.
 - Engel algılama yok; dağlık bölgede sadece yüksek uçarak (`travelAltMin`) kaçınılıyor.
+- Gemideki bilgisayarın gerçekten bir "plot" alanında durup durmadığı (GPS çalıştığına göre
+  büyük ihtimalle durmuyor); README'deki bu açıklama da gözden geçirilmeli.
 - Gyro (`getAngularRates`) eksen/birim gerçekte ne, tam bilinmiyor; korelasyonla çalışıyor.
 - Chunk yükleme sunucu tarafına bağlı; kod sadece yeniden başlamadan devam edebiliyor.
