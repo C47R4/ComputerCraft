@@ -34,7 +34,16 @@ local DEFAULTS = {
   -- kaldirma
   liftRPM = 160,   -- surus sirasinda fanlarin temel hizi (R / F ile degisir, kaydedilir)
   liftStep = 16, liftMin = 32,
-  liftIdle = 0,    -- ust/alt ayri kanalsa: o an GOGE bakan fanlarin hizi (yere bakanlar calisir)
+  liftIdle = 0,
+  -- yerden yukseklik tutma: asagi bakan radar + altitude sensor gerekir
+  heightHold = true,
+  holdHeight = 4, holdStep = 0.5, -- hedef: radarin yere uzakligi (blok); R/F ile +/- holdStep
+  kH = 1.2,                       -- yukseklik hatasi -> dikey hiz hedefi (1/sn)
+  holdClimb = 4, holdDescent = 4, -- en fazla tirmanma / alcalma hizi (m/s)
+  kpH = 0.3, kiH = 0.25,          -- dikey hiz hatasi -> dikey guc (-1..1); kiH levitite gibi sabit
+                                  -- bir kaldirma/agirlik farkini zamanla ogrenip karsilar
+  holdLift = 160,                 -- dikey guc 1 iken kaldirma fanlarina eklenen RPM
+  holdAir = 256,                  -- dikey guc 1 iken takla iticilerinin dikey itisi (asagi da iter)    -- ust/alt ayri kanalsa: o an GOGE bakan fanlarin hizi (yere bakanlar calisir)
   spinUp = 2,      -- calistirinca (T) fanlar bu surede (sn) hizlanir
   kVz = 25,        -- dikey hiz sonumu (RPM / (m/s)); altitude sensor varsa ziplamayi keser
   kpAtt = 3, kdAtt = 1.2, attMax = 80, -- kaldirma fanlariyla denge (RPM/derece, RPM/(derece/sn))
@@ -120,7 +129,7 @@ function M.control(cfg, st, s, cmd, dt, chans)
   local t = st.t or 0
   if not st.armed then
     for i = 1, #chans do out[i] = 0 end
-    st.spin, st.fwd, st.jumpUntil, st.jumpHeld = 0, 0, nil, false
+    st.spin, st.fwd, st.jumpUntil, st.jumpHeld, st.vi = 0, 0, nil, false, 0
     return out
   end
   local maxR = cfg.maxRPM
@@ -141,10 +150,29 @@ function M.control(cfg, st, s, cmd, dt, chans)
 
   -- kaldirma: temel hiz + dikey hiz sonumu + denge (her iki durusta ayni formul: fan hep
   -- aracin o tarafini yerden (dunya yukari) uzaklastirir)
+  -- Yerden yukseklik tutma (radar + altitude sensor): dikey guc u (-1..1). u > 0 fanlari
+  -- hizlandirir; u < 0 fanlari yavaslatir ve takla iticileri araci ASAGI ceker (levitite ile
+  -- havada kalan arac kendi kendine yukari suzulmesin)
+  local vert = 0 -- takla iticilerinin dikey itisi (dunya yukari +)
+  st.holding = cfg.heightHold and s.radar and s.vz ~= nil and not jumping and st.spin >= 1
   local base
   if jumping then
     base = maxR
+    vert = cfg.jumpAir
+  elseif st.holding then
+    -- radar yeri gormuyorsa (menzil disi / engel) oldugu irtifada kalir
+    local vzSp = s.clear and clamp(cfg.kH * (cfg.holdHeight - s.clear), -cfg.holdDescent, cfg.holdClimb) or 0
+    local e = vzSp - s.vz
+    local u0 = cfg.kpH * e
+    -- integral: sadece doymamisken biriktir (windup olmasin)
+    local vi = clamp((st.vi or 0) + cfg.kiH * e * dt, -1, 1)
+    if math.abs(u0 + vi) < 1 or math.abs(u0 + vi) < math.abs(u0 + (st.vi or 0)) then st.vi = vi end
+    local u = clamp(u0 + (st.vi or 0), -1, 1)
+    st.u = u
+    base = cfg.liftRPM + cfg.holdLift * u
+    vert = cfg.holdAir * u
   else
+    st.vi, st.u = 0, nil
     base = cfg.liftRPM * st.spin
     if s.vz then base = base - cfg.kVz * s.vz end
   end
@@ -177,7 +205,7 @@ function M.control(cfg, st, s, cmd, dt, chans)
   end
   torque = clamp(torque, -cfg.airMax, cfg.airMax)
   -- ziplarken takla pervaneleri de yukari iter; ama takla (Q/E) onceliklidir
-  local airLift = jumping and math.max(0, math.min(cfg.jumpAir, cfg.airMax - math.abs(torque))) * up or 0
+  local airLift = sign(vert) * math.max(0, math.min(math.abs(vert), cfg.airMax - math.abs(torque))) * up
 
   for i, c in ipairs(chans) do
     local v = 0
@@ -285,6 +313,20 @@ local function findVel(cfg)
   end
 end
 local function setRPM(name, rpm) peripheral.call(name, motorFn(name), round(rpm)) end
+-- Radar (Create: Avionics): yerden yukseklik icin. Controller uzerinden gelen adlar baktigi
+-- yonu soyler: ship_radar_down_0 / ship_radar_up_0 (gemiye gore)
+local function findRadar(cfg)
+  cfg.radarDown, cfg.radarUp = nil, nil
+  local other = {}
+  for _, n in ipairs(namesOfType("radar")) do
+    if n:find("_down") and not cfg.radarDown then cfg.radarDown = n
+    elseif n:find("_up") and not cfg.radarUp then cfg.radarUp = n
+    elseif not (n:find("_fore") or n:find("_aft") or n:find("_port") or n:find("_starboard")) then
+      other[#other + 1] = n
+    end
+  end
+  if not cfg.radarDown and other[1] then cfg.radarDown = other[1] end -- adsiz: asagi bakiyor say
+end
 
 -- ---------------------------------------------------------------- kurulum
 local function ask(prompt, default, anim)
@@ -337,6 +379,9 @@ local function setup()
   print("Hiz sensoru ileri: " .. (cfg.velF and cfg.velF.name or "YOK") ..
     ", yan: " .. (cfg.velS and cfg.velS.name or "YOK"))
   if not cfg.velF then print("  (ileri eksende velocity sensor yoksa tus birakinca fren yapamaz)") end
+  findRadar(cfg)
+  print("Radar asagi: " .. (cfg.radarDown or "YOK") .. ", yukari: " .. (cfg.radarUp or "YOK"))
+  if cfg.radarDown and not cfg.alt then print("  (yukseklik tutma icin altitude sensor de gerekir)") end
   print("")
   print("Arac YERDE ve DUZ (sirt ustu degil) olmali. Enter...")
   read()
@@ -461,7 +506,10 @@ local function drive()
   local F, R = M.vectors(cfg.front)
   local gimbal = peripheral.wrap(cfg.gimbal)
   local altS = cfg.alt and peripheral.wrap(cfg.alt)
-  findVel(cfg) -- sonradan eklenen velocity sensor icin kurulumu tekrarlamak gerekmesin
+  findVel(cfg) -- sonradan eklenen sensorler icin kurulumu tekrarlamak gerekmesin
+  findRadar(cfg)
+  local radarDown = cfg.radarDown and peripheral.wrap(cfg.radarDown)
+  local radarUp = cfg.radarUp and peripheral.wrap(cfg.radarUp)
   local velF = cfg.velF and peripheral.wrap(cfg.velF.name)
   local velS = cfg.velS and peripheral.wrap(cfg.velS.name)
   if not gimbal then error("Gimbal sensore ulasilamiyor (avionics controller / kablo?)", 0) end
@@ -473,6 +521,7 @@ local function drive()
   end
 
   local st = { armed = false, t = 0 }
+  local s = {} -- sensor verisi
   local msg = ""
   local saved = loadTable(STATE_PATH)
   if saved and saved.armed then
@@ -507,6 +556,12 @@ local function drive()
       else
         killAt = now(); msg = "Acil durdurma icin K'ye tekrar basin"
       end
+    elseif (a == "liftUp" or a == "liftDown") and cfg.heightHold and s.radar then
+      -- yukseklik tutma acikken R/F hedef yuksekligi degistirir
+      local d = a == "liftUp" and cfg.holdStep or -cfg.holdStep
+      cfg.holdHeight = clamp(cfg.holdHeight + d, 1, 50)
+      msg = "Hedef yukseklik " .. cfg.holdHeight
+      if not st.armed then saveTable(CFG_PATH, cfg) end
     elseif a == "liftUp" or a == "liftDown" then
       local d = a == "liftUp" and cfg.liftStep or -cfg.liftStep
       cfg.liftRPM = clamp(cfg.liftRPM + d, cfg.liftMin, cfg.maxRPM)
@@ -552,19 +607,25 @@ local function drive()
   end
 
   -- sensorler ve bir onceki karenin motor yazmalari AYNI tick'te (paralel) calisir
-  local s, prev, lastRpm = {}, nil, {}
+  local prev, lastRpm = nil, {}
   local function read(extra)
-    local g, w, vz, vf, vs
+    local g, w, vz, vf, vs, alt, ct
+    -- o an dunyada ASAGI bakan radar (sirt ustundeyken govdenin ustundeki)
+    local rd = (s.up or 1) < 0 and radarUp or radarDown
     local jobs = {
       function() local ok, v = pcall(gimbal.getGravity); if ok then g = v end end,
       function() local ok, v = pcall(gimbal.getAngularRates); if ok then w = v end end,
     }
     if altS then jobs[#jobs + 1] = function() local ok, v = pcall(altS.getVerticalSpeed); if ok then vz = v end end end
+    if rd and altS then
+      jobs[#jobs + 1] = function() local ok, v = pcall(altS.getHeight); if ok then alt = v end end
+      jobs[#jobs + 1] = function() local ok, v = pcall(rd.getContact); if ok then ct = v or false end end
+    end
     if velF then jobs[#jobs + 1] = function() local ok, v = pcall(velF.getVelocity); if ok then vf = v end end end
     if velS then jobs[#jobs + 1] = function() local ok, v = pcall(velS.getVelocity); if ok then vs = v end end end
     for _, j in ipairs(extra) do jobs[#jobs + 1] = j end
     parallel.waitForAll(table.unpack(jobs))
-    return g, w, vz, vf, vs
+    return g, w, vz, vf, vs, alt, ct, rd
   end
   local function vec(v)
     if type(v) ~= "table" then return nil end
@@ -574,8 +635,9 @@ local function drive()
   end
 
   local lastGood = now()
+  local radarSeen = {}
   local function step(dt, jobs)
-    local g, w, vz, vf, vs = read(jobs)
+    local g, w, vz, vf, vs, alt, ct, rd = read(jobs)
     g, w = vec(g), vec(w)
     local a = g and M.attitude(g, F, R)
     if a then
@@ -595,11 +657,10 @@ local function drive()
           local G2 = M.gyroLearn(st, "pitch", dP * a.up, dot(w, R), dt)
           local G = (G1.ok and G1) or (G2.ok and G2)
           if G and G.k then cfg.gyroK = cfg.gyroK + clamp(dt, 0, 1) * (G.k - cfg.gyroK) end
-          if G1.ok then s.phiRate = G1.k * dot(w, F) end
         end
       end
       prev = a
-      s.phi, s.pitch, s.roll, s.up = a.phi, a.pitch, a.roll, a.up
+      s.phi, s.pitch, s.roll, s.up, s.u = a.phi, a.pitch, a.roll, a.up, a.u
       s.yawRate = w and (-cfg.gyroK * dot(w, a.u) * cfg.yawSign) or 0
     elseif now() - lastGood > 1 then
       -- gimbal okunamiyor: dengeyi birak, sadece temel kaldirma
@@ -609,6 +670,30 @@ local function drive()
     s.vz = type(vz) == "number" and vz or nil
     s.vf = type(vf) == "number" and vf * cfg.velF.sign or nil
     s.vs = type(vs) == "number" and vs * cfg.velS.sign or nil
+    -- yerden yukseklik: radar saniyede 2 kez olcer. Yeni olcum geldiginde zeminin irtifasi
+    -- (altitude sensor - mesafe) saklanir; aradaki karelerde yukseklik = irtifa - zemin.
+    s.radar = (rd ~= nil and altS ~= nil) or nil
+    if type(alt) == "number" then
+      local hit = type(ct) == "table" and type(ct.distance) == "number" and ct.kind ~= "obstructed"
+      if hit then
+        if ct.distance ~= radarSeen.d or rd ~= radarSeen.rd then
+          local cosT = s.u and math.abs(dot(UP, s.u)) or 1
+          radarSeen.ground = alt - ct.distance * math.max(cosT, 0.3)
+          radarSeen.d, radarSeen.rd = ct.distance, rd
+        end
+        radarSeen.at = now()
+      elseif ct ~= nil then
+        radarSeen.d = nil
+      end
+      if radarSeen.ground and now() - (radarSeen.at or -10) < 1.5 then
+        s.clear = alt - radarSeen.ground
+      else
+        s.clear = nil
+      end
+      s.obstructed = type(ct) == "table" and ct.kind == "obstructed"
+    else
+      s.clear = nil
+    end
   end
 
   local function outputs(out)
@@ -636,6 +721,11 @@ local function drive()
     local function f1(v) return v and string.format("%+.1f", v) or "-" end
     print(string.format("Donus %+4.0f d/s  Vz %s  Ileri %s  Yan %s", s.yawRate or 0, f1(s.vz), f1(s.vf), f1(s.vs)))
     print(string.format("Kaldirma %d RPM%s", cfg.liftRPM, st.jumping and "  ZIPLIYOR!" or ""))
+    if s.radar then
+      print(string.format("Yerden %s  hedef %.1f  %s", s.clear and string.format("%.1f", s.clear) or
+        (s.obstructed and "radar ENGELLI" or "?"), cfg.holdHeight,
+        st.holding and string.format("guc %+.2f", st.u or 0) or "(tutma kapali)"))
+    end
     for i, c in ipairs(cfg.chans) do
       print(string.format(" %-8s %-8s %+4d", ROLE_NAME[c.role], c.label, round(out[i] or 0)))
     end
@@ -672,7 +762,7 @@ local function drive()
           draw(out, cmd)
           if modem and remote and now() - remote.at < 3 then
             rednet.send(remote.id, { t = "tel", armed = st.armed, up = s.up, phi = s.phi, pitch = s.pitch,
-              lift = cfg.liftRPM, vz = s.vz, jumping = st.jumping, msg = msg }, PROTO)
+              lift = cfg.liftRPM, vz = s.vz, clear = s.clear, hold = s.radar and cfg.heightHold and cfg.holdHeight or nil, jumping = st.jumping, msg = msg }, PROTO)
           end
         end
       end)

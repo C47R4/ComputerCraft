@@ -70,7 +70,11 @@ local function draw()
   else
     print((tel.armed and "CALISIYOR" or "KAPALI") .. ((tel.up or 1) < 0 and "  SIRT USTU" or ""))
     print(string.format("Takla %+.0f  Burun %+.0f", tel.phi or 0, tel.pitch or 0))
-    print(string.format("Kaldirma %s RPM", tostring(tel.lift)))
+    if tel.hold then
+      print(string.format("Yerden %s  hedef %.1f", tel.clear and string.format("%.1f", tel.clear) or "?", tel.hold))
+    else
+      print(string.format("Kaldirma %s RPM", tostring(tel.lift)))
+    end
     if tel.jumping then print("ZIPLIYOR!") end
     if tel.msg and tel.msg ~= "" then print("> " .. tel.msg) end
   end
@@ -78,7 +82,7 @@ local function draw()
   print("W/S ileri  A/D don")
   print("Q/E takla  Space zipla")
   print("Shift turbo  T calistir")
-  print("R/F kaldirma +/-")
+  print("R/F yukseklik +/-")
   print("K K acil")
   for i = 1, math.max(#lines, drawn) do
     if i > H then break end

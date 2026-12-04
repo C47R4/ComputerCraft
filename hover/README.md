@@ -145,6 +145,7 @@ bu milden beslenen bir **Rotation Speed Controller (RSC)**'dir:
 | Gimbal Sensor | Duruş: düz mü, sırt üstü mü, ne kadar yatık (zorunlu) |
 | Altitude Sensor | Dikey hız: araç fanların üstünde zıplamasın (önerilir) |
 | 2 × Velocity Sensor (biri ön-arka, biri sağ-sol ekseninde) | Tuş bırakınca araç durur: ileri-geri kaymayı itiş pervaneleri, yana kaymayı dönüş iticileri keser. Program açılışta kendisi bulur (önerilir) |
+| Radar (Create: Avionics), aşağı bakan; sırt üstü için bir de yukarı bakan | **Yerden yükseklik tutma.** Levitite ile havada kalan araç kendi kendine göğe süzülmez (altitude sensor de gerekir) |
 | Ender modem | Cep bilgisayarı kumandası için |
 | RSC'ler, encased fan + nozzle, propeller bearing + kanatlar | Yukarıda |
 
@@ -184,7 +185,7 @@ hover cevir itis
 | Space | Zıpla: fanlar tam hız (0.25 sn, basılı tutarsan 0.8 sn'ye kadar) |
 | Q / E | Havada sola / sağa takla |
 | Shift | Turbo (itiş tam hız) |
-| R / F | Kaldırma hızı +16 / −16 RPM (yükseklik). Kaydedilir |
+| R / F | Radar varsa hedef yükseklik +0.5 / −0.5 blok; yoksa kaldırma hızı +16 / −16 RPM. Kaydedilir |
 | K, K | Acil durdurma (1.5 sn içinde iki kez): her şey durur |
 
 Takla için: Space'e bas, havadayken E'yi basılı tut. Yarım dönüşü geçince bırak; araç sırt
@@ -197,6 +198,13 @@ Takla için: Space'e bas, havadayken E'yi basılı tut. Yarım dönüşü geçin
 - **Kaldırma:** fanlar `liftRPM`'de döner; nozzle yere yaklaştıkça daha çok iter, böylece araç
   kendi yüksekliğini bulur. Altitude sensor'ün dikey hızıyla zıplama sönümlenir. Alçalan köşenin
   fanı hızlanır (denge). Bir fan hep aracı yerden **uzaklaştırdığı** için aynı formül sırt üstüyken de çalışır.
+- **Yerden yükseklik (radar):** aşağı bakan radar saniyede 2 kez yere uzaklığı ölçer, arada
+  altitude sensor ile takip edilir. Araç `holdHeight` (4 blok) yükseklikte tutulur: alçaksa kaldırma
+  fanları hızlanır, yüksekse fanlar yavaşlar ve **takla iticileri aracı aşağı çeker**. Levitite gibi
+  sabit bir kaldırma fazlası zamanla öğrenilir (ekranda `guc`). Radar yeri göremiyorsa (256 bloktan
+  uzak) araç olduğu irtifada kalır. Sırt üstüyken yukarı bakan radar kullanılır (`ship_radar_down_0`
+  / `ship_radar_up_0` adlarından anlaşılır; kurulum gerekmez). Radar kendi aracını görüyorsa ekranda
+  "radar ENGELLI" yazar: önünü açın.
 - **Fren:** W/S bırakılınca ileri velocity sensor'e göre itiş pervaneleri ters iterek aracı durdurur.
   Dönüş iticisi (yana iten) varsa yan sensörle yana kaymayı da keser. Sensör yoksa araç kayarak yavaşlar.
 - **Dönüş:** gimbal'in açısal hızıyla (yukarıdan bakınca) dönüş hızı kontrol edilir. Sırt üstüyken
@@ -222,6 +230,11 @@ hover ayar kYaw varsayilan
 | `driveRPM`, `boostRPM` | 200, 256 | Normal ve turbo itiş |
 | `kBrake`, `brakeMax` | 40, 256 | Tuş bırakınca ileri-geri fren gücü (RPM / (m/s)). Durunca ileri-geri sallanıyorsa düşürün |
 | `kSide` | 40 | Dönüş iticileriyle yana kaymayı durdurma gücü |
+| `heightHold` | true | Radar varsa yerden yükseklik tutma |
+| `holdHeight` | 4 | Hedef yükseklik (radarın yere uzaklığı, blok). R/F ile değişir |
+| `kH`, `holdClimb`, `holdDescent` | 1.2, 4, 4 | Hedefe ne kadar hızlı gitsin (m/s sınırları) |
+| `kpH`, `kiH` | 0.3, 0.25 | Yükseklik tutma gücü. Hedefin etrafında yavaşça inip çıkıyorsa `kiH` düşürün; geç toparlıyorsa `kpH` artırın |
+| `holdLift`, `holdAir` | 160, 256 | Tutarken kaldırma fanlarına / takla iticilerine verilen ek güç |
 | `driveRate` | 2.5 | W/S'nin tam güce çıkma hızı |
 | `maxYawRate`, `kYaw`, `yawFF`, `yawMax` | 120, 2.5, 100, 256 | Dönüş hızı (derece/sn) ve kontrolü. Yavaş dönüyorsa `yawFF` artırın; bırakınca sağa-sola sallanıyorsa `kYaw` düşürün |
 | `yawSign` | 1 | A/D bırakınca araç giderek hızlanan bir dönüşe giriyorsa `-1` |
