@@ -1,0 +1,165 @@
+# Hover Araç (CC:Tweaked + Create Aeronautics)
+
+Nozzle'lı encased fan'larla kendini yerden (ve etraftaki bloklardan) uzak tutan, bilgisayarla
+dengelenen ve **sırt üstü de aynı şekilde sürülen** hover araç.
+
+- **W/S** ileri-geri, **A/D** sağa-sola döner. Araç sırt üstüyken de W ileri götürür, D yukarıdan
+  bakınca sağa döndürür (program ters durduğunu gimbal sensöründen anlar).
+- **Space**: bütün fanlar bir anda tam hıza çıkar, araç kendini havaya atar (basılı tuttukça biraz daha uzun).
+- **Q/E**: havada takla (araca göre sola/sağa yuvarlanma). Bırakınca araç en yakın düz duruma
+  (düz **ya da** sırt üstü) oturur ve o hâliyle sürülmeye devam eder.
+
+## Tasarım
+
+Resimdeki araca benzer ama biraz daha büyük (yaklaşık 7 geniş × 9 uzun × 5 yüksek):
+
+```
+Üstten bakış                       Köşe (yandan)          Takla pervanesi (önden)
+         ÖN
+  [K]           [K]                 [nozzle]                    ║  ← dik pervane
+     ┌─────────┐                    [fan  ↑]                 ═══╬═══
+ [T]═│ gövde   │═[T]                [gearbox]◄─ mil (RSC)       ║
+     │ PC  RSC │                    [fan  ↓]
+     └─────────┘                    [nozzle]
+  [K]           [K]
+      [İ]   [İ]
+        ARKA
+K = kaldırma köşesi   T = takla pervanesi   İ = itiş pervanesi
+```
+
+- **Kaldırma (K):** her köşede iki fan sırt sırta: üstteki yukarı, alttaki aşağı bakar, ikisinin
+  de ucunda nozzle var. Hangisi yere bakıyorsa o taşır; araç ters dönünce diğeri devreye girer.
+  Aradaki blok bir **gearbox** olsun ve mili yandan gearbox'a verin: gearbox düz karşı tarafları
+  ters çevirdiği için iki fan da dışarı üfler. (Fanları aynı mile doğrudan bağlarsanız biri üfler, biri çeker.)
+  Köşedeki iki fan aynı kanala (aynı RSC'ye) bağlıdır.
+- **İtiş (İ):** arkada, sol ve sağda yatay (eksen ileri bakan) iki pervane. Hız farkı aracı döndürür.
+- **Takla (T):** sol ve sağ kenarda, dışarı uzanan kolların ucunda, ekseni dik (yukarı bakan) iki
+  küçük pervane. Biri yukarı, diğeri aşağı iterek aracı yuvarlar; zıplarken ikisi de yukarı iter.
+- İtiş ve takla pervaneleri aracın **dikey ortasında** olsun: araç ters dönünce de aynı yerde kalırlar.
+  Pervane kanatları kaldırma nozzle'larından daha aşağı inmesin, yoksa yere sürter.
+
+### Motorlar: tek motor, çok kanal
+
+Her hareket eden parçaya ayrı motor gerekmez. Bir (yetmezse iki) **Create: New Age elektrik
+motoru** sabit hızda döner, mili gövde içinde dağıtılır. Bilgisayarın ayarladığı her **kanal**,
+bu milden beslenen bir **Rotation Speed Controller (RSC)**'dir:
+
+```
+[elektrik motoru] ── mil ──┬─ RSC → köşe 1 (gearbox → 2 fan)
+                           ├─ RSC → köşe 2 ...
+                           ├─ RSC → itiş sol / itiş sağ
+                           └─ RSC → takla sol / takla sağ
+```
+
+| Yapılış | Kanal (RSC) | Ne olur |
+|---|---|---|
+| Tam (önerilen) | 4 kaldırma + 2 itiş + 2 takla = **8** | En kararlı |
+| Ekonomik | 2 kaldırma (ön, arka) + 2 itiş + 2 takla = **6** | Yan dengeyi takla pervaneleri tutar |
+| En ucuz | 1 kaldırma + 2 itiş + 2 takla = **5** | Burun dengesi sadece nozzle'ların yer etkisiyle |
+
+- Takla pervanesi yoksa her şey çalışır, sadece havada Q/E çalışmaz. Tek itiş pervanesiyle A/D dönmez.
+- Elektrik motorunu anahtarla en yüksek hıza ayarlayın, enerjisini kesmeyin. Fanlar RPM arttıkça
+  çok stres (SU) harcar; ağ durursa (overstress) araç düşer. Yetmezse ikinci motor ekleyin
+  (örneğin biri kaldırma fanlarına, biri pervanelere) veya `maxRPM`'i düşürün.
+
+### Gerekenler
+
+| Parça | Neden |
+|---|---|
+| Create: Avionics + Avionics Controller | Sensörleri ve RSC'leri bilgisayara `ship_...` adlarıyla bağlar. Bilgisayarda wired modem, controller'a **düz kablo** değmeli (drone ile aynı) |
+| Gimbal Sensor | Duruş: düz mü, sırt üstü mü, ne kadar yatık (zorunlu) |
+| Altitude Sensor | Dikey hız: araç fanların üstünde zıplamasın (önerilir) |
+| Ender modem | Cep bilgisayarı kumandası için |
+| RSC'ler, encased fan + nozzle, propeller bearing + kanatlar | Yukarıda |
+
+## Kurulum
+
+1. Programları yükleyin:
+   - Araçtaki bilgisayar: `wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hover/install.lua hover`
+   - Cep bilgisayarı: `wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hover/install.lua remote`
+2. Aracı monte edin (assemble), **yerde ve düz** dururken araçtaki bilgisayarda `hover setup`:
+   - Bütün RSC'leri 0'a çeker.
+   - Aracın monte edildiği andaki **ön** yönünü sorar (F3'te `Facing`).
+   - Her RSC'yi cevap verene kadar 3 sn döndürür, 1.5 sn durdurur ve ne olduğunu sorar:
+     - `1` kaldırma fanı → hangi köşe; nozzle'lardan hava **dışarı** çıkıyor mu?
+     - `2` itiş pervanesi → sol / sağ; aracı **ileri** itiyor mu?
+     - `3` takla pervanesi → sol / sağ; aracın o tarafını **yukarı** itiyor mu?
+     - `4` hiçbiri
+   - Kumanda cep bilgisayarı ID'lerini sorar (boş = herkes).
+3. `hover` ile başlatın (bilgisayar açılınca kendiliğinden başlar), **T** ile fanları açın.
+   Cep bilgisayarında `remote`.
+
+Pervanenin yönünden emin değilseniz kurulumda `e` deyin; sürerken ters çıkarsa:
+
+```
+hover cevir itis
+```
+
+(`takla` / `kaldir` ya da tek bir kanalın adı da olur: `hover cevir ship_rsc_3`)
+
+## Tuşlar (bilgisayarda ve cep kumandasında aynı)
+
+| Tuş | İşlev |
+|---|---|
+| T | Fanları aç (2 sn'de hızlanır) / kapat |
+| W / S | İleri / geri |
+| A / D | Sola / sağa dön (sırt üstüyken de yukarıdan bakınca aynı yöne) |
+| Space | Zıpla: fanlar tam hız (0.25 sn, basılı tutarsan 0.8 sn'ye kadar) |
+| Q / E | Havada sola / sağa takla |
+| Shift | Turbo (itiş tam hız) |
+| R / F | Kaldırma hızı +16 / −16 RPM (yükseklik). Kaydedilir |
+| K, K | Acil durdurma (1.5 sn içinde iki kez): her şey durur |
+
+Takla için: Space'e bas, havadayken E'yi basılı tut. Yarım dönüşü geçince bırak; araç sırt
+üstü oturur ve aynı tuşlarla sürülmeye devam eder. Yarımı geçmeden bırakırsan geri düzelir.
+
+## Nasıl çalışır
+
+- **Duruş:** gimbal'in yerçekimi vektöründen aracın ön ekseni etrafındaki dönüşü (`takla`, 0 = düz,
+  ±180 = sırt üstü) ve burun açısı hesaplanır.
+- **Kaldırma:** fanlar `liftRPM`'de döner; nozzle yere yaklaştıkça daha çok iter, böylece araç
+  kendi yüksekliğini bulur. Altitude sensor'ün dikey hızıyla zıplama sönümlenir. Alçalan köşenin
+  fanı hızlanır (denge). Bir fan hep aracı yerden **uzaklaştırdığı** için aynı formül sırt üstüyken de çalışır.
+- **Dönüş:** gimbal'in açısal hızıyla (yukarıdan bakınca) dönüş hızı kontrol edilir. Sırt üstüyken
+  pervanelerin döndürme yönü dünyaya göre ters olduğu için program farkı ters uygular.
+- **Takla:** Q/E basılıyken belli bir takla hızı tutulur; bırakınca en yakın düz duruma oturur (`autoFlat`).
+- **Gyro ölçeği:** gimbal'in açısal hız birimi araç dönerken açı değişimiyle karşılaştırılıp öğrenilir
+  (`gyroK`, kapatınca kaydedilir).
+
+## Ayar (`/hover.cfg`)
+
+```
+hover ayar              (tüm ayarları listeler)
+hover ayar liftRPM 176  (bir ayarı değiştirir)
+hover ayar kYaw varsayilan
+```
+
+| Ayar | Varsayılan | Açıklama |
+|---|---|---|
+| `liftRPM` | 160 | Kaldırma fanlarının hızı (R/F ile de değişir). Yüksek = daha yüksekte süzülür |
+| `maxRPM` | 256 | Bütün kanallar için en yüksek hız |
+| `kVz` | 25 | Dikey zıplama sönümü. Araç fanların üstünde zıplıyorsa artırın |
+| `kpAtt`, `kdAtt` | 3, 1.2 | Kaldırma fanlarıyla denge. Sallanıyorsa `kpAtt` düşürün / `kdAtt` artırın |
+| `driveRPM`, `boostRPM` | 160, 256 | Normal ve turbo itiş |
+| `driveRate` | 2.5 | W/S'nin tam güce çıkma hızı |
+| `maxYawRate`, `kYaw`, `yawFF` | 90, 1.2, 50 | Dönüş hızı ve kontrolü |
+| `yawSign` | 1 | A/D bırakınca araç giderek hızlanan bir dönüşe giriyorsa `-1` |
+| `airRollRate`, `kRoll` | 240, 1.0 | Q/E takla hızı (derece/sn) ve kontrolü |
+| `autoFlat` | true | Q/E bırakınca en yakın düz duruma otur |
+| `kpFlat`, `kdFlat` | 2.5, 1.2 | Düzelme kuvveti / sönümü |
+| `jumpMin`, `jumpMax`, `jumpCool` | 0.25, 0.8, 0.8 | Zıplama süresi ve iki zıplama arası (sn) |
+| `jumpAir` | 256 | Zıplarken takla pervanelerinin yukarı itişi (0 = sadece fanlar) |
+
+## Sorun giderme
+
+- **Bir köşe çöküyor:** o köşenin fanlarından biri çekiyordur (nozzle partikülleri içeri gidiyor).
+  Fanları gearbox'ın iki yanına koyun, mili gearbox'a yandan verin. İkisi de çekiyorsa `hover cevir <kanal>`.
+- **W geri götürüyor:** `hover cevir itis`.
+- **Havada Q sağa, E sola yuvarlıyor / takla sonrası düzelmiyor:** `hover cevir takla`.
+- **A/D ters ya da araç durmadan dönüyor:** önce itiş yönü doğru mu (W ileri mi) bakın; sonra `hover ayar yawSign -1`.
+- **Araç fanların üstünde zıplıyor:** `kVz`'yi artırın (altitude sensor gerekli) veya `liftRPM`'i düşürün.
+- **Gimbal okunamıyor:** controller'a modem değil düz kablo değmeli, araç monte edilmiş olmalı.
+- Program çalışırken hata verirse araç bırakılmaz; hata `/hover.err`'e yazılır.
+
+Not: Kod oyunda değil, basit bir fizik simülasyonu ve sahte CC ortamında test edildi (düz ve sırt
+üstü sürüş, dönüş, zıplama + takla, yan yatmışken toparlanma). İlk denemeyi açık ve düz bir yerde yapın.
