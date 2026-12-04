@@ -49,7 +49,7 @@ local DEFAULTS = {
   kpAtt = 3, kdAtt = 1.2, attMax = 80, -- kaldirma fanlariyla denge (RPM/derece, RPM/(derece/sn))
   -- itis
   driveRPM = 200,  -- W/S ile itis pervanesi hizi
-  boostRPM = 256,  -- Shift (turbo)
+  boostRPM = 256,  -- Alt (turbo)
   driveRate = 2.5, -- W/S tusu bu hizla (1/sn) tam guce cikar: yumusak kalkis
   maxYawRate = 120, -- A/D tam tusta donus hizi (derece/sn)
   kYaw = 2.5, yawFF = 100, yawMax = 256, -- donus kontrolu (RPM); tus birakilinca donusu durdurur
@@ -65,9 +65,12 @@ local DEFAULTS = {
   airLevel = true, kpPitch = 2.5, kdPitch = 1.2,
   airMax = 256,
   -- ziplama (Space)
-  jumpMin = 0.25, jumpMax = 0.8, -- Space basili tutuldukca uzar (sn)
-  jumpCool = 0.8,                -- iki ziplama arasi en az (sn)
-  jumpAir = 256,                 -- ziplarken takla pervaneleri de yukari iter
+  -- Space / Shift: basili tutuldukca yukari / asagi it
+  jumpAir = 256,     -- Space'te takla iticilerinin yukari itisi (fanlar tam hiz)
+  diveAir = 256,     -- Shift'te takla iticilerinin asagi itisi (fanlar durur)
+  -- Ctrl + Space / Ctrl + Shift: burnu kaldir / indir
+  noseAngle = 45,    -- burnun en fazla acisi (derece)
+  noseRate = 90,     -- burun bu hizla (derece/sn) hedefe doner
   -- gyro: getAngularRates -> derece/sn olcegi (ucarken ogrenilir)
   gyroK = 57.2958, yawSign = 1,
 }
@@ -124,29 +127,29 @@ end
 -- ---------------------------------------------------------------- kontrol
 -- chans: { {role="lift"|"drive"|"air"|"yaw", x=-1..1 (sag +), y=-1..1 (on +), pair=bool}, ... }
 -- s: sensor verisi (phi, pitch, roll, up, phiRate, pitchRate, rollRate, yawRate, vz)
--- cmd: fwd, turn, roll (-1..1), jump (bool), boost (bool)
+-- cmd: fwd, turn, roll, vert (-1..1), ctrl (bool), boost (bool)
+--   vert > 0 Space (yukari it), vert < 0 Shift (asagi it); ctrl basiliyken vert burnu kaldirir/indirir
 -- donus: out[i] = kanalin istenen hizi (itki yonunde, isaretli RPM)
 function M.control(cfg, st, s, cmd, dt, chans)
   local out = {}
   local t = st.t or 0
   if not st.armed then
     for i = 1, #chans do out[i] = 0 end
-    st.spin, st.fwd, st.jumpUntil, st.jumpHeld, st.vi = 0, 0, nil, false, 0
+    st.spin, st.fwd, st.vi, st.pitchSp = 0, 0, 0, 0
     return out
   end
   local maxR = cfg.maxRPM
   st.spin = math.min(1, (st.spin or 0) + dt / math.max(cfg.spinUp, 0.05))
 
-  -- ziplama: Space'e basinca fanlar tam guce cikar, basili tutuldukca jumpMax'a kadar surer
-  if cmd.jump and not st.jumpHeld and t >= (st.jumpReady or 0) and st.spin >= 1 then
-    st.jumpStart, st.jumpUntil = t, t + cfg.jumpMin
-  end
-  if st.jumpUntil and cmd.jump and t - st.jumpStart < cfg.jumpMax then
-    st.jumpUntil = math.max(st.jumpUntil, t + dt)
-  end
-  st.jumpHeld = cmd.jump and true or false
-  local jumping = st.jumpUntil and t < st.jumpUntil
-  if st.jumpUntil and not jumping then st.jumpUntil, st.jumpReady = nil, t + cfg.jumpCool end
+  -- Space / Shift (Ctrl'siz): basili tutuldukca yukari / asagi it. Ctrl basiliyken yukseklik
+  -- tutulmaz, Space/Shift burnu kaldirir/indirir (Ctrl tek basina: burun duz)
+  local vcmd = clamp(cmd.vert or 0, -1, 1)
+  local ctrl = cmd.ctrl and true or false
+  local jumping = not ctrl and vcmd > 0 and st.spin >= 1
+  local diving = not ctrl and vcmd < 0 and st.spin >= 1
+  local pitchWant = ctrl and vcmd * cfg.noseAngle or 0
+  st.pitchSp = (st.pitchSp or 0) + clamp(pitchWant - (st.pitchSp or 0), -cfg.noseRate * dt, cfg.noseRate * dt)
+  local pe = (s.pitch or 0) - st.pitchSp -- burun hatasi
 
   local up = s.up or 1
 
@@ -156,11 +159,15 @@ function M.control(cfg, st, s, cmd, dt, chans)
   -- hizlandirir; u < 0 fanlari yavaslatir ve takla iticileri araci ASAGI ceker (levitite ile
   -- havada kalan arac kendi kendine yukari suzulmesin)
   local vert = 0 -- takla iticilerinin dikey itisi (dunya yukari +)
-  st.holding = cfg.heightHold and s.radar and s.vz ~= nil and not jumping and st.spin >= 1
+  st.holding = cfg.heightHold and s.radar and s.vz ~= nil and not jumping and not diving and not ctrl
+    and st.spin >= 1
   local base
   if jumping then
     base = maxR
     vert = cfg.jumpAir
+  elseif diving then
+    base = 0
+    vert = -cfg.diveAir
   elseif st.holding then
     -- radar yeri gormuyorsa (menzil disi / engel) oldugu irtifada kalir
     local vzSp = s.clear and clamp(cfg.kH * (cfg.holdHeight - s.clear), -cfg.holdDescent, cfg.holdClimb) or 0
@@ -174,11 +181,13 @@ function M.control(cfg, st, s, cmd, dt, chans)
     base = cfg.liftRPM + cfg.holdLift * u
     vert = cfg.holdAir * u
   else
-    st.vi, st.u = 0, nil
+    -- Space/Shift/Ctrl birakilinca yukseklik tutma ogrendigi yerden devam etsin (st.vi korunur)
+    if not (jumping or diving or ctrl) then st.vi = 0 end
+    st.u = nil
     base = cfg.liftRPM * st.spin
     if s.vz then base = base - cfg.kVz * s.vz end
   end
-  local ap = clamp(cfg.kpAtt * (s.pitch or 0) + cfg.kdAtt * (s.pitchRate or 0), -cfg.attMax, cfg.attMax)
+  local ap = clamp(cfg.kpAtt * pe + cfg.kdAtt * (s.pitchRate or 0), -cfg.attMax, cfg.attMax)
   local ar = clamp(cfg.kpAtt * (s.roll or 0) + cfg.kdAtt * (s.rollRate or 0), -cfg.attMax, cfg.attMax)
   if st.spin < 1 then ap, ar = ap * st.spin, ar * st.spin end
 
@@ -211,7 +220,7 @@ function M.control(cfg, st, s, cmd, dt, chans)
   -- Govdenin onu govde-yukari itilince burun duzken yukari, sirt ustundeyken asagi gider.
   local pitchBody = 0
   if cfg.airLevel and s.pitch then
-    pitchBody = clamp(-(cfg.kpPitch * s.pitch + cfg.kdPitch * (s.pitchRate or 0)), -cfg.airMax, cfg.airMax) * up
+    pitchBody = clamp(-(cfg.kpPitch * pe + cfg.kdPitch * (s.pitchRate or 0)), -cfg.airMax, cfg.airMax) * up
   end
   local airLift = sign(vert) * math.max(0, math.min(math.abs(vert),
     cfg.airMax - math.abs(torque) - math.abs(pitchBody))) * up
@@ -241,7 +250,7 @@ function M.control(cfg, st, s, cmd, dt, chans)
     end
     out[i] = v
   end
-  st.jumping = jumping
+  st.jumping = jumping and "YUKARI" or diving and "ASAGI" or (ctrl and "BURUN") or nil
   return out
 end
 
@@ -555,7 +564,8 @@ local function drive()
     [keys.w] = { "fwd", 1 }, [keys.s] = { "fwd", -1 },
     [keys.d] = { "turn", 1 }, [keys.a] = { "turn", -1 },
     [keys.e] = { "roll", 1 }, [keys.q] = { "roll", -1 },
-    [keys.space] = { "jump", 1 }, [keys.leftShift] = { "boost", 1 },
+    [keys.space] = { "vert", 1 }, [keys.leftShift] = { "vert", -1 },
+    [keys.leftCtrl] = { "ctrl", true }, [keys.leftAlt] = { "boost", true },
   }
   local ACTKEYS = { [keys.t] = "arm", [keys.k] = "kill", [keys.r] = "liftUp", [keys.f] = "liftDown" }
   local function allowed(id)
@@ -602,7 +612,8 @@ local function drive()
         if b.t == "find" then
           rednet.send(a, { t = "here", name = cfg.name }, PROTO)
         elseif b.t == "cmd" then
-          remote = { fwd = b.fwd, turn = b.turn, roll = b.roll, jump = b.jump, boost = b.boost, at = now(), id = a }
+          remote = { fwd = b.fwd, turn = b.turn, roll = b.roll, vert = b.vert, ctrl = b.ctrl, boost = b.boost,
+            at = now(), id = a }
         elseif b.t == "act" and type(b.a) == "string" then
           action(b.a)
         end
@@ -611,17 +622,19 @@ local function drive()
   end
 
   local function currentCmd()
-    local cmd = { fwd = 0, turn = 0, roll = 0, jump = false, boost = false }
+    local cmd = { fwd = 0, turn = 0, roll = 0, vert = 0, ctrl = false, boost = false }
     local any = false
     for k in pairs(held) do
       local m = KEYMAP[k]; any = true
-      if m[1] == "jump" or m[1] == "boost" then cmd[m[1]] = true else cmd[m[1]] = cmd[m[1]] + m[2] end
+      if m[2] == true then cmd[m[1]] = true else cmd[m[1]] = cmd[m[1]] + m[2] end
     end
     if not any and remote and now() - remote.at < 0.6 then
       cmd.fwd, cmd.turn, cmd.roll = tonumber(remote.fwd) or 0, tonumber(remote.turn) or 0, tonumber(remote.roll) or 0
-      cmd.jump, cmd.boost = remote.jump == true, remote.boost == true
+      cmd.vert = tonumber(remote.vert) or 0
+      cmd.ctrl, cmd.boost = remote.ctrl == true, remote.boost == true
     end
     cmd.fwd, cmd.turn, cmd.roll = clamp(cmd.fwd, -1, 1), clamp(cmd.turn, -1, 1), clamp(cmd.roll, -1, 1)
+    cmd.vert = clamp(cmd.vert, -1, 1)
     return cmd
   end
 
@@ -739,7 +752,7 @@ local function drive()
     print(string.format("Takla %+4.0f  Burun %+3.0f  Yatis %+3.0f", s.phi or 0, s.pitch or 0, s.roll or 0))
     local function f1(v) return v and string.format("%+.1f", v) or "-" end
     print(string.format("Donus %+4.0f d/s  Vz %s  Ileri %s  Yan %s", s.yawRate or 0, f1(s.vz), f1(s.vf), f1(s.vs)))
-    print(string.format("Kaldirma %d RPM%s", cfg.liftRPM, st.jumping and "  ZIPLIYOR!" or ""))
+    print(string.format("Kaldirma %d RPM%s", cfg.liftRPM, st.jumping and ("  " .. st.jumping) or ""))
     if s.radar then
       print(string.format("Yerden %s  hedef %.1f  %s", s.clear and string.format("%.1f", s.clear) or
         (s.obstructed and "radar ENGELLI" or "?"), cfg.holdHeight,
@@ -750,8 +763,8 @@ local function drive()
     end
     print("")
     print("T calistir  W/S ileri  A/D don  Q/E takla")
-    print("Space zipla  Shift turbo  R/F kaldirma +/-")
-    print("K K acil")
+    print("Space/Shift yukari/asagi  Ctrl+.. burun  Alt turbo")
+    print("R/F yukseklik +/-  K K acil")
     if msg ~= "" then print("> " .. msg) end
     for i = 1, math.max(#lines, drawn) do
       if i > H then break end

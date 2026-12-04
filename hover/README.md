@@ -5,7 +5,8 @@ dengelenen ve **sırt üstü de aynı şekilde sürülen** hover araç.
 
 - **W/S** ileri-geri, **A/D** sağa-sola döner. Araç sırt üstüyken de W ileri götürür, D yukarıdan
   bakınca sağa döndürür (program ters durduğunu gimbal sensöründen anlar).
-- **Space**: bütün fanlar bir anda tam hıza çıkar, araç kendini havaya atar (basılı tuttukça biraz daha uzun).
+- **Space / Shift**: basılı tuttukça yukarı / aşağı iter (bırakınca yükseklik tutma kaldığı yerden devam eder).
+- **Ctrl + Space / Ctrl + Shift**: burnu 45° kaldırır / indirir.
 - **Q/E**: havada takla (araca göre sola/sağa yuvarlanma). Bırakınca araç en yakın düz duruma
   (düz **ya da** sırt üstü) oturur ve o hâliyle sürülmeye devam eder.
 
@@ -182,13 +183,15 @@ hover cevir itis
 | T | Fanları aç (2 sn'de hızlanır) / kapat |
 | W / S | İleri / geri |
 | A / D | Sola / sağa dön (sırt üstüyken de yukarıdan bakınca aynı yöne). Bırakınca dönüş durur |
-| Space | Zıpla: fanlar tam hız (0.25 sn, basılı tutarsan 0.8 sn'ye kadar) |
+| Space | Basılı tuttukça yukarı it: fanlar tam hız, takla iticileri yukarı |
+| Shift | Basılı tuttukça aşağı it: fanlar durur, takla iticileri aşağı |
+| Ctrl + Space / Ctrl + Shift | Burnu kaldır / indir (en fazla `noseAngle` = 45°). Ctrl basılıyken yükseklik tutulmaz; Ctrl tek başına: burun düz |
+| Alt | Turbo (itiş tam hız) |
 | Q / E | Havada sola / sağa takla |
-| Shift | Turbo (itiş tam hız) |
 | R / F | Radar varsa hedef yükseklik +0.5 / −0.5 blok; yoksa kaldırma hızı +16 / −16 RPM. Kaydedilir |
 | K, K | Acil durdurma (1.5 sn içinde iki kez): her şey durur |
 
-Takla için: Space'e bas, havadayken E'yi basılı tut. Yarım dönüşü geçince bırak; araç sırt
+Takla için: Space ile yüksel, havadayken E'yi basılı tut. Yarım dönüşü geçince bırak; araç sırt
 üstü oturur ve aynı tuşlarla sürülmeye devam eder. Yarımı geçmeden bırakırsan geri düzelir.
 
 ## Nasıl çalışır
@@ -244,8 +247,8 @@ hover ayar kYaw varsayilan
 | `autoFlat` | true | Q/E bırakınca en yakın düz duruma otur |
 | `airLevel`, `kpPitch`, `kdPitch` | true, 2.5, 1.2 | Takla iticileri köşelerdeyse (ön/arka) burnu da havada yere paralel tutar. Burun sallanıyorsa `kpPitch` düşürün / `kdPitch` artırın |
 | `kpFlat`, `kdFlat` | 2.5, 1.2 | Düzelme kuvveti / sönümü |
-| `jumpMin`, `jumpMax`, `jumpCool` | 0.25, 0.8, 0.8 | Zıplama süresi ve iki zıplama arası (sn) |
-| `jumpAir` | 256 | Zıplarken takla pervanelerinin yukarı itişi (0 = sadece fanlar) |
+| `jumpAir`, `diveAir` | 256, 256 | Space / Shift'te takla iticilerinin yukarı / aşağı itişi |
+| `noseAngle`, `noseRate` | 45, 90 | Ctrl ile burnun en fazla açısı (derece) ve dönme hızı (derece/sn) |
 
 ## Sorun giderme
 

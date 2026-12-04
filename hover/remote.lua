@@ -2,8 +2,9 @@
 -- Kullanim: remote       -> kayitli araca baglan (yoksa arar)
 --           remote ara   -> yeniden arac ara
 --
--- Tuslar: W/S ileri-geri, A/D don, Q/E havada takla, Space zipla (basili tut: daha yuksek),
---         Shift turbo, T calistir/kapat, R/F kaldirma +/-, K K acil durdurma
+-- Tuslar: W/S ileri-geri, A/D don, Q/E havada takla, Space/Shift yukari/asagi it,
+--         Ctrl+Space / Ctrl+Shift burnu kaldir/indir, Alt turbo, T calistir/kapat,
+--         R/F yukseklik +/-, K K acil durdurma
 
 local PROTO = "hover_arac"
 local CFG = "/hover_remote.cfg"
@@ -44,13 +45,14 @@ local KEYMAP = {
   [keys.w] = { "fwd", 1 }, [keys.s] = { "fwd", -1 },
   [keys.d] = { "turn", 1 }, [keys.a] = { "turn", -1 },
   [keys.e] = { "roll", 1 }, [keys.q] = { "roll", -1 },
-  [keys.space] = { "jump", true }, [keys.leftShift] = { "boost", true },
+  [keys.space] = { "vert", 1 }, [keys.leftShift] = { "vert", -1 },
+  [keys.leftCtrl] = { "ctrl", true }, [keys.leftAlt] = { "boost", true },
 }
 local ACT = { [keys.t] = "arm", [keys.k] = "kill", [keys.r] = "liftUp", [keys.f] = "liftDown" }
 local held, tel, telAt = {}, nil, -10
 
 local function send()
-  local cmd = { t = "cmd", fwd = 0, turn = 0, roll = 0, jump = false, boost = false }
+  local cmd = { t = "cmd", fwd = 0, turn = 0, roll = 0, vert = 0, ctrl = false, boost = false }
   for k in pairs(held) do
     local m = KEYMAP[k]
     if m[2] == true then cmd[m[1]] = true else cmd[m[1]] = cmd[m[1]] + m[2] end
@@ -75,13 +77,15 @@ local function draw()
     else
       print(string.format("Kaldirma %s RPM", tostring(tel.lift)))
     end
-    if tel.jumping then print("ZIPLIYOR!") end
+    if tel.jumping then print(tostring(tel.jumping)) end
     if tel.msg and tel.msg ~= "" then print("> " .. tel.msg) end
   end
   print("")
   print("W/S ileri  A/D don")
-  print("Q/E takla  Space zipla")
-  print("Shift turbo  T calistir")
+  print("Q/E takla  T calistir")
+  print("Space/Shift yukari/asagi")
+  print("Ctrl+Space/Shift burun")
+  print("Alt turbo")
   print("R/F yukseklik +/-")
   print("K K acil")
   for i = 1, math.max(#lines, drawn) do
