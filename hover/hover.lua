@@ -363,7 +363,13 @@ local function setup()
       for j, p in ipairs(LIFT_POS) do write(j .. "=" .. p[1] .. " ") end
       print("")
       local p
-      repeat p = LIFT_POS[tonumber(ask("Konum", nil, spin)) or 0] until p
+      while true do
+        local a = ask("Konum (1-9)", nil, spin)
+        p = LIFT_POS[tonumber(a) or 0]
+        for _, q in ipairs(LIFT_POS) do if q[1] == a:lower() then p = q end end
+        if p then break end
+        print("Kosenin numarasini yazin (ornek: 1 = on-sol). alt/ust bir sonraki soruda.")
+      end
       setRPM(m, 0)
       c = { name = m, role = "lift", x = p[2], y = p[3], label = p[1] }
       print("Bu kanal hangi fani donduruyor? (arac DUZ dururken)")
