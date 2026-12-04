@@ -516,56 +516,34 @@ function M.travel(cfg, st, s, cmd, tnow)
 end
 
 -- ---------------------------------------------------------------- kurulum
--- Satir okur; cevap gelene kadar soru (ve varsa aciklama satirlari) 3 sn'de bir tekrar yazilir.
--- Yazilmaya baslanan cevap kaybolmaz, tekrar edilen sorunun yanina yeniden yazilir.
-local REPEAT = 3
-local function readRepeat(prompt, hint)
-  local function show(buf)
-    if hint then for _, l in ipairs(hint) do print(l) end end
-    write(prompt .. buf)
-  end
-  local buf = ""
-  term.setCursorBlink(true)
-  show(buf)
-  local tm = os.startTimer(REPEAT)
-  while true do
-    local e, p = os.pullEvent()
-    if e == "char" or e == "paste" then
-      buf = buf .. p; write(p)
-    elseif e == "key" and (p == keys.enter or p == keys.numPadEnter) then
-      os.cancelTimer(tm)
-      term.setCursorBlink(false)
-      print()
-      return buf
-    elseif e == "key" and p == keys.backspace and #buf > 0 then
-      buf = buf:sub(1, -2)
-      local x, y = term.getCursorPos()
-      if x > 1 then term.setCursorPos(x - 1, y); write(" "); term.setCursorPos(x - 1, y) end
-    elseif e == "timer" and p == tm then
-      print(); show(buf)
-      tm = os.startTimer(REPEAT)
-    end
-  end
+-- Satir okur. anim verilirse cevap gelene kadar arka planda calisir
+-- (ornegin motoru duzenli araliklarla cevirir, boylece bakmaya vakit olur).
+local function readWhile(anim)
+  if not anim then return read() end
+  local a
+  parallel.waitForAny(function() a = read() end, anim)
+  return a
 end
-local function ask(prompt, default, hint)
-  local a = readRepeat(prompt .. (default ~= nil and (" [" .. tostring(default) .. "]") or "") .. ": ", hint)
+local function ask(prompt, default, anim)
+  write(prompt .. (default ~= nil and (" [" .. tostring(default) .. "]") or "") .. ": ")
+  local a = readWhile(anim)
   if a == "" and default ~= nil then return tostring(default) end
   return a
 end
-local function askChoice(prompt, opts, default, hint)
+local function askChoice(prompt, opts, default, anim)
   while true do
-    local a = ask(prompt .. " (" .. table.concat(opts, "/") .. ")", default, hint):lower()
+    local a = ask(prompt .. " (" .. table.concat(opts, "/") .. ")", default, anim):lower()
     for _, o in ipairs(opts) do if o == a then return o end end
     print("Gecersiz secim.")
   end
 end
-local function askYes(prompt, default)
-  return askChoice(prompt, { "e", "h" }, default and "e" or "h") == "e"
+local function askYes(prompt, default, anim)
+  return askChoice(prompt, { "e", "h" }, default and "e" or "h", anim) == "e"
 end
-local function askCorner(allowSkip, question)
-  local hint = { question, "  1=on-sol 2=on-sag 3=arka-sol 4=arka-sag" .. (allowSkip and " 0=hicbiri" or "") }
+local function askCorner(allowSkip, anim)
+  print("  1=on-sol 2=on-sag 3=arka-sol 4=arka-sag" .. (allowSkip and " 0=hicbiri" or ""))
   while true do
-    local n = tonumber(ask("  Kose", nil, hint))
+    local n = tonumber(ask("  Kose", nil, anim))
     if n == 0 and allowSkip then return nil end
     if n and ORDER[n] then return ORDER[n] end
   end
@@ -603,14 +581,6 @@ local function wrapMotor(name)
 end
 local function setRPM(name, rpm) peripheral.call(name, motorFn(name), round(rpm)) end
 local function angleOf(name) return peripheral.call(name, "getTargetAngle") end
--- motoru belli sure dondur; gercek donme suresini dondurur (setRPM bir tick bekler)
-local function spinFor(name, rpm, dur)
-  setRPM(name, rpm)
-  local t0 = now()
-  sleep(math.max(dur - 0.05, 0))
-  setRPM(name, 0)
-  return now() - t0
-end
 
 local function setup()
   term.clear(); term.setCursorPos(1, 1)
@@ -637,9 +607,9 @@ local function setup()
   print("Nav    : " .. (cfg.nav or "yok (otopilot kapali)"))
 
   print("")
-  cfg.front = askChoice("On yonu", { "north", "south", "east", "west" }, cfg.front or "north", {
-    "Drone'u monte ettiginiz (assemble) anda ON tarafi",
-    "hangi yone bakiyordu? (F3 ekraninda Facing)" })
+  print("Drone'u monte ettiginiz (assemble) anda ON tarafi")
+  print("hangi yone bakiyordu? (F3 ekraninda Facing)")
+  cfg.front = askChoice("On yonu", { "north", "south", "east", "west" }, cfg.front or "north")
   local F, R = M.vectors(cfg.front)
 
   cfg.velF, cfg.velS = nil, nil
@@ -658,31 +628,65 @@ local function setup()
   local swivels = namesOfType("swivel_bearing")
   print("")
   print(#motors .. " motor (creative / hiz kontrolcusu) bulundu" .. (#swivels > 0 and (", " .. #swivels .. " swivel bearing") or "") .. ".")
-  readRepeat("Enter...", { "Drone YERDE, kanatlar DUZ (pervaneler yukari", "bakiyor) olmali." })
+  print("Drone YERDE, kanatlar DUZ (pervaneler yukari")
+  print("bakiyor) olmali. Enter...")
+  read()
   cfg.corners = {}
   for _, k in ipairs(ORDER) do cfg.corners[k] = {} end
   local PROBE = 6 -- RPM; 1 sn ~ 36 derece
   local leftover = {}
+  -- pervane testi: cevap gelene kadar 3 sn 48 RPM doner, 1.5 sn durur, tekrar
+  local function pulse(set)
+    return function()
+      while true do set(48); sleep(3); set(0); sleep(1.5) end
+    end
+  end
   for i, m in ipairs(motors) do
     print("")
-    print(("Motor %d/%d yavasca 1 sn donecek, izleyin..."):format(i, #motors))
+    print(("Motor %d/%d: cevap verene kadar yavasca 1 sn"):format(i, #motors))
+    print("donup 1 sn geri donecek, izleyin...")
+    -- net: motorun baslangica gore ne kadar dondugu (RPM x sn); sonunda kanadi geri almak icin
+    local net, cur, curAt = 0, 0, now()
+    local function drive(r)
+      local t = now()
+      net = net + cur * (t - curAt); cur, curAt = r, t
+      setRPM(m, r)
+    end
+    local function moveBy(d)
+      drive(0)
+      if math.abs(d) > 0.05 then drive(sign(d) * PROBE); sleep(math.abs(d) / PROBE); drive(0) end
+    end
     local before = {}
     for _, sw in ipairs(swivels) do before[sw] = angleOf(sw) end
-    local el = spinFor(m, PROBE, 1)
+    drive(PROBE); sleep(1); drive(0)
+    local el = net / PROBE
+    local full = net
     sleep(0.3)
     local best, bestD = nil, 0
     for _, sw in ipairs(swivels) do
       local d = wrap180(angleOf(sw) - before[sw]) -- 359 -> 1 gecisi 2 derece
       if math.abs(d) > 1 and math.abs(d) > math.abs(bestD) then best, bestD = sw, d end
     end
-    local what = askChoice("Secim", { "1", "2", "3" }, best and "2" or nil, {
-      "Ne oldu?",
-      "  1 = bir PERVANE dondu",
-      "  2 = bir KANAT egildi",
-      "  3 = baska bir sey / hicbir sey" })
+    -- cevap gelene kadar: 1 sn bekle, geri (veya ileri) git, tekrar
+    local function wiggle()
+      while true do
+        sleep(1)
+        drive(0)
+        moveBy(((net > full / 2) and 0 or full) - net)
+      end
+    end
+    print("Ne oldu?")
+    print("  1 = bir PERVANE dondu")
+    print("  2 = bir KANAT egildi")
+    print("  3 = baska bir sey / hicbir sey")
+    local what = askChoice("Secim", { "1", "2", "3" }, best and "2" or nil, wiggle)
+    drive(0)
     if what == "2" then
-      local k = askCorner(false, "Hangi kosenin kanadi egildi?")
-      local dir = askChoice("Pervanenin TEPESI hangi yone egildi?", { "on", "arka", "sag", "sol" })
+      print("Hangi kosenin kanadi egildi?")
+      local k = askCorner(false, wiggle)
+      drive(0)
+      local dir = askChoice("Kanat DUZ halinden egilirken pervanenin TEPESI hangi yone gidiyor?", { "on", "arka", "sag", "sol" }, nil, wiggle)
+      drive(0)
       local c = cfg.corners[k]
       c.tiltMotor, c.zero = m, 0
       c.axis = (dir == "on" or dir == "arka") and "f" or "s"
@@ -698,22 +702,27 @@ local function setup()
       else
         -- aci sensoru yok: motorun ne kadar dondugunden aci hesaplanir
         c.swivel, c.rpmDir = nil, 1
-        local deg = tonumber(ask("Yaklasik kac derece egildi?", round(6 * PROBE * el))) or 6 * PROBE * el
+        local deg = tonumber(ask("1 sn'de yaklasik kac derece egiliyor?", round(6 * PROBE * el), wiggle)) or 6 * PROBE * el
+        drive(0)
         rate = math.max(deg, 1) / (PROBE * el)
       end
       c.rate = rate
       c.kTilt = clamp(5 / math.max(rate, 0.1), 0.2, 4)
       print("  -> " .. CORNERS[k].label .. " kanat motoru tamam")
     end
-    -- geri al
-    spinFor(m, -PROBE, el)
+    -- geri al: motoru basladigi yere dondur
+    moveBy(-net)
     if what == "1" then
-      local k = askCorner(false, "Hangi kosenin pervanesi?")
-      print("Pervane 48 RPM ile 3 sn donuyor, hava yonune bakin...")
-      setRPM(m, 48); sleep(3); setRPM(m, 0)
+      local spin = pulse(function(v) setRPM(m, v) end)
+      print("Pervane cevap verene kadar 48 RPM ile 3 sn donup")
+      print("1.5 sn duracak.")
+      print("Hangi kosenin pervanesi?")
+      local k = askCorner(false, spin)
+      setRPM(m, 0)
       local c = cfg.corners[k]
       c.speed = { motor = m }
-      c.speedSign = askYes("Pervane havayi ASAGI itiyor muydu (drone'u kaldiran yon)?", true) and 1 or -1
+      c.speedSign = askYes("Pervane havayi ASAGI itiyor mu (drone'u kaldiran yon)?", true, spin) and 1 or -1
+      setRPM(m, 0)
     elseif what == "3" then
       leftover[#leftover + 1] = m
     end
@@ -735,14 +744,24 @@ local function setup()
   end
   for _, id in ipairs(pods) do
     print("")
-    print("Pod #" .. id .. " pervaneyi 48 RPM ile 3 sn donduruyor...")
-    rednet.send(id, { t = "spd", v = 48 }, POD_PROTO); sleep(3)
-    rednet.send(id, { t = "spd", v = 0 }, POD_PROTO)
-    local k = askCorner(true, "Hangi kosenin pervanesi dondu?")
+    print("Pod #" .. id .. ": pervane cevap verene kadar 48 RPM")
+    print("ile 3 sn donup 1.5 sn duracak, izleyin...")
+    local function podSet(v) rednet.send(id, { t = "spd", v = v }, POD_PROTO) end
+    -- pod 2 sn mesaj almazsa yavaslar: donerken her saniye tekrar gonder
+    local spin = function()
+      while true do
+        for _ = 1, 3 do podSet(48); sleep(1) end
+        podSet(0); sleep(1.5)
+      end
+    end
+    print("Hangi kosenin pervanesi donuyor?")
+    local k = askCorner(true, spin)
+    podSet(0)
     if k then
       local c = cfg.corners[k]
       c.speed = { pod = id }
-      c.speedSign = askYes("Pervane havayi ASAGI itiyor muydu (drone'u kaldiran yon)?", true) and 1 or -1
+      c.speedSign = askYes("Pervane havayi ASAGI itiyor mu (drone'u kaldiran yon)?", true, spin) and 1 or -1
+      podSet(0)
       rednet.send(id, { t = "bind", corner = k }, POD_PROTO)
     end
   end

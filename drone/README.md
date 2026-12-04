@@ -68,13 +68,14 @@ Hız motoru ana gövdedeyse pod gerekmez; kurulum onu doğrudan bulur.
 3. Drone **yerde**, kanatlar **düz** (pervaneler yukarı bakıyor) iken ana bilgisayarda `drone setup` çalıştırın:
    - Önce bulduğu tüm motorları / hız kontrolcülerini (ve pod'ları) 0 RPM'e çeker; yeni konan
      kontrolcüler kendi varsayılan hızıyla dönmez.
-   - Her soru cevaplanana kadar 3 sn'de bir ekrana tekrar yazılır (yazmaya başladığınız cevap silinmez).
+   - Sorulara cevap verene kadar test edilen motor düzenli aralıklarla çalışır, bakmaya vaktiniz olur:
+     kanat/bilinmeyen motor 1 sn ileri, 1 sn geri döner; pervane 48 RPM ile 3 sn döner, 1.5 sn durur.
+     Cevaptan sonra motor durur ve başladığı yere geri döner (kanat düz kalır).
    - Drone'u monte ettiğiniz andaki **ön** yönünü sorar (F3'teki `Facing`).
-   - Gövdedeki her motoru yavaşça 1 sn çevirir ve **ne oldu** diye sorar:
-     - `1` pervane döndü → hangi köşe, hava aşağı mı itiliyor (48 RPM ile 3 sn döndürüp gösterir)
-     - `2` kanat eğildi → hangi köşe, pervanenin tepesi hangi yöne eğildi, yaklaşık kaç derece
+   - Gövdedeki her motoru yavaşça ileri-geri çevirir ve **ne oldu** diye sorar:
+     - `1` pervane döndü → hangi köşe, hava aşağı mı itiliyor
+     - `2` kanat eğildi → hangi köşe, kanat düz hâlinden eğilirken pervanenin tepesi hangi yöne gidiyor, 1 sn'de yaklaşık kaç derece
      - `3` başka bir şey (vinç vb.)
-   - Sonra motoru geri çevirip kanadı düzeltir.
    - Pod'ların pervanelerini sırayla döndürüp hangi köşe olduğunu sorar.
    - `3` dediğiniz motoru vinç olarak seçebilirsiniz.
    - Kumanda cep bilgisayarı ID'lerini sorar (boş bırakırsanız herkes kumanda edebilir).
