@@ -1244,7 +1244,7 @@ function Ctl.blockSet(name, field, value)
   local e = Blocks.get(name)
   if not e then return false, "listede yok: " .. tostring(name) end
   if field == "list" then
-    if value ~= "focus" and value ~= "good" then return false, "liste: focus veya good" end
+    if not Blocks.LISTS[value] then return false, "liste: focus, good veya ignore" end
     e.list = value
   elseif field == "sym" then
     e.sym = tostring(value):sub(1, 1)
@@ -1299,7 +1299,8 @@ alerts                   uyarilar (kayip/takili turtle..)
 deploy|start|pause|recall|stop <ad>
 reset <ad>               rotayi sifirla (bastan basla)
 blocks                   focus / good listeleri
-block add <ad> [focus|good] [simge] [renk]
+block add <ad> [focus|good|ignore] [simge] [renk]
+block move <ad> focus|good|ignore
 block del|move|sym|color <ad> [deger]
   (* joker: "*iron_ore", modlu: "create:zinc_ore")
 outposts                 karakollari listele
@@ -1591,9 +1592,10 @@ CMDS.attach = function(a)
 end
 
 CMDS.blocks = function()
-  for _, list in ipairs({ "focus", "good" }) do
+  for _, list in ipairs({ "focus", "good", "ignore" }) do
     term.setTextColor(colors.yellow)
-    print(list == "focus" and "FOCUS (aranir, asla atilmaz):" or "GOOD TO HAVE (tutulur, envanter dolunca atilir):")
+    print(({ focus = "FOCUS (aranir, asla atilmaz):", good = "GOOD TO HAVE (tutulur, envanter dolunca atilir):",
+      ignore = "IGNORE (listede durur, yokmus gibi davranilir):" })[list])
     for _, e in ipairs(Blocks.entries) do
       if e.list == list then
         term.setTextColor(e.color)
@@ -1612,7 +1614,7 @@ CMDS.block = function(a)
   local sub, name = a[1], a[2]
   local ok, err
   if sub == "add" then
-    if not name then error("block add <ad> [focus|good] [simge] [renk]", 0) end
+    if not name then error("block add <ad> [focus|good|ignore] [simge] [renk]", 0) end
     local color = a[5] and colors[a[5]]
     if a[5] and not color then error("renk: " .. table.concat(Blocks.COLOR_NAMES, " "), 0) end
     ok, err = Ctl.blockAdd(name, a[3] or "focus", a[4] and a[4]:sub(1, 1), color)

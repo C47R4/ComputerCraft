@@ -2,6 +2,8 @@
 --
 --   focus : onemli bloklar. Gorulunce damara kol gonderilir, esyalari asla atilmaz.
 --   good  : "olsa iyi olur". Kazilirsa tutulur, sadece envanter TAMAMEN doluysa atilir.
+--   ignore: listede durur ama yokmus gibi davranilir (aranmaz, tutulmaz, haritada vurgulanmaz).
+--           Bazen lazim olan bir blogu silip tekrar yazmadan gecici olarak kapatmak icin.
 --   (hicbiri) : yakit haric, envantere girdigi anda yere atilir.
 --
 -- Isimler "minecraft:" olmadan yazilabilir. "*" joker karakterdir: "*iron_ore" hem
@@ -24,6 +26,7 @@ B.COLOR_NAMES = { "white", "orange", "magenta", "lightBlue", "yellow", "lime", "
   "lightGray", "cyan", "purple", "blue", "brown", "green", "red", "black" }
 
 local RANK = { focus = 3, good = 2 }
+B.LISTS = { focus = true, good = true, ignore = true }
 
 local BUILTIN = {
   stone = "cobblestone", deepslate = "cobbled_deepslate", grass_block = "dirt",
@@ -62,7 +65,7 @@ function B.find(name)
   if c ~= nil then return c or nil end
   local best
   for _, e in ipairs(B.entries) do
-    if n:find(e.pat) then
+    if e.list ~= "ignore" and n:find(e.pat) then
       if e.list == "focus" then best = e; break end
       best = best or e
     end
@@ -121,7 +124,7 @@ end
 function B.add(name, list, sym, color)
   name = B.norm(name)
   if name == "" then return nil, "blok adi bos" end
-  if list ~= "focus" and list ~= "good" then return nil, "liste: focus veya good" end
+  if not B.LISTS[list] then return nil, "liste: focus, good veya ignore" end
   local e = B.get(name)
   if e then
     e.list = list
@@ -169,7 +172,7 @@ function B.import(list)
   if type(list) ~= "table" then return end
   B.entries = {}
   for _, e in ipairs(list) do
-    if e.name and (e.list == "focus" or e.list == "good") then
+    if e.name and B.LISTS[e.list] then
       B.entries[#B.entries + 1] = { name = B.norm(e.name), list = e.list, sym = e.sym or B.DEFAULT_SYM, color = e.color or B.DEFAULT_COLOR }
     end
   end

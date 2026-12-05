@@ -611,10 +611,13 @@ local function blockEditor(entry)
     y = y + 2
     text(2, y, "Liste:", colors.lightGray)
     local x = btn(12, y, " FOCUS ", st.list == "focus" and colors.lime or colors.gray, function() st.list = "focus" end)
-    btn(x, y, " GOOD TO HAVE ", st.list == "good" and colors.lime or colors.gray, function() st.list = "good" end)
+    x = btn(x, y, " GOOD TO HAVE ", st.list == "good" and colors.lime or colors.gray, function() st.list = "good" end)
+    if x + 8 > W then y = y + 1; x = 12 end   -- dar monitor: alt satira
+    btn(x, y, " IGNORE ", st.list == "ignore" and colors.lime or colors.gray, function() st.list = "ignore" end)
     y = y + 1
-    text(12, y, st.list == "focus" and "aranir, damara kol gider, asla atilmaz"
-      or "tutulur, sadece envanter tamamen dolunca atilir", colors.gray, W - 13)
+    text(12, y, ({ focus = "aranir, damara kol gider, asla atilmaz",
+      good = "tutulur, sadece envanter tamamen dolunca atilir",
+      ignore = "listede kalir ama yokmus gibi: aranmaz, atilir" })[st.list] or "", colors.gray, W - 13)
     y = y + 2
     text(2, y, "Simge:", colors.lightGray)
     x = btn(12, y, " '" .. st.sym .. "' ", st.color, function() end)
@@ -661,12 +664,13 @@ end
 function P.blocksPage()
   P.menu("Blok listeleri (dokun: duzenle)", function()
     local items = {}
-    for _, list in ipairs({ "focus", "good" }) do
-      items[#items + 1] = { label = list == "focus" and "FOCUS - aranir, asla atilmaz"
-        or "GOOD TO HAVE - envanter dolunca atilir", fg = colors.yellow }
+    for _, list in ipairs({ "focus", "good", "ignore" }) do
+      items[#items + 1] = { label = ({ focus = "FOCUS - aranir, asla atilmaz", good = "GOOD TO HAVE - envanter dolunca atilir",
+        ignore = "IGNORE - gecici kapali (yokmus gibi)" })[list], fg = colors.yellow }
       for _, e in ipairs(Blocks.entries) do
         if e.list == list then
-          items[#items + 1] = { label = "[" .. e.sym .. "] " .. e.name, bg = e.color, fn = function() blockEditor(e) end }
+          items[#items + 1] = { label = "[" .. e.sym .. "] " .. e.name, bg = list == "ignore" and colors.gray or e.color,
+            fn = function() blockEditor(e) end }
         end
       end
     end
