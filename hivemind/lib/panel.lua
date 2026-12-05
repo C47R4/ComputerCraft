@@ -263,7 +263,7 @@ local attachMenu   -- asagida tanimlanir (ayarlar menusu kullanir)
 
 ---------------------------------------------------------------- ayarlar menusu
 local CFG_LABEL = {
-  length = "Rota uzunlugu", spread = "Kol araligi", detourMax = "Damar sapmasi",
+  length = "Rota uzunlugu", area = "Kare kenari (oto)", spread = "Kol araligi", detourMax = "Damar sapmasi",
   loaderRadius = "Loader yaricapi", veinMax = "Damar max blok", veinRadius = "Damar yaricapi", veinArms = "Damar basina kol",
   veinReach = "Damar menzili", veinTimeout = "Damar zaman asimi", stepTimeout = "Adim zaman asimi",
   fuelMargin = "Yakit payi", loaderFuelMin = "Loader yakit esigi", feedCount = "Aktarim miktari",
@@ -1247,12 +1247,17 @@ function P.startFlow(e)
   local o = ctl.outposts[e.outpost]
   local step = ctl.autoGeometry(e)
   local det
-  if A and A.band then
-    det = ("Kaldigi yerden devam eder (y=%d, %s yonu). Her rotadan sonra karakola donup bosaltir ve yakit alir.")
-      :format(A.band.top, U.dirName(ctl.AUTO_DIRS[A.dir or 1]))
+  local I = ctl.autoInfo(e)
+  if A and A.band and I and I.lanes then
+    det = ("Kaldigi yerden devam eder (y=%d, serit %d/%d). Kare bitince alt kata iner; envanter/yakit icin karakola donup devam eder.")
+      :format(I.y, I.lane or 1, I.lanes)
+  elseif A and A.band then
+    det = ("Kaldigi yerden devam eder (y=%d)."):format(A.band.top)
   else
-    det = ("Karakol %s'in altindan baslar (ilk kat y=%d). Dogu, guney, bati, kuzey yonlerinde %d blok kazarak gider, %d blok asagi inip donuste de kazar (damarlar dahil); karakolda bosaltip yakit alir. 4 yon bitince alttaki katlara iner.")
-      :format(o.name, o.autoNext or (o.pos.y - 5), e.cfg.length or 256, step)
+    local a, b = ctl.laneSpan(e)
+    local S = e.cfg.area or 64
+    det = ("Karakol %s'in altindan baslar (ilk kat y=%d). Karakolu ortalayan %dx%d karede %d blok arayla yilan gibi seritler kazar (kanat genisligi %d), kat bitince %d blok inip kareyi ters yonde kazar; sonra karakolda bosaltip yakit alir ve alttaki katlara iner.")
+      :format(o.name, o.autoNext or (o.pos.y - 5), S, S, b - a + 1, b - a + 1, step)
   end
   P.confirm(e.name .. " kaziya baslasin mi?", function() try(ctl.autoStart(e)) end, det)
 end
@@ -1354,8 +1359,8 @@ local function drawStatus(ctl, e, sx, y, SW)
   for i = 1, math.min(2, #lines) do text(sx, y, lines[i], colors.lightGray, SW); y = y + 1 end
   local I = ctl.autoInfo(e)
   if I and I.y and not e.parent then
-    text(sx, y, ("Kat y=%d  %s %s(%s/4)  %d rota"):format(I.y, dirTr(ctl.AUTO_DIRS[I.dirIdx or 1]),
-      I.leg == 1 and "gidis " or (I.leg == 2 and "donus " or ""), tostring(I.dirIdx), I.routes),
+    text(sx, y, ("Kat y=%d  %s %sserit %s/%s  %d rota"):format(I.y, dirTr(I.heading),
+      I.leg == 1 and "ust " or (I.leg == 2 and "alt " or ""), tostring(I.lane or "-"), tostring(I.lanes or "-"), I.routes),
       auto and colors.white or colors.gray, SW)
     y = y + 1
   end

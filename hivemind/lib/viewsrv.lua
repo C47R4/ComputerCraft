@@ -67,7 +67,10 @@ local function teamOf(ctl, e)
   end
   t.prog = prog or 0
   local I = ctl.autoInfo(e)
-  if I and I.y then t.autoY, t.autoDir, t.autoIdx, t.routes, t.autoLeg = I.y, I.dirName, I.dirIdx, I.routes, I.leg end
+  if I and I.y then
+    t.autoY, t.autoDir, t.autoIdx, t.routes, t.autoLeg = I.y, I.dirName, I.dirIdx, I.routes, I.leg
+    t.autoN = I.lanes   -- kare desen: serit sayisi (autoIdx = serit)
+  end
   local T = e.trip
   if T and T.start and not e.parent then
     local mined = 0

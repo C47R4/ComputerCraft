@@ -144,14 +144,27 @@ end
 -- Yan tarama: spread=1 iken kollar bitisik, sadece en distakiler disari bakar. spread>1 iken her kol
 -- iki yanina bakar; spread>=3 iken liderin yanlari kollarin taramasina girmez, lider de bakar.
 -- (spread<=3 tum koridoru tarar; daha genis aralikta kollarin arasinda taranmayan seritler kalir.)
+-- spread=1 iken her miner, yaninda baska miner olmayan tarafa bakar: tam grupta sadece L3 sola,
+-- R3 saga bakar; eksik kanatli grupta (ornegin R kollari yok) en distaki kol / lider o tarafi tarar,
+-- boylece gorulen koridor (otomatik kazinin serit genisligi) kanat sayisina gore en genis olur.
 function Unit:sideScan(slot)
   if self.kind == "solo" then return "both" end
+  if IS_LOADER[slot] then return nil end
   local sp = self.cfg.spread or 1
-  if sp > 1 and slot ~= "leader" and not IS_LOADER[slot] then return "both" end
+  if sp > 1 and slot ~= "leader" then return "both" end
   if sp >= 3 and slot == "leader" then return "both" end
-  if slot == "L3" then return "left" end
-  if slot == "R3" then return "right" end
-  return nil
+  if sp > 1 then return nil end
+  local side, i = slot:sub(1, 1), tonumber(slot:sub(2)) or 0
+  local function has(s, k) return k == 0 and self.slots.leader ~= nil or (k >= 1 and k <= 3 and self.slots[s .. k] ~= nil) end
+  local left, right
+  if slot == "leader" then
+    left, right = not has("L", 1), not has("R", 1)
+  else
+    local inner, outer = has(side, i - 1), has(side, i + 1)
+    if side == "L" then left, right = not outer, not inner else left, right = not inner, not outer end
+  end
+  if left and right then return "both" end
+  return left and "left" or (right and "right" or nil)
 end
 
 ---------------------------------------------------------------- yardimcilar
@@ -436,6 +449,7 @@ function Unit:convoySafe(dest, st, opts, near)
 end
 
 -- opts.order: eksen sirasi; opts.approach: hedefe bu yonde (U.DIRS) duz bir son bolumle yaklas
+-- opts.back: duz son bolumun uzunlugu (varsayilan 14)
 function Unit:convoy(dest, st, opts)
   opts = opts or {}
   local leader = self:member("leader")
@@ -448,7 +462,7 @@ function Unit:convoy(dest, st, opts)
     -- yaklasma noktasi 2 blok yanda, boylece yol son hatla cakismaz
     local h = U.DIRS[opts.approach]
     local rx, rz = -h.z, h.x
-    local back = 14
+    local back = opts.back or 14
     local w2 = { x = dest.x - h.x * back, y = dest.y, z = dest.z - h.z * back }
     local w1 = { x = w2.x + rx * 2, y = w2.y, z = w2.z + rz * 2 }
     path = axisPath(P0, w1, order)
@@ -749,8 +763,18 @@ function Unit:deploy()
     if f and self:leaveOutpost(o, f, st) == nil then return end
   end
 
-  -- 0) Uzaksa (ornegin karakoldan) once konvoyla formasyonun arkasina gel
-  if self.kind ~= "solo" and U.manhattan(leader.pos, self:slotPos("leader")) > 24 then
+  -- 0a) Serit donusu (otomatik kazi, yilan desen / alt kata inis): ekip bir onceki seridin
+  --     sonunda, yeni formasyon hemen yaninda ve ters yone bakiyor. Herkes ayni anda yerine
+  --     gitmeye calisirsa loaderlar (sira ters dondugu icin) birbirinin yolunu tikar. Bunun
+  --     yerine lider U cizerek yeni seride gecer ve yerine oturur; tren arkasindan gelir,
+  --     loaderlar (M, S1, S2) sirayla tam kendi yerlerinde durur, kollar arkadan yerlesir.
+  local turn = self.laneTurn
+  self.laneTurn = nil
+  if turn and self.kind ~= "solo" and U.manhattan(leader.pos, self:slotPos("leader")) <= 40 then
+    local okc = self:convoySafe(self:slotPos("leader"), st, { approach = self.heading, back = 4 }, 8)
+    if okc == nil then return end
+  -- 0b) Uzaksa (ornegin karakoldan) once konvoyla formasyonun arkasina gel
+  elseif self.kind ~= "solo" and U.manhattan(leader.pos, self:slotPos("leader")) > 24 then
     local okc = self:convoySafe(self:worldPos(self.s - 9, self.d), st, { approach = self.heading })
     if okc == nil then return end
   end
@@ -1389,8 +1413,9 @@ function Unit:mineTick()
     if self.s >= self.cfg.length then
       self.routeDone = true
       if self.chainNext and self.ctl.autoOn(self) then
-        -- otomatik kazi bir sonraki (alt kattaki donus) rotasini buradan baslatacak
-        self:setState("ready", "Gidis bitti, alt kattan donus rotasi bekleniyor")
+        -- otomatik kazi bir sonraki seridi (ya da alt kati) buradan baslatacak
+        self.laneTurn = true
+        self:setState("ready", "Serit bitti, siradaki serit bekleniyor")
         return
       end
       self.autoResume = false
@@ -1409,6 +1434,7 @@ end
 ---------------------------------------------------------------- eve donus
 function Unit:recall()
   local st = "recalling"
+  self.laneTurn = nil
   if self.s > 0 then self.resumeS = self.s end
   self.ops, self.busy, self.queue = {}, {}, {}
   -- karakol bagliysa dogrudan karakola git (miner'lar kazar, loaderlar onlarin tunellerini izler)

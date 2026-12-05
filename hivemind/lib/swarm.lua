@@ -13,7 +13,7 @@ local U = require("lib.util")
 local Swarm = {}
 Swarm.__index = Swarm
 
-Swarm.DEFAULTS = { layerGap = 3, maxLag = 2, length = 256, lookAhead = 5 }
+Swarm.DEFAULTS = { layerGap = 3, maxLag = 2, length = 256, lookAhead = 5, area = 64 }
 Swarm.MIN_GROUPS = 2
 
 function Swarm.new(ctl, name, data)

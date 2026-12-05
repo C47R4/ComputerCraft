@@ -587,13 +587,13 @@ local script = {
   { 4, "outposts" },
   -- solo: tek miner, otomatik kazi (terminalden)
   { 5, "solo kazmaci 3" },
-  { 6.5, "set kazmaci length 30" },
+  { 6.5, "set kazmaci area 12" },
   { 6.7, "attach kazmaci base" },
   { 7, "baslat kazmaci" },
   -- suru: kalan turtle'lar 2 gruba bolunur; panelden BASLAT
   { 8, "autoswarm alpha 2" },
   { 8.5, "attach alpha base" },
-  { 10, "set alpha length 40" },
+  { 10, "set alpha area 24" },
   { 15, "units" },
   { 20, "blocks" },
   { 20.5, "info alpha" },
@@ -622,7 +622,7 @@ touchSeq(170, { "KAPAT", "alpha", "ELLE", "GERI", "MENU", "TURTLE'LAR", "GERI", 
 touchSeq(700, { "KAPAT", "alpha", "DURDUR", "EVET" })
 SCREENS = { 30, 152, 160, 170.5, 171, 400, 701, 702, 1000, 1200, 1499 }
 -- elle kontrol menusu (otomatik kapaliyken) ve uyarilar sayfasi
-touchSeq(870, { "KAPAT", "alpha", "BASLAT", "EVET" })
+touchSeq(950, { "KAPAT", "alpha", "BASLAT", "EVET" })
 SCREENS[#SCREENS + 1] = 1050
 SCREENS[#SCREENS + 1] = 1100
 touchSeq(1060, { "KAPAT", "alpha", "UYARI" })

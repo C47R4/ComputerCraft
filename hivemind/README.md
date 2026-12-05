@@ -258,7 +258,7 @@ Ana ekran solda kuş bakışı harita, sağda seçili ekibin kartı:
  alpha (SURU, 2 grup)  K:base           <- ad, tür, bağlı karakol
  [KAZIYOR] OTOMATIK KAZI                <- durum
  Suru kaziya basladi                    <- son mesaj / dönüş sebebi
- Kat y=52  DOGU (1/4)  0 rota bitti     <- otomatik kazının yeri
+ Kat y=52  DOGU ust serit 3/8  2 rota  <- otomatik kazının yeri (kat, şerit)
  Rota [##########----------]  48%       <- rota ilerlemesi
  Ekip 13/13 cevrimici  min yakit 1.976
  Sefer 14 dk  1.204 blok kirildi
@@ -382,30 +382,44 @@ update github [id]  -- turtle dosyalarını GitHub'dan (main) agent_src'ye indir
 ### Otomatik kazı
 
 Karakola bağlı bir solo, grup veya sürü `BASLAT` ile otomatik kazar. Kazı karakolun 5 blok altından başlar.
-Her yön (doğu, güney, batı, kuzey) bir **gidiş-dönüş**tür:
+Her katta karakolu ortalayan `area` × `area` (varsayılan 64×64) blokluk bir **kare** yılan gibi şeritlerle
+baştan sona taranır; eski "+" desenindeki gibi 4 kol arasında kazılmamış alan kalmaz:
 
 ```
- yan görünüm (doğu)
- karakol
-   |
-   +==gidiş (kat y)=========================>  rota sonu
-                                              |  kat aralığı kadar iner
-   <==dönüş (kat y - aralık), kazarak==========+
-   |
-   karakola çıkış: boşalt, yakıt al, sıradaki yön
+ üstten görünüm (bir kat, area kenarlı kare, K = karakol)
+   ==@=========================>   şerit 1  (doğu)
+   <===========================+   şerit 2  (batı)  şeritler arası = ekibin gördüğü genişlik
+   +===========K===============>   şerit 3
+   <===========================+   şerit 4
+   ...
 ```
 
-Gidiş bitince ekip karakola boş tünelden dönmez; bir alt kata (solo/grup 3 blok, sürü katman sayısı ×
-`layerGap` blok) inip karakola doğru **kazarak** döner. Dönüş de normal kazıdır: cevher görülünce damara kol
-gider, skor tablosunda sayılır. Böylece her yolculukta iki kat kazılır. 4 yön bitince alttaki boş kat çiftine
-inilir. **Aynı karakola bağlı birden fazla ekip aynı anda otomatik kazabilir**: her ekip karakolun
+- **Şerit aralığı ekibin kanat genişliğidir**: ekip her adımda kazdığı koridoru ve iki yanını görür,
+  şeritler bu görülen bant kadar aralıklı açılır, böylece aradaki bloklar da taranır (cevher görülünce kol gider).
+  - Solo: 1 blok tünel + iki yanı → **3** blok.
+  - Grup (`spread=1`, 7 miner): 7 blok koridor + en dış kolların yanları → **9** blok. `spread` arttıkça büyür
+    (`spread=2` → 15, `spread=3` → 21).
+  - Eksik kanatlı grup: yanında miner olmayan en dış kol (ya da lider) o tarafı tarar; şerit buna göre daralır
+    (ör. lider + L1-L3 → 6 blok, R1 de varsa 7 blok).
+  - Sürü: tüm grupların **ortak** gördüğü bant (en dar grup belirler). Grupları dengeli kurmak şeridi genişletir.
+  - Hesaplanan genişlik `auto` komutunda (`gen`) ve `BASLAT` onayında görünür.
+- Şerit bitince ekip karakola dönmez: yanındaki şeride geçip ters yöne kazar. Grup/sürü U dönüşünü konvoyla
+  yapar (lider yeni şeride geçer, loaderlar sırayla yerine oturur, kollar arkadan yerleşir).
+- Kare bitince bir alt kata (solo/grup 3 blok, sürü katman sayısı × `layerGap` blok) inilir ve kare **ters yönde**
+  taranır (karenin bittiği köşeden başlar). Böylece her yükseklik boşluksuz kazılır. İki kat bitince ekip
+  karakola döner, boşaltır, yakıt alır ve alttaki boş kat çiftine iner.
+- Envanter dolar ya da yakıt azalırsa ekip karakola gidip hizmet alır ve **aynı şeritte kaldığı yerden** devam eder.
+- `area` kat başına değil, bir sonraki kat çiftinden itibaren geçerli olur (yarım kalan kat aynı şeritlerle biter).
+  Otomatik kazı açıkken `length` (şerit uzunluğu) kareden hesaplanır, elle değiştirilemez.
+
+**Aynı karakola bağlı birden fazla ekip aynı anda otomatik kazabilir**: her ekip karakolun
 altında kendine ayrı bir kat bandı ayırır, birbirinin katına girmez. Karakol sıradaki boş katı hatırlar
 (karakol sayfasında `siradaki kat`: dokununca **sıfırlanabilir** ya da **başka bir y'ye ayarlanabilir**; üstteki katlar
 zaten kazılıysa daha derin bir y yazın. Terminal: `outpost depth <karakol> <y|reset>`).
 
 - `DURDUR`: otomatik kapanır, ekip karakola döner (yakıt için dönüyorsa hizmetten sonra devam etmez).
-- Tekrar `BASLAT`: yarım kalan rotaya kaldığı yerden devam eder.
-- Takılan rota 30 sn sonra yeniden denenir, 3 denemeden sonra atlanır. Bedrock'a yaklaşınca kazı biter.
+- Tekrar `BASLAT`: yarım kalan şeride kaldığı yerden devam eder.
+- Takılan şerit 30 sn sonra yeniden denenir, 3 denemeden sonra atlanır. Bedrock'a yaklaşınca kazı biter.
 - Otomatik kazıdaki ekip elle yönetilemez (`ELLE` menüsü önce otomatiği kapatmayı önerir); başlangıç ve yön
   ayarları otomatik kazı tarafından yönetilir. Diğer ekipler etkilenmez.
 
@@ -423,6 +437,7 @@ Sadece bu özelliği bilen (ajan sürüm ≥ 2) turtle'lar güncellenebilir; esk
 | Anahtar | Varsayılan | Açıklama |
 |---|---|---|
 | `length` | 256 | Rota uzunluğu (tüm gruplara uygulanır) |
+| `area` | 64 | Otomatik kazı: karakolu ortalayan karenin kenarı (blok) |
 | `layerGap` | 3 | Katmanlar arası dikey mesafe |
 | `maxLag` | 2 | Bir grubun diğerlerinden en fazla kaç adım önde olabileceği |
 
@@ -433,7 +448,8 @@ her grupta ayrı yapılabilir.
 
 | Anahtar | Varsayılan | Açıklama |
 |---|---|---|
-| `length` | 256 | Rota uzunluğu (blok) |
+| `length` | 256 | Rota uzunluğu (blok). Otomatik kazıda şerit uzunluğu kareden hesaplanır |
+| `area` | 64 | Otomatik kazı: karakolu ortalayan karenin kenarı (blok). Sürüde sürünün ayarı geçerlidir |
 | `spread` | 1 | Kollar arası yanal mesafe. >1 daha geniş tarar (tüneller arasında duvar kalır; kollar ve gerekirse lider yanlarına bakar, 3'e kadar arada taranmayan blok kalmaz; daha genişte kalır). Yana kaymada lider loaderların yolunu açar |
 | `detourMax` | 4 | Damar için rotadan en fazla sapma (0 = sapma yok) |
 | `loaderRadius` | 1 | Chunky turtle yükleme yarıçapı (chunk) |

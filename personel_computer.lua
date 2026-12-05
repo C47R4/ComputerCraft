@@ -687,9 +687,14 @@ local function pageTeam(name)
   if t.state == "recalling" and t.returnWhy then msg = "Donus sebebi: " .. t.returnWhy end
   if msg ~= "" then para(msg, colors.lightGray, nil, 1) end
   if t.autoY then
-    local leg = t.autoLeg and (t.autoLeg == 2 and " donus" or " gidis") or ""
-    R({ T((" Kat y=%d %s (%s/4)%s"):format(t.autoY, DIR_NAME_TR[t.autoDir] or tostring(t.autoDir or "?"),
-      tostring(t.autoIdx or "?"), leg), colors.white) })
+    if t.autoN then
+      local leg = t.autoLeg and (t.autoLeg == 2 and " alt kat" or " ust kat") or ""
+      R({ T((" y=%d%s serit %s/%d"):format(t.autoY, leg, tostring(t.autoIdx or "?"), t.autoN), colors.white) })
+    else
+      local leg = t.autoLeg and (t.autoLeg == 2 and " donus" or " gidis") or ""
+      R({ T((" Kat y=%d %s (%s/4)%s"):format(t.autoY, DIR_NAME_TR[t.autoDir] or tostring(t.autoDir or "?"),
+        tostring(t.autoIdx or "?"), leg), colors.white) })
+    end
     R({ T((" %d rota bitti"):format(t.routes or 0), colors.lightGray) })
   end
   local pct = ("%3d%%"):format(math.floor((t.prog or 0) * 100 + 0.5))
