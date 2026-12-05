@@ -6,6 +6,7 @@ Yerden belli bir yükseklikte süzülen, klavye ya da tabletten sürülen araç.
   Ne kadar hızlı dönerse araç o kadar yüksekte durur.
 - **İleri / geri itici**
 - **Sağ / sol itici** (burunda): aracı sağa / sola döndürür.
+- **Takla itici** (isteğe bağlı, burnun sağında): Q ile aracı ters / düz çevirir.
 
 Her itici bir **Rotation Speed Controller** ile sürülür (creative motor da olur). Elektrik
 motorunu anahtarla en yüksek hıza ayarlayın, hızı kontrolcü belirler.
@@ -17,7 +18,7 @@ motorunu anahtarla en yüksek hıza ayarlayın, hızı kontrolcü belirler.
 | Create: Avionics + Avionics Controller, bilgisayara **düz kablo** ile | Kontrolcüleri ve sensörleri bilgisayara bağlar | evet |
 | Ender modem (araç bilgisayarı, pod'lar, tablet) | Tablet ve pod bağlantısı | tablet / pod için evet |
 | Velocity Sensor, **ileri** eksende | W/S hedef hıza gider, bırakınca fren yapar | önerilir |
-| Gimbal Sensor | A/D bırakınca dönmeyi durdurur | önerilir |
+| Gimbal Sensor | A/D bırakınca dönmeyi durdurur; takla için hangi tarafın üstte olduğunu ölçer | önerilir |
 
 İleri sensör yoksa W/S iticiyi doğrudan tam güçte sürer, bırakınca itici durur (araç süzülerek yavaşlar).
 Gimbal yoksa A/D bırakınca araç dönmeye devam edebilir (ters yöne basıp durdurun).
@@ -44,8 +45,9 @@ ana bilgisayarın seviyesine iple bağlı ayrı bir seviyedeyse, o seviyeye kü�
    - Aracı monte ettiğiniz anda **ön** tarafın baktığı yönü sorar (F3'teki `Facing`). Sensörü olan
      pod seviyesinin ön yönünü de ayrıca sorar (genelde aynıdır, Enter).
    - Her kontrolcüyü cevap verene kadar 48 RPM ile 3 sn döndürüp 1.5 sn durdurur ve **hangi itici**
-     olduğunu sorar (1 yukarı, 2 ileri/geri, 3 sağ/sol; pod'dakiler `pod#ID:` ile yazılır). Sonra
-     yönünü sorar: yukarı kaldırıyor mu / ileri mi itiyor / burnu sağa mı itiyor.
+     olduğunu sorar (1 yukarı, 2 ileri/geri, 3 sağ/sol, 4 takla; pod'dakiler `pod#ID:` ile yazılır).
+     Sonra yönünü sorar: yukarı kaldırıyor mu / ileri mi itiyor / burnu sağa mı itiyor / burnun
+     sağını yukarı mı itiyor.
    - Tablet ID'lerini (boş = herkes) ve aracın adını sorar.
 5. `hover` ile başlatın (yeniden açılışta kendiliğinden başlar). Tablette `tablet` ilk açılışta
    aracı arar, listeden seçersiniz.
@@ -58,13 +60,14 @@ ana bilgisayarın seviyesine iple bağlı ayrı bir seviyedeyse, o seviyeye kü�
 | W / S | İleri / geri |
 | A / D | Sola / sağa dön |
 | Space / Shift | Yukarı / aşağı (yukarı iticinin hızı; bırakınca kalır ve kaydedilir) |
-| K, K | Acil durdurma (1.5 sn içinde iki kez): bütün iticiler hemen durur |
+| Q | Takla (aşağıya bakın). Basılı tutulursa başarana kadar dener |
+| K, K | Acil durdurma (1.5 sn içinde iki kez): bütün iticiler hemen durur (takla dahil) |
 
 İleri ve sağ/sol itici, yukarı itici tam hıza çıkınca çalışır.
 
 **Tablet dokunmatik:** `GAZ -` / `GAZ +` gazı %25'lik adımlarla ayarlar ve bırakınca **kalır**
 (sabit hızla gider); `DUR` gazı sıfırlar. `< SOL` / `SAG >` ve `ASAGI` / `YUKARI` basılı tutulur.
-`CALISTIR` / `DURDUR`, `ACIL` (iki kez). Klavyeli tablette W/S basılıyken gazı geçersiz kılar,
+`TAKLA` basılı tutulur (Q gibi). `CALISTIR` / `DURDUR`, `ACIL` (iki kez). Klavyeli tablette W/S basılıyken gazı geçersiz kılar,
 `R` gazı sıfırlar, `Backspace` araç değiştirir.
 
 Güvenlik: tabletten 1 sn komut gelmezse araç gazı ve yön tuşlarını bırakılmış sayar (yerinde süzülür).
@@ -78,6 +81,22 @@ dönmeyi kendiliğinden durdurur. Gimbal'in dönüşü hangi işaretle ölçtü�
 **ilk dönüşlerde öğrenilir**: çalıştırdıktan sonra A ya da D ile biraz (30°+) dönün. Ekranda
 "Donus durdurma: acik" yazınca hazırdır; değer kaydedilir. Dönüş durdurma sallanıyorsa
 `yawDamp`'ı düşürün, yetersizse artırın.
+
+## Takla (Q)
+
+- Q'ya basınca gimbal'den aracın hangi tarafının üstte olduğu okunur; hedef bunun tersidir
+  (düzse ters, tersse düz). Takla iticisi tam güçte çalışır, araç yan yatma noktasını (90°)
+  geçince durur; gerisini aracın kendi momentumu tamamlar.
+- **Q'ya bir an basıldıysa** ve takla `flipTime` (1.5 sn) içinde olmadıysa itici durur, **tekrar
+  denemez**. Takladan sonra da araç hiçbir zaman kendi kendine düzeltilmeye çalışılmaz.
+- **Q basılı tutulursa** başarısız denemeden sonra `flipPause` (0.7 sn) bekleyip tekrar dener; araç
+  geri düşerse yine dener. Bir yere sıkışınca çıkmak için kullanılabilir. Bırakınca biter.
+- Takla motor kapalıyken (T ile çalıştırmadan) de çalışır. Acil durdurma (K, K) taklayı da keser.
+- Araç terse dönünce A/D yine dünyaya göre aynı yöne döndürür (`flipSteer`) ve dönüş durdurma
+  da buna göre çalışır. Ekranda `Durus: DUZ / TERS / YAN` yazar.
+- Gimbal yoksa Q takla iticisini `flipTime` kadar çalıştırır (hangi tarafın üstte olduğu bilinemez).
+- Takla fazla gelip araç tam tur atıyorsa `hover ayar flipCut -0.5` (itici 60°'de durur);
+  az gelip geri düşüyorsa `hover ayar flipCut 0.5` (120°'de durur).
 
 ## Ayar (`/hover.cfg`)
 
@@ -101,6 +120,11 @@ hover ayar sideMax varsayilan
 | `steerSign` | 1 | A/D ters çalışıyorsa -1 |
 | `yawDamp` | 3 | A/D bırakınca dönmeyi durdurma gücü. 0 = kapalı |
 | `yawSign` | 0 (öğrenilir) | Gimbal dönüş yönü. Yanlış öğrendiyse `hover ayar yawSign 0` |
+| `flipSteer` | true | Araç tersken A/D'yi ters çevir (D yine sağa döndürsün) |
+| `flipRPM` | 256 | Takla iticisinin hızı |
+| `flipTime` | 1.5 | Bir takla denemesinin en uzun süresi (sn) |
+| `flipPause` | 0.7 | Q basılıyken denemeler arası bekleme (sn) |
+| `flipCut` | 0 | İticinin durduğu nokta: 0 = 90°, eksi = daha erken, artı = daha geç |
 
 ## Sorun giderme
 

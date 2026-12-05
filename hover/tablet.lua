@@ -2,9 +2,9 @@
 -- Kullanim: tablet       -> kayitli araca baglan (yoksa arar)
 --           tablet ara   -> yeniden arac ara
 --
--- Dokunmatik: GAZ -/+ (kademeli, birakinca kalir), DUR, SOL/SAG ve ASAGI/YUKARI (basili tut),
+-- Dokunmatik: GAZ -/+ (kademeli, birakinca kalir), DUR, SOL/SAG, ASAGI/YUKARI ve TAKLA (basili tut),
 --             CALISTIR/DURDUR, ACIL (1.5 sn icinde 2 kez).
--- Klavye: W/S ileri-geri (basili), A/D sol-sag, Space/Shift yukari-asagi, T calistir/durdur,
+-- Klavye: W/S ileri-geri (basili), A/D sol-sag, Space/Shift yukari-asagi, Q takla, T calistir/durdur,
 --         K K acil, R gaz 0, Backspace arac degistir.
 
 local PROTO = "hover_motor"
@@ -90,6 +90,7 @@ local KEYMAP = {
   [keys.w] = { "thr", 1 }, [keys.s] = { "thr", -1 },
   [keys.d] = { "turn", 1 }, [keys.a] = { "turn", -1 },
   [keys.space] = { "up", 1 }, [keys.leftShift] = { "up", -1 },
+  [keys.q] = { "flip", 1 },
 }
 
 -- dugmeler: x1,y1,x2,y2 ekran boyuna gore yerlesir
@@ -103,8 +104,9 @@ local buttons = {
   { id = "right", x1 = half + 1, x2 = W, y1 = 11, y2 = 13, label = "SAG >", bg = colors.lightBlue, hold = { "turn", 1 } },
   { id = "down", x1 = 1, x2 = half - 1, y1 = 15, y2 = 16, label = "ASAGI", bg = colors.cyan, hold = { "up", -1 } },
   { id = "up", x1 = half + 1, x2 = W, y1 = 15, y2 = 16, label = "YUKARI", bg = colors.cyan, hold = { "up", 1 } },
-  { id = "arm", x1 = 1, x2 = half - 1, y1 = 18, y2 = 19, label = "CALISTIR", bg = colors.green },
-  { id = "kill", x1 = half + 1, x2 = W, y1 = 18, y2 = 19, label = "ACIL", bg = colors.red },
+  { id = "arm", x1 = 1, x2 = third, y1 = 18, y2 = 19, label = "CALISTIR", bg = colors.green },
+  { id = "flip", x1 = third + 2, x2 = W - third - 1, y1 = 18, y2 = 19, label = "TAKLA", bg = colors.purple, hold = { "flip", 1 } },
+  { id = "kill", x1 = W - third + 1, x2 = W, y1 = 18, y2 = 19, label = "ACIL", bg = colors.red },
 }
 -- kucuk ekranda (H<20) dugmeleri yukari sik
 if H < 20 then
@@ -117,7 +119,7 @@ end
 local function linked() return tel and os.clock() - telAt < 2 end
 
 local function command()
-  local c = { t = "cmd", thr = gas, turn = 0, up = 0 }
+  local c = { t = "cmd", thr = gas, turn = 0, up = 0, flip = 0 }
   local keyThr = 0
   for k in pairs(held) do
     local m = KEYMAP[k]
@@ -162,6 +164,10 @@ local function draw()
     at(1, 2, state, col(tel.armed and colors.lime or colors.lightGray, colors.white))
     at(W - 11, 2, ("yuks. %3d"):format(round(tel.base or 0)), colors.white)
     at(1, 3, ("Hiz %s"):format(tel.vf and ("%+.1f m/s"):format(tel.vf) or "-"), colors.white)
+    if tel.up then
+      local o = tel.up >= 0.5 and "DUZ" or (tel.up <= -0.5 and "TERS" or "YAN")
+      at(W - #o - 6, 3, "Durus " .. o, col(tel.up >= 0.5 and colors.white or colors.yellow, colors.white))
+    end
     at(1, 4, ("Itici Y%d I%+d S%+d"):format(round(tel.lift or 0), round(tel.fwd or 0), round(tel.side or 0)):sub(1, W), colors.white)
   end
   -- gaz cubugu
@@ -177,7 +183,7 @@ local function draw()
   term.setBackgroundColor(colors.black)
   for _, b in ipairs(buttons) do drawButton(b, touch == b) end
   term.setBackgroundColor(colors.black)
-  local line = (note and os.clock() - noteAt < 3) and note or (linked() and (tel.msg or "") ~= "" and tel.msg) or "WASD Spc/Shf T K R"
+  local line = (note and os.clock() - noteAt < 3) and note or (linked() and (tel.msg or "") ~= "" and tel.msg) or "WASD Spc/Shf Q T K R"
   at(1, H, tostring(line):sub(1, W), colors.lightGray, colors.black)
 end
 
