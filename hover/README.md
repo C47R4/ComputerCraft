@@ -9,6 +9,22 @@ sürülen araç.
 - Hiçbiri eğilmez. Her itici bir **Rotation Speed Controller** ile sürülür (toplam 5; creative
   motor da olur). Elektrik motorunu anahtarla en yüksek hıza ayarlayın, hızı kontrolcü belirler.
 
+### İticiler başka seviyedeyse (iple bağlı platform): pod bilgisayarı
+
+Avionics Controller sadece **kendi** seviyesindeki (sublevel) blokları görür. Köşe iticileri ana
+bilgisayarın seviyesine iple bağlı ayrı bir seviyedeyse ana bilgisayar onların kontrolcülerini göremez.
+O seviyeye küçük bir **pod bilgisayarı** koyun:
+
+- Bilgisayar kontrolcülere değsin ya da o seviyedeki avionics controller'a düz kabloyla bağlı olsun
+  (bilgisayarda wired modem). Üstünde **ender modem** olsun. `install.lua pod` ile kurun.
+- Bir pod birden çok kontrolcü sürer: 4 köşe aynı seviyedeyse **tek pod yeter**. Köşeler ayrı ayrı
+  seviyedeyse her birine bir pod.
+- O seviyede **gimbal** ya da **velocity sensor** varsa pod onları da okuyup ana bilgisayara gönderir.
+  **Gimbal'i köşe iticilerinin olduğu seviyeye koyun**: denge o platformun eğimine göre yapılır.
+- Bağlantı koparsa pod 1 sn son hızda kalır, sonra yavaşlar (20 RPM/sn) ve araç süzülerek iner.
+  Ana bilgisayar da pod 2 sn sessiz kalırsa aracı durdurur.
+- Pod başka araca bağlıysa: pod'da `pod reset`, sonra `hover setup`.
+
 ## Gerekenler
 
 | Parça | Neden | Zorunlu mu |
@@ -24,15 +40,18 @@ sürülen araç.
 ## Kurulum
 
 1. Araç bilgisayarı: `wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hover/install.lua motor`
-2. Tablet (cep bilgisayarı): `wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hover/install.lua tablet`
-3. Araç **yerde** iken araç bilgisayarında `hover setup`:
-   - Bütün kontrolcüleri 0 RPM'e çeker.
-   - Aracı monte ettiğiniz anda **ön** tarafın baktığı yönü sorar (F3'teki `Facing`).
+2. Pod (gerekiyorsa, her biri): `wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hover/install.lua pod`, sonra `pod` (açık kalsın)
+3. Tablet (cep bilgisayarı): `wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hover/install.lua tablet`
+4. Araç **yerde** iken araç bilgisayarında `hover setup`:
+   - Pod'ları bulup bu araca bağlar, kendi ve pod'lardaki bütün kontrolcüleri 0 RPM'e çeker.
+   - Birden çok gimbal varsa hangisinin kullanılacağını sorar (köşe iticilerinin seviyesindekini seçin).
+   - Aracı monte ettiğiniz anda **ön** tarafın baktığı yönü sorar (F3'teki `Facing`). Sensörü olan
+     pod seviyesinin ön yönünü de ayrıca sorar (genelde aynıdır, Enter).
    - Her kontrolcüyü cevap verene kadar 48 RPM ile 3 sn döndürüp 1.5 sn durdurur ve
-     **hangi itici** olduğunu sorar (1 ön-sol, 2 ön-sağ, 3 arka-sol, 4 arka-sağ, 5 arka itici).
+     **hangi itici** olduğunu sorar (pod'dakiler `pod#ID:` ile yazılır) (1 ön-sol, 2 ön-sağ, 3 arka-sol, 4 arka-sağ, 5 arka itici).
      Köşe için "itki aracı yukarı kaldıran yönde mi?", arka için "aracı ileri mi itiyor?" diye sorar.
    - Tablet ID'lerini (boş = herkes) ve aracın adını sorar.
-4. `hover` ile başlatın (yeniden açılışta kendiliğinden başlar). Tablette `tablet` ilk açılışta
+5. `hover` ile başlatın (yeniden açılışta kendiliğinden başlar). Tablette `tablet` ilk açılışta
    aracı arar, listeden seçersiniz.
 
 ## Tuşlar (araç bilgisayarında ve tablette aynı)
@@ -101,6 +120,8 @@ hover ayar maxBank varsayilan
 - **A/D ters:** `hover ayar steerSign -1`.
 - **W ile geri gidiyor:** setup'ta arka itici sorusunu ters cevaplamışsınız; `hover setup`.
 - **Gimbal okunamıyor:** controller'a modem değil düz kablo mu değiyor? Araç monte edilmiş mi?
+  Gimbal pod'daysa pod açık mı, ekranında "Gimbal: var" yazıyor mu?
+- **"Pod #.. bağlantı yok":** pod bilgisayarı açık mı (chunk yüklü mü), ender modemi var mı?
 - Hata olursa `/hover.err` dosyasına yazılır.
 
 Not: Kod oyunda değil, basit bir fizik simülasyonunda ve sahte CC ortamında test edildi.

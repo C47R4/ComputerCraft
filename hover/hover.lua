@@ -5,6 +5,8 @@
 --       + 1 arka itici (sadece ileri / geri iter). Hepsi sabit, egilmez.
 --       Her itici bir Rotation Speed Controller (veya creative motor) ile surulur: toplam 5.
 -- Sensorler: Gimbal Sensor (denge), Velocity Sensor (hiz; ileri ve/veya yan eksende)
+-- Iticiler / sensorler baska bir alt seviyedeyse (iple bagli platform vb.) oraya pod.lua
+-- calisan kucuk bir bilgisayar konur; ana bilgisayar onlari ender modemle surer.
 --
 -- Kullanim:
 --   hover setup   -> sensorleri bulur, 5 iticiyi tek tek calistirip yerlerini sorar
@@ -19,6 +21,7 @@ local args = { ... }
 local CFG_PATH = "/hover.cfg"
 local STATE_PATH = "/hover.state"
 local PROTO = "hover_motor"
+local POD_PROTO = "hover_motor_pod"
 
 local CORNERS = {
   fl = { x = -1, y = 1, label = "on-sol" },
@@ -77,6 +80,7 @@ local function loadCfg()
   local cfg = loadTable(CFG_PATH) or {}
   for k, v in pairs(DEFAULTS) do if cfg[k] == nil then cfg[k] = v end end
   cfg.corners = cfg.corners or {}
+  if type(cfg.gimbal) == "string" then cfg.gimbal = { name = cfg.gimbal } end
   return cfg
 end
 
@@ -245,35 +249,95 @@ local function askYes(prompt, default, anim)
   return askChoice(prompt, { "e", "h" }, default and "e" or "h", anim) == "e"
 end
 
+-- Pod: ana bilgisayarin goremedigi alt seviyedeki (iple bagli platform vb.) kontrolcu ve
+-- sensorleri ender modemle suren kucuk bilgisayar (pod.lua). Bir motor/sensor referansi:
+-- { name = "...", pod = <pod ID veya nil (yerel)> }
+local function refLabel(r) return (r.pod and ("pod#" .. r.pod .. ":") or "") .. r.name end
+
+local function findPods()
+  local pods = {}
+  rednet.broadcast({ t = "ping" }, POD_PROTO)
+  local stop = os.startTimer(1.5)
+  while true do
+    local e, a, b, c = os.pullEvent()
+    if e == "timer" and a == stop then break end
+    if e == "rednet_message" and c == POD_PROTO and type(b) == "table" and b.t == "pong" then
+      if b.master == nil or b.master == os.getComputerID() then pods[a] = b
+      else print("Pod #" .. a .. " baska araca bagli, atlandi (pod'da 'pod reset').") end
+    end
+  end
+  return pods
+end
+
 local function setup()
   term.clear(); term.setCursorPos(1, 1)
   print("=== Hover Motoru Kurulum ===")
   local cfg = loadCfg()
-  if not openModem() then print("UYARI: kablosuz/ender modem yok; tablet calismaz.") end
-  local motors = motorNames()
-  for _, m in ipairs(motors) do pcall(setRPM, m, 0) end
-  print(#motors .. " hiz kontrolcusu bulundu, hepsi 0 RPM.")
-
-  cfg.gimbal = namesOfType("gimbal_sensor")[1]
-  if not cfg.gimbal then
-    error("Gimbal sensor gerekli (avionics controller + duz kablo ile bagli olmali).", 0)
+  if not openModem() then
+    print("UYARI: kablosuz/ender modem yok; tablet ve pod'lar calismaz.")
   end
-  print("Gimbal : " .. cfg.gimbal)
+  -- yerel kontrolculer + pod'lardakiler
+  local cands = {}
+  for _, m in ipairs(motorNames()) do pcall(setRPM, m, 0); cands[#cands + 1] = { name = m } end
+  local pods = rednet.isOpen() and findPods() or {}
+  local podIds = {}
+  for id in pairs(pods) do podIds[#podIds + 1] = id end
+  table.sort(podIds)
+  for _, id in ipairs(podIds) do
+    rednet.send(id, { t = "bind" }, POD_PROTO) -- pod bu araca baglanir, motorlarini 0'a ceker
+    for _, m in ipairs(pods[id].motors or {}) do cands[#cands + 1] = { name = m, pod = id } end
+  end
+  print(#cands .. " hiz kontrolcusu (" .. #podIds .. " pod), hepsi 0 RPM.")
+
+  -- gimbal: yerel ya da pod'da. Birden coksa iticilerin oldugu seviyedeki secilmeli
+  local gims = {}
+  for _, n in ipairs(namesOfType("gimbal_sensor")) do gims[#gims + 1] = { name = n } end
+  for _, id in ipairs(podIds) do if pods[id].gimbal then gims[#gims + 1] = { name = "gimbal", pod = id } end end
+  if #gims == 0 then
+    error("Gimbal sensor gerekli (bu bilgisayarin ya da bir pod'un seviyesinde, kabloyla bagli).", 0)
+  end
+  local gi = 1
+  if #gims > 1 then
+    print("Birden cok gimbal var. KOSE ITICILERININ oldugu")
+    print("seviyedekini secin:")
+    for i, g in ipairs(gims) do print("  " .. i .. ") " .. refLabel(g)) end
+    repeat gi = tonumber(ask("Gimbal", 1)) until gi and gims[gi]
+  end
+  cfg.gimbal = gims[gi]
+  print("Gimbal : " .. refLabel(cfg.gimbal))
+
   print("")
   print("Araci monte ettiginiz (assemble) anda ON tarafi")
   print("hangi yone bakiyordu? (F3 ekraninda Facing)")
   cfg.front = askChoice("On yonu", { "north", "south", "east", "west" }, cfg.front or "north")
-  local F, R = vectors(cfg.front)
+  -- sensoru olan her pod seviyesinin on yonu (genelde ayni)
+  cfg.podFront = {}
+  local function frontOf(pod)
+    if not pod then return cfg.front end
+    if not cfg.podFront[pod] then
+      cfg.podFront[pod] = askChoice("Pod #" .. pod .. " seviyesinin ON yonu", { "north", "south", "east", "west" }, cfg.front)
+    end
+    return cfg.podFront[pod]
+  end
+  cfg.gimbal.front = frontOf(cfg.gimbal.pod)
 
   cfg.velF, cfg.velS = nil, nil
   local idx = { x = 1, y = 2, z = 3 }
+  local vs = {}
   for _, n in ipairs(namesOfType("velocity_sensor")) do
-    local i = idx[tostring(peripheral.call(n, "getAxis")):lower()]
-    if i and F[i] ~= 0 and not cfg.velF then cfg.velF = { name = n, sign = F[i] }
-    elseif i and R[i] ~= 0 and not cfg.velS then cfg.velS = { name = n, sign = R[i] } end
+    vs[#vs + 1] = { name = n, axis = tostring(peripheral.call(n, "getAxis")):lower() }
   end
-  print("Hiz sensoru ileri: " .. (cfg.velF and cfg.velF.name or "YOK") ..
-    ", yan: " .. (cfg.velS and cfg.velS.name or "YOK"))
+  for _, id in ipairs(podIds) do
+    for _, v in ipairs(pods[id].vel or {}) do vs[#vs + 1] = { name = v.name, axis = v.axis, pod = id } end
+  end
+  for _, v in ipairs(vs) do
+    local F, R = vectors(frontOf(v.pod))
+    local i = idx[v.axis]
+    if i and F[i] ~= 0 and not cfg.velF then cfg.velF = { name = v.name, pod = v.pod, sign = F[i] }
+    elseif i and R[i] ~= 0 and not cfg.velS then cfg.velS = { name = v.name, pod = v.pod, sign = R[i] } end
+  end
+  print("Hiz sensoru ileri: " .. (cfg.velF and refLabel(cfg.velF) or "YOK") ..
+    ", yan: " .. (cfg.velS and refLabel(cfg.velS) or "YOK"))
   if not cfg.velF then print("  (ileri sensor yok: W/S arka iticiyi dogrudan surer)") end
   if not cfg.velS then print("  (yan sensor yok: birakinca yana kayabilir)") end
 
@@ -282,29 +346,36 @@ local function setup()
   print("kadar 48 RPM ile 3 sn donup 1.5 sn duracak.")
   print("Enter...")
   read()
+  local function set(ref, v)
+    if ref.pod then rednet.send(ref.pod, { t = "spd", v = { [ref.name] = v } }, POD_PROTO)
+    else pcall(setRPM, ref.name, v) end
+  end
   cfg.corners, cfg.rear = {}, nil
-  for i, m in ipairs(motors) do
+  for i, ref in ipairs(cands) do
     local function pulse()
-      while true do pcall(setRPM, m, 48); sleep(3); pcall(setRPM, m, 0); sleep(1.5) end
+      while true do
+        for _ = 1, 3 do set(ref, 48); sleep(1) end -- pod'a saniyede bir tekrar (yoksa yavaslar)
+        set(ref, 0); sleep(1.5)
+      end
     end
     print("")
-    print(("Kontrolcu %d/%d (%s)"):format(i, #motors, m))
+    print(("Kontrolcu %d/%d (%s)"):format(i, #cands, refLabel(ref)))
     print("  1=on-sol 2=on-sag 3=arka-sol 4=arka-sag")
     print("  5=ARKA itici  0=hicbiri")
     local n
     repeat n = tonumber(ask("Hangi itici calisti?", nil, pulse)) until n and n >= 0 and n <= 5
-    pcall(setRPM, m, 0)
+    set(ref, 0)
     if n >= 1 and n <= 4 then
       local k = ORDER[n]
       local sign = askYes("Itki araci YUKARI kaldiran yonde mi?", true, pulse) and 1 or -1
-      cfg.corners[k] = { motor = m, sign = sign }
+      cfg.corners[k] = { motor = ref.name, pod = ref.pod, sign = sign }
       print("  -> " .. CORNERS[k].label .. " tamam")
     elseif n == 5 then
       local sign = askYes("Araci ILERI mi itiyor?", true, pulse) and 1 or -1
-      cfg.rear = { motor = m, sign = sign }
+      cfg.rear = { motor = ref.name, pod = ref.pod, sign = sign }
       print("  -> arka itici tamam")
     end
-    pcall(setRPM, m, 0)
+    set(ref, 0)
   end
 
   print("")
@@ -332,11 +403,18 @@ local function drive()
     if not cfg.corners[k] then error("Kurulum eksik: " .. k .. ". 'hover setup'", 0) end
   end
   openModem()
-  local F, R = vectors(cfg.front)
-  local gimbal = peripheral.wrap(cfg.gimbal)
-  local velF = cfg.velF and peripheral.wrap(cfg.velF.name)
-  local velS = cfg.velS and peripheral.wrap(cfg.velS.name)
-  if not gimbal then error("Gimbal sensore ulasilamiyor (avionics controller / kablo?)", 0) end
+  local F, R = vectors(cfg.gimbal.front or cfg.front)
+  local function wrapLocal(ref) return ref and not ref.pod and peripheral.wrap(ref.name) or nil end
+  local gimbal = wrapLocal(cfg.gimbal)
+  local velF, velS = wrapLocal(cfg.velF), wrapLocal(cfg.velS)
+  if not cfg.gimbal.pod and not gimbal then error("Gimbal sensore ulasilamiyor (avionics controller / kablo?)", 0) end
+  -- kullanilan pod'lar ve onlardan gelen son sensor verisi
+  local podUsed, podSens = {}, {}
+  local function usePod(ref) if ref and ref.pod then podUsed[ref.pod] = true end end
+  usePod(cfg.gimbal); usePod(cfg.velF); usePod(cfg.velS); usePod(cfg.rear)
+  for _, k in ipairs(ORDER) do usePod(cfg.corners[k]) end
+  if next(podUsed) and not rednet.isOpen() then error("Pod'lar icin ender modem gerekli.", 0) end
+  local function podFresh(id) return podSens[id] and now() - podSens[id].at < 0.6 end
 
   local st = { armed = false }
   local saved = loadTable(STATE_PATH)
@@ -355,7 +433,7 @@ local function drive()
     saveTable(CFG_PATH, cfg)
   end
 
-  -- motor yazma: sadece degisince (ve saniyede bir yenile)
+  -- motor yazma: yerelde sadece degisince (ve saniyede bir yenile); pod'lara her karede toplu
   local sent, sentAt = {}, {}
   local function writer(name, rpm, t)
     rpm = round(rpm)
@@ -363,29 +441,58 @@ local function drive()
     sent[name], sentAt[name] = rpm, t
     return function() pcall(setRPM, name, rpm) end
   end
+  local function allMotors(o)
+    local list = {}
+    for _, k in ipairs(ORDER) do local c = cfg.corners[k]; list[#list + 1] = { c, (o.rpm[k] or 0) * c.sign } end
+    list[#list + 1] = { cfg.rear, (o.rear or 0) * cfg.rear.sign }
+    return list
+  end
+  local function stopAll()
+    local batch = {}
+    for _, m in ipairs(allMotors({ rpm = {}, rear = 0 })) do
+      local c = m[1]
+      if c.pod then batch[c.pod] = batch[c.pod] or {}; batch[c.pod][c.motor] = 0
+      else pcall(setRPM, c.motor, 0) end
+    end
+    for id, v in pairs(batch) do rednet.send(id, { t = "spd", v = v }, POD_PROTO) end
+  end
 
   local s, out = { ok = false }, { rpm = {}, rear = 0 }
   local badSince
   local function frameIO(t)
     local jobs, r = {}, {}
-    jobs[#jobs + 1] = function()
+    if gimbal then jobs[#jobs + 1] = function()
       local ok, g = pcall(gimbal.getGravity)
       if ok and type(g) == "table" and type(g[1]) == "number" then r.g = g end
-    end
+    end end
     if velF then jobs[#jobs + 1] = function()
       local ok, v = pcall(velF.getVelocity); if ok and type(v) == "number" then r.vf = v end
     end end
     if velS then jobs[#jobs + 1] = function()
       local ok, v = pcall(velS.getVelocity); if ok and type(v) == "number" then r.vs = v end
     end end
-    for _, k in ipairs(ORDER) do
-      local c = cfg.corners[k]
-      local j = writer(c.motor, (out.rpm[k] or 0) * c.sign, t)
-      if j then jobs[#jobs + 1] = j end
+    local batch = {}
+    for _, m in ipairs(allMotors(out)) do
+      local c, rpm = m[1], m[2]
+      if c.pod then batch[c.pod] = batch[c.pod] or {}; batch[c.pod][c.motor] = round(rpm)
+      else
+        local j = writer(c.motor, rpm, t)
+        if j then jobs[#jobs + 1] = j end
+      end
     end
-    local j = writer(cfg.rear.motor, (out.rear or 0) * cfg.rear.sign, t)
-    if j then jobs[#jobs + 1] = j end
-    parallel.waitForAll(table.unpack(jobs))
+    for id, v in pairs(batch) do rednet.send(id, { t = "spd", v = v }, POD_PROTO) end
+    if #jobs > 0 then parallel.waitForAll(table.unpack(jobs)) end
+    -- pod'daki sensorler: son gelen veri (taze ise)
+    local function fromPod(ref)
+      if not (ref and ref.pod and podFresh(ref.pod)) then return nil end
+      local p = podSens[ref.pod]
+      if ref == cfg.gimbal then return type(p.g) == "table" and type(p.g[1]) == "number" and p.g or nil end
+      local v = type(p.vel) == "table" and p.vel[ref.name]
+      return type(v) == "number" and v or nil
+    end
+    if cfg.gimbal.pod then r.g = fromPod(cfg.gimbal) end
+    if cfg.velF and cfg.velF.pod then r.vf = fromPod(cfg.velF) end
+    if cfg.velS and cfg.velS.pod then r.vs = fromPod(cfg.velS) end
     s.vf = r.vf and r.vf * cfg.velF.sign or nil
     s.vs = r.vs and r.vs * cfg.velS.sign or nil
     if r.g then
@@ -394,6 +501,11 @@ local function drive()
     else
       badSince = badSince or t
       s.ok = false
+    end
+    -- itici pod'u koptu mu?
+    s.podLost = nil
+    for id in pairs(podUsed) do
+      if not podFresh(id) then s.podLost = id end
     end
   end
 
@@ -458,9 +570,11 @@ local function drive()
     print("W/S ileri-geri  A/D sol-sag")
     print("Space/Shift yukari-asagi")
     print("T calistir/durdur  K K acil")
+    if s.podLost then print("Pod #" .. s.podLost .. " baglanti yok!") end
     if msg ~= "" then print("> " .. msg) end
   end
 
+  local podLostAt
   local function controlLoop()
     local last = now()
     local lastDraw, lastTel = 0, 0
@@ -474,6 +588,14 @@ local function drive()
         msg = "Gimbal okunamiyor: duruyor"
         saveState()
       end
+      if s.podLost then
+        podLostAt = podLostAt or t
+        if t - podLostAt > 2 and st.armed and not st.stopping then
+          st.stopping = true
+          msg = "Pod #" .. s.podLost .. " baglantisi yok: duruyor"
+          saveState()
+        end
+      else podLostAt = nil end
       local wasArmed = st.armed
       local cmd = command()
       local ok, res = pcall(control, cfg, st, s, cmd, dt)
@@ -485,7 +607,7 @@ local function drive()
       if t - lastTel > 0.2 then
         lastTel = t
         local tel = { t = "tel", name = cfg.name, armed = st.armed, stopping = st.stopping, base = cfg.baseRPM,
-          pitch = s.pitch, roll = s.roll, ok = s.ok, vf = s.vf, vs = s.vs, rpm = out.rpm, rear = out.rear, msg = msg,
+          pitch = s.pitch, roll = s.roll, ok = s.ok, vf = s.vf, vs = s.vs, rpm = out.rpm, rear = out.rear, msg = s.podLost and ("Pod #" .. s.podLost .. " baglanti yok") or msg,
           thr = cmd.thr }
         for id, at in pairs(remoteIds) do
           if t - at < 5 then rednet.send(id, tel, PROTO) else remoteIds[id] = nil end
@@ -507,6 +629,8 @@ local function drive()
         elseif a == keys.t then act("arm")
         elseif a == keys.k then act("kill") end
       elseif e == "key_up" then held[a] = nil
+      elseif e == "rednet_message" and c == POD_PROTO and podUsed[a] and type(b) == "table" and b.t == "sens" then
+        podSens[a] = { g = b.g, vel = b.vel, at = now() }
       elseif e == "rednet_message" and c == PROTO and type(b) == "table" and allowed(a) then
         if b.t == "find" then rednet.send(a, { t = "here", name = cfg.name }, PROTO)
         elseif b.t == "cmd" then remote, remoteAt, remoteIds[a] = b, now(), now()
@@ -515,10 +639,9 @@ local function drive()
     end
   end
 
-  parallel.waitForAny(controlLoop, inputLoop)
-  -- program biterken her seyi durdur
-  for _, k in ipairs(ORDER) do pcall(setRPM, cfg.corners[k].motor, 0) end
-  pcall(setRPM, cfg.rear.motor, 0)
+  local ok, err = pcall(parallel.waitForAny, controlLoop, inputLoop)
+  stopAll() -- program biterken her seyi durdur
+  if not ok then error(err, 0) end
 end
 
 -- ---------------------------------------------------------------- ayar
@@ -550,8 +673,9 @@ elseif args[1] == nil then
   if not ok then
     -- beklenmeyen hata: iticileri durdurmaya calis
     local cfg = loadTable(CFG_PATH) or {}
-    for _, c in pairs(cfg.corners or {}) do pcall(setRPM, c.motor, 0) end
-    if cfg.rear then pcall(setRPM, cfg.rear.motor, 0) end
+    -- (pod'lar komut gelmeyince kendiliginden yavaslar)
+    for _, c in pairs(cfg.corners or {}) do if not c.pod then pcall(setRPM, c.motor, 0) end end
+    if cfg.rear and not cfg.rear.pod then pcall(setRPM, cfg.rear.motor, 0) end
     error(err, 0)
   end
 else
