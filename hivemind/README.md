@@ -153,6 +153,7 @@ Haritada karakollar turuncu `K` ile gösterilir.
 |---|---|
 | **focus** | Aranır: görülünce damara kol gönderilir. Eşyası asla atılmaz. |
 | **good to have** | Aranmaz ama kazılırsa tutulur. Sadece envanter **tamamen dolunca** (en küçük yığından) atılır. |
+| **ignore** | Listede durur ama **yokmuş gibi** davranılır: aranmaz, eşyası atılır, haritada vurgulanmaz. Bazen lazım olan bir bloğu silip tekrar yazmadan geçici kapatmak için; tekrar focus/good yapınca simgesi ve rengi aynen geri gelir. |
 | *(hiçbiri)* | Yakıt hariç, envantere girdiği anda yere atılır. |
 
 - İsimler `minecraft:` olmadan yazılabilir. `*` joker karakterdir: `*iron_ore` hem `iron_ore` hem
@@ -357,6 +358,7 @@ blocks                                   -- listeleri göster
 block add amethyst_block focus $ purple  -- simge ve renk isteğe bağlı
 block add *granite good
 block move *copper_ore focus
+block move *coal_ore ignore              -- gecici kapat (geri acmak: block move *coal_ore focus)
 block sym amethyst_block o
 block color amethyst_block magenta
 block del amethyst_block
