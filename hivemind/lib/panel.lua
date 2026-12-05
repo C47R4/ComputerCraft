@@ -505,11 +505,63 @@ function P.assignMenu(u)
   end, { buttons = { { label = " OTOMATIK DOLDUR ", bg = colors.cyan, fn = function() ctl.fill(u) end } } })
 end
 
+-- Suru gruplari: turtle atama + grup ekleme/cikarma (suru durmus olmali)
+function P.swarmGroupsMenu(sw)
+  local ctl = P.ctl
+  P.menu("Suru gruplari: " .. sw.name, function()
+    local items = {}
+    local gs = sw:groupList()
+    items[#items + 1] = { label = "Katmanlar (ustten alta), dokun: turtle ata", fg = colors.gray }
+    for i = #gs, 1, -1 do
+      local g = gs[i]
+      local on, tot = g:onlineCount()
+      items[#items + 1] = { label = ("%d %-12s %-10s %d/%d"):format(i, g.name, g.state, on, tot),
+        bg = colors.lightBlue, fn = function() P.assignMenu(g) end }
+    end
+    items[#items + 1] = { label = "" }
+    items[#items + 1] = { label = "+ GRUP EKLE", bg = colors.lime, fn = function()
+      local opts = {}
+      local names = {}
+      for n, u in pairs(ctl.units) do if u.kind == "group" and not u.parent then names[#names + 1] = n end end
+      table.sort(names)
+      for _, n in ipairs(names) do
+        local u = ctl.units[n]
+        local on, tot = u:onlineCount()
+        opts[#opts + 1] = { label = ("%-12s %-10s %d/%d"):format(n, u.state, on, tot), value = n }
+      end
+      opts[#opts + 1] = { label = "+ YENI GRUP OLUSTUR (bostakilerle doldur)", value = false, bg = colors.cyan }
+      P.pick("Eklenecek grup (en uste katman olur)", opts, function(n)
+        if n == false then
+          P.prompt("Grup adi", ctl.autoName(sw.name .. "-g"), "text", function(name)
+            local g, err = ctl.newUnit(name, "group")
+            if not try(g, err) then return end
+            ctl.fill(g)
+            if try(ctl.swarmAddGroup(sw, g.name)) then P.flash(g.name .. " " .. sw.name .. " surusune eklendi") end
+          end)
+        elseif try(ctl.swarmAddGroup(sw, n)) then
+          P.flash(n .. " " .. sw.name .. " surusune eklendi")
+        end
+      end)
+    end }
+    items[#items + 1] = { label = "- GRUP CIKAR", bg = colors.orange, fn = function()
+      local opts = {}
+      for i = #gs, 1, -1 do opts[#opts + 1] = { label = i .. " " .. gs[i].name, value = gs[i].name } end
+      P.pick("Cikarilacak grup", opts, function(n)
+        P.confirm(n .. " suruden cikarilsin mi?", function()
+          if try(ctl.swarmRemoveGroup(sw, n)) then
+            if P.sub == n then P.sub = nil end
+            P.flash(n .. " suruden cikarildi (bagimsiz grup)")
+          end
+        end, "Grup turtle'lariyla birlikte bagimsiz olur. Surunun rota ilerlemesi sifirlanir; BASLAT katmanlari yeniden dizer.")
+      end)
+    end }
+    return items
+  end)
+end
+
 local function assignForEntity(e)
   if getmetatable(e) == P.ctl.Swarm then
-    local opts = {}
-    for _, g in ipairs(e:groupList()) do opts[#opts + 1] = { label = g.name, value = g } end
-    P.pick("Hangi grup?", opts, function(g) P.assignMenu(g) end)
+    P.swarmGroupsMenu(e)
   else
     P.assignMenu(e)
   end

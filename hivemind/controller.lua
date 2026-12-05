@@ -446,6 +446,78 @@ function Ctl.newSwarm(name, groupNames)
   return sw
 end
 
+-- Suru calisiyor mu? (grup ekleme/cikarma icin durmus olmali)
+local function swarmBusy(sw)
+  if Ctl.autoOn(sw) then return "otomatik kazi acik (once DURDUR)" end
+  local st = sw.state
+  if st == "mining" or st == "deploying" or st == "recalling" then return sw.name .. " calisiyor (once DURDUR/PAUSE)" end
+  for _, g in ipairs(sw:groupList()) do
+    if g.state == "mining" or g.state == "deploying" or g.state == "recalling" then
+      return g.name .. " hala calisiyor (" .. g.state .. ")"
+    end
+  end
+  return nil
+end
+
+-- Katman sayisi degisti: rota ilerlemesi ve otomatik kazinin kat kaydi gecersiz (bant
+-- yuksekligi katman sayisina bagli). Sonraki BASLAT katmanlari yeniden dizer.
+local function swarmRelayout(sw, extra)
+  sw.origin = nil
+  local list = sw:groupList()
+  if extra then list[#list + 1] = extra end
+  for _, u in ipairs(list) do
+    u.s, u.d, u.resumeS, u.origin, u.routeDone, u.chainNext, u.laneLen = 0, 0, nil, nil, nil, nil, nil
+    u.ops, u.busy, u.queue, u.queued = {}, {}, {}, {}
+    u.autoResume = false
+    if u.auto then u.auto.band, u.auto.dir, u.auto.jobStarted = nil, nil, false end
+  end
+  if sw.auto then sw.auto.band, sw.auto.dir, sw.auto.jobStarted, sw.auto.nextFlip = nil, nil, false, nil end
+  sw.laneLen = nil
+  if sw.state ~= "parked" then sw:setState("idle", "Katmanlar degisti, BASLAT ile yeniden dizilir") end
+end
+
+-- Mevcut suruye grup ekle (en uste yeni katman olarak; pos verilirse o siraya, 1 = en alt)
+function Ctl.swarmAddGroup(sw, gn, pos)
+  if not Ctl.isSwarm(sw) then return false, "suru degil: " .. tostring(sw and sw.name) end
+  local why = swarmBusy(sw)
+  if why then return false, why end
+  local g = Ctl.units[gn or ""]
+  if not g then return false, "grup bulunamadi: " .. tostring(gn) end
+  if g.kind ~= "group" then return false, gn .. " bir grup degil (solo suruye katilamaz)" end
+  if g.parent then return false, gn .. " zaten " .. g.parent .. " surusunde" end
+  if Ctl.autoOn(g) then return false, gn .. " otomatik kazida (once DURDUR)" end
+  local st = g.state
+  if st == "mining" or st == "deploying" or st == "recalling" then return false, gn .. " calisiyor (once durdurun)" end
+  pos = math.max(1, math.min(tonumber(pos) or (#sw.groups + 1), #sw.groups + 1))
+  table.insert(sw.groups, pos, gn)
+  g.parent = sw.name
+  g.outpost = sw.outpost
+  swarmRelayout(sw)
+  Ctl.log("Suruye grup eklendi: " .. sw.name .. " + " .. gn .. " (katman " .. pos .. ", ilerleme sifirlandi)")
+  Ctl.dirty = true
+  return true
+end
+
+-- Suruden grup cikar (grup bagimsiz olur, turtle'lari grupta kalir)
+function Ctl.swarmRemoveGroup(sw, gn)
+  if not Ctl.isSwarm(sw) then return false, "suru degil: " .. tostring(sw and sw.name) end
+  local idx
+  for i, n in ipairs(sw.groups) do if n == gn then idx = i end end
+  if not idx then return false, tostring(gn) .. " " .. sw.name .. " surusunde degil" end
+  local why = swarmBusy(sw)
+  if why then return false, why end
+  if #sw.groups - 1 < Swarm.MIN_GROUPS then
+    return false, "suruda en az " .. Swarm.MIN_GROUPS .. " grup kalmali (suruyu silebilirsiniz)"
+  end
+  table.remove(sw.groups, idx)
+  local g = Ctl.units[gn]
+  if g then g.parent = nil end
+  swarmRelayout(sw, g)
+  Ctl.log("Suruden grup cikarildi: " .. sw.name .. " - " .. gn .. " (ilerleme sifirlandi)")
+  Ctl.dirty = true
+  return true
+end
+
 function Ctl.unassign(m)
   local u = m.unit and Ctl.units[m.unit]
   if u and u.slots[m.slot] == m.id then u.slots[m.slot] = nil end
@@ -1278,6 +1350,8 @@ solo <ad> [id]           tek miner birimi
 group <ad>               bos grup olustur
 swarm <ad> <g1> <g2> ..  gruplardan suru kur
 autoswarm <ad> [n]       bostakileri n gruba bol
+swarm add <suru> <grup> [katman]  suruye grup ekle
+swarm rm <suru> <grup>   suruden grup cikar
 fill <ad>                bos turtle'lari ata
 assign <ad> <slot> <id>  slot: leader L1-3 R1-3 M S1 S2
 unassign <id>   del <ad>   list   units
@@ -1380,6 +1454,15 @@ end
 CMDS.new = CMDS.group
 
 CMDS.swarm = function(a)
+  if (a[1] == "add" or a[1] == "rm" or a[1] == "remove") and a[2] and Ctl.swarms[a[2]] then
+    local sw = Ctl.swarms[a[2]]
+    local ok, err
+    if a[1] == "add" then ok, err = Ctl.swarmAddGroup(sw, a[3], a[4])
+    else ok, err = Ctl.swarmRemoveGroup(sw, a[3]) end
+    if not ok then error(err, 0) end
+    print(sw.name .. " gruplari: " .. table.concat(sw.groups, ", "))
+    return
+  end
   local name = table.remove(a, 1)
   local sw, err = Ctl.newSwarm(name, a)
   if not sw then error(err, 0) end

@@ -252,6 +252,16 @@ baslat alpha              -- otomatik kazı
 durdur alpha              -- karakola dön, park et (sefer raporu)
 ```
 
+**Sürüye sonradan grup ekleme / çıkarma** (sürü durmuş olmalı: `DURDUR` ya da park/duraklatılmış):
+```
+group beta                -- yeni grup, 'fill beta' ile doldur
+swarm add alpha beta      -- beta en üste yeni katman olur (swarm add alpha beta 1: en alta)
+swarm rm alpha beta       -- beta sürüden çıkar, turtle'larıyla bağımsız grup olur
+```
+Panelde: sürünün kartında `EKIP` → `+ GRUP EKLE` (mevcut bağımsız grup ya da boştakilerle yeni grup) /
+`- GRUP CIKAR`. Sürüde en az 2 grup kalmalıdır. Katman sayısı değiştiği için rota ilerlemesi ve otomatik
+kazının kat kaydı sıfırlanır; sonraki `BASLAT` katmanları yeniden dizip karakolun sıradaki katından başlar.
+
 ### Panel
 
 Ana ekran solda kuş bakışı harita, sağda seçili ekibin kartı:
