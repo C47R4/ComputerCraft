@@ -222,7 +222,8 @@ Her loader turtle'da (chunky upgrade otomatik algılanır, yine de belirtmek iyi
 ```
 wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hivemind/install.lua loader
 ```
-> Not: Dosyalar `main` dalından indirilir. Başka bir daldan kurmak için `install.lua` içindeki `BRANCH`'i değiştirin.
+> Not: Dosyalar `main` dalından indirilir. Başka bir daldan kurmak için dal adını ikinci argüman olarak verin
+> (ör. `install.lua controller benim-dalim`).
 
 Kurulum `startup.lua` yazar; bilgisayarlar yeniden başlayınca program otomatik açılır.
 

@@ -1,8 +1,9 @@
 -- Hivemind kurulum betigi
 -- Kullanim:
---   wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hivemind/install.lua [controller|station|miner|loader|pocket]
+--   wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hivemind/install.lua [controller|station|miner|loader|pocket] [dal]
 -- Arguman verilmezse turtle'da "miner" (chunky upgrade varsa otomatik loader), bilgisayarda "controller" kurar.
-local BRANCH = "main"
+-- Ikinci arguman (istege bagli): dosyalarin indirilecegi GitHub dali (varsayilan main).
+local BRANCH = ({ ... })[2] or "main"
 local ROOT = "https://raw.githubusercontent.com/C47R4/ComputerCraft/" .. BRANCH .. "/"
 local BASE = ROOT .. "hivemind/"
 
@@ -46,7 +47,7 @@ local function download(file)
   print("  " .. file)
 end
 
-print("Hivemind kuruluyor (" .. role .. ")...")
+print("Hivemind kuruluyor (" .. role .. ", dal: " .. BRANCH .. ")...")
 local files = {}
 for _, f in ipairs(common) do files[#files + 1] = f end
 local roleFiles = (role == "controller" and controllerFiles) or (role == "station" and stationFiles) or turtleFiles
