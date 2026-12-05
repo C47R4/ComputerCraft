@@ -57,6 +57,7 @@ local DEFAULTS = {
   flipRPM = 256,     -- takla iticisinin hizi (RPM)
   flipTime = 1.5,    -- bir denemede takla iticisi en fazla bu kadar (sn) calisir
   flipPause = 0.7,   -- Q basili tutulurken basarisiz denemeden sonra bu kadar (sn) bekleyip tekrar dener
+  flipReverse = true, -- tersten duze cevirirken takla iticisini ters calistir (havaya dogru donsun)
   flipCut = 0,       -- itici ne zaman dursun: 0 = arac yan yattiginda (90 derece). Takla fazla gelip arac
                      -- tam tur atiyorsa eksi yapin (-0.5 = 60 derecede durur), az geliyorsa arti (0.5 = 120)
 }
@@ -179,7 +180,11 @@ local function flipControl(cfg, st, s, cmd, dt)
       else st.flip = nil; st.flipMsg = f.target and "Takla olmadi" or "Takla (gimbal yok)" end
       return 0
     end
-    return cfg.flipRPM
+    -- hep havaya dogru dondur: takla itici govdeye gore hep ayni yone iter; arac tersken o yon
+    -- yere bakar (arac yerden itildigi icin donemez). Tersken itici ters calistirilir.
+    -- target -1 (duzden terse) -> ileri, +1 (tersten duze) -> geri
+    local dir = (f.target == 1 and cfg.flipReverse) and -1 or 1
+    return cfg.flipRPM * dir
   elseif f.phase == "pause" then
     if not held then st.flip = nil; st.flipMsg = "Takla olmadi"; return 0 end
     if f.t > cfg.flipPause then f.phase, f.t = "fire", 0 end

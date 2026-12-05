@@ -87,6 +87,9 @@ dönmeyi kendiliğinden durdurur. Gimbal'in dönüşü hangi işaretle ölçtü�
 - Q'ya basınca gimbal'den aracın hangi tarafının üstte olduğu okunur; hedef bunun tersidir
   (düzse ters, tersse düz). Takla iticisi tam güçte çalışır, araç yan yatma noktasını (90°)
   geçince durur; gerisini aracın kendi momentumu tamamlar.
+- Takla **hep havaya doğru** döner: takla itici gövdeye göre hep aynı yöne iter, araç tersken o yön
+  yere bakar (araç kendini yerden ittiği için dönemez). Bu yüzden tersten düze çevirirken itici
+  **ters** çalıştırılır (`flipReverse`).
 - **Q'ya bir an basıldıysa** ve takla `flipTime` (1.5 sn) içinde olmadıysa itici durur, **tekrar
   denemez**. Takladan sonra da araç hiçbir zaman kendi kendine düzeltilmeye çalışılmaz.
 - **Q basılı tutulursa** başarısız denemeden sonra `flipPause` (0.7 sn) bekleyip tekrar dener; araç
@@ -124,6 +127,7 @@ hover ayar sideMax varsayilan
 | `flipRPM` | 256 | Takla iticisinin hızı |
 | `flipTime` | 1.5 | Bir takla denemesinin en uzun süresi (sn) |
 | `flipPause` | 0.7 | Q basılıyken denemeler arası bekleme (sn) |
+| `flipReverse` | true | Tersten düze çevirirken takla iticisini ters çalıştır (havaya doğru dönsün) |
 | `flipCut` | 0 | İticinin durduğu nokta: 0 = 90°, eksi = daha erken, artı = daha geç |
 
 ## Sorun giderme
@@ -134,6 +138,9 @@ hover ayar sideMax varsayilan
   öğrensin; olmazsa `hover ayar yawDamp 0` ile kapatıp bildirin.
 - **"Pod #.. bağlantı yok":** pod bilgisayarı açık mı (chunk yüklü mü), ender modemi var mı?
 - **Pod'da "Too long without yielding":** pod'u güncelleyin (`install.lua pod`).
+- **Tersten düze takla yere doğru dönmeye çalışıyor:** ters çalışan itici ters itmiyor demektir
+  (bazı iticiler dönüş yönünden bağımsız aynı yöne iter). O zaman burnun **sol** tarafına da bir
+  itici gerekir; bildirin.
 - Hata olursa `/hover.err` dosyasına yazılır.
 
 Not: Kod oyunda değil, basit bir fizik simülasyonunda ve sahte CC ortamında test edildi.
