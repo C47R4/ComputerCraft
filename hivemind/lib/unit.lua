@@ -63,8 +63,10 @@ function Unit.new(ctl, name, kind, data)
     self.trip = data.trip            -- suren seferin baslangic anlik kopyasi (skor tablosu)
     self.returnWhy = data.returnWhy
     self.routeDone = data.routeDone      -- rota sonuna kadar kazildi (otomatik kazi siradaki rotaya gecer)
-    self.chainNext = data.chainNext      -- rota bitince karakola donme, rota sonunda bekle (oto: alt kattan donus)
+    self.chainNext = data.chainNext      -- rota bitince karakola donme, rota sonunda bekle (oto: siradaki serit)
+    self.laneLen = data.laneLen          -- otomatik kazinin serit uzunlugu (cfg.length = karakoldan max uzaklik)
     U.merge(self.cfg, data.cfg)
+    self.cfg.area = nil   -- eski deneme surumunun ayari (artik length kullanilir)
     self.slots = data.slots or {}
     self.origin = data.origin
     self.heading = data.heading
@@ -84,7 +86,7 @@ function Unit:serialize()
     cfg = self.cfg, slots = self.slots, origin = self.origin, heading = self.heading,
     s = self.s, d = self.d, state = self.state, stats = self.stats,
     auto = self.auto, trip = self.trip, returnWhy = self.returnWhy, routeDone = self.routeDone,
-    chainNext = self.chainNext,
+    chainNext = self.chainNext, laneLen = self.laneLen,
   }
 end
 
@@ -105,6 +107,11 @@ function Unit:validate()
 end
 
 ---------------------------------------------------------------- geometri
+-- Rotanin uzunlugu: otomatik kazida seridin uzunlugu, elle kazida cfg.length
+function Unit:routeLen()
+  return self.laneLen or self.cfg.length
+end
+
 function Unit:offset(slot)
   local sp = self.cfg.spread or 1
   if slot == "leader" then return 0, 0 end
@@ -746,7 +753,7 @@ function Unit:deploy()
   -- karakoldan donuldukten sonra kaldigi yerden devam
   local rs = self.resumeS
   self.resumeS = nil
-  self.s = (rs and rs > 0 and rs < self.cfg.length) and rs or 0
+  self.s = (rs and rs > 0 and rs < self:routeLen()) and rs or 0
   self.d = 0
   self.ops, self.busy, self.queue, self.queued = {}, {}, {}, {}
   self:log("Deploy: baslangic " .. U.key(self.origin) .. " yon " .. U.dirName(self.heading)
@@ -1252,7 +1259,7 @@ end
 function Unit:canLookAhead()
   local la = self.cfg.lookAhead or 0
   if la <= 0 or self.kind == "solo" or not self.veinS then return false end
-  if self.s >= self.veinS + la or self.s >= self.cfg.length then return false end
+  if self.s >= self.veinS + la or self.s >= self:routeLen() then return false end
   if self.busy.leader then return false end
   local sw = self.parent and self.ctl.swarms[self.parent]
   if sw and not sw:canAdvance(self) then return false end
@@ -1410,7 +1417,7 @@ function Unit:mineTick()
     nd = self.d - U.sign(self.d)
   else
     self.veinS = nil
-    if self.s >= self.cfg.length then
+    if self.s >= self:routeLen() then
       self.routeDone = true
       if self.chainNext and self.ctl.autoOn(self) then
         -- otomatik kazi bir sonraki seridi (ya da alt kati) buradan baslatacak

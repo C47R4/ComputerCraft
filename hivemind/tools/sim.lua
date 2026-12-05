@@ -587,13 +587,13 @@ local script = {
   { 4, "outposts" },
   -- solo: tek miner, otomatik kazi (terminalden)
   { 5, "solo kazmaci 3" },
-  { 6.5, "set kazmaci area 12" },
+  { 6.5, "set kazmaci length 6" },
   { 6.7, "attach kazmaci base" },
   { 7, "baslat kazmaci" },
   -- suru: kalan turtle'lar 2 gruba bolunur; panelden BASLAT
   { 8, "autoswarm alpha 2" },
   { 8.5, "attach alpha base" },
-  { 10, "set alpha area 24" },
+  { 10, "set alpha length 12" },
   { 15, "units" },
   { 20, "blocks" },
   { 20.5, "info alpha" },
@@ -612,7 +612,7 @@ local function touchSeq(t0, labels) for i, l in ipairs(labels) do TOUCHES[#TOUCH
 touchSeq(2, { "MENU", "BLOK LISTELERI", "+ YENI BLOK", "(dokun ve yaz)", "a", "m", "e", "t", "h", "y", "s", "t", "_", "b", "l", "o", "c", "k", "TAMAM",
   "SEC#1", "$", "SEC#2", "purple", "EKLE", "GERI" })
 -- 2) suru ayari panelden: rota uzunlugu 40, sonra BASLAT (otomatik kazi)
-touchSeq(12, { "alpha", "AYAR", "Rota uzunlugu", "TEMIZLE", "4", "0", "TAMAM", "GERI", "BASLAT", "EVET" })
+touchSeq(12, { "alpha", "AYAR", "Rota uzunlugu", "TEMIZLE", "1", "2", "TAMAM", "GERI", "BASLAT", "EVET" })
 -- 3) 3B goruntuleyici
 touchSeq(150, { "KAPAT", "MENU", "3D GORUNUM", ">>", "UST", "YAKIN", "UZAK", ">", "^", "XRAY", "DETAY", "LIDER", "MERKEZ",
   "MOD:ORBIT", "ILERI", "BAK^", "MOD:YURU", "KAPAT" })

@@ -618,7 +618,8 @@ function Ctl.action(e, act, why)
   -- elle rota baslatildiysa otomatik kazinin yarim kalan rotasi artik gecersiz
   if not Ctl.autoInternal and (act == "deploy" or act == "start") then
     if e.auto then e.auto.jobStarted = false end
-    for _, u in ipairs(Ctl.isSwarm(e) and e:groupList() or { e }) do u.chainNext = nil end
+    e.laneLen = nil
+    for _, u in ipairs(Ctl.isSwarm(e) and e:groupList() or { e }) do u.chainNext, u.laneLen = nil, nil end
   end
   if Ctl.isSwarm(e) then return e:action(act, why) end
   return Ctl.unitAction(e, act, why)
@@ -627,9 +628,9 @@ end
 ---------------------------------------------------------------- ayarlar (panel + terminal ortak)
 -- Ayar kilitli mi? Donus: nil | "suruden" | "otomatik"
 function Ctl.lockedKey(e, key)
-  if not Ctl.isSwarm(e) and e.parent ~= nil and (key == "origin" or key == "heading" or key == "length" or key == "area") then return "suruden" end
-  -- otomatik kazi serit uzunlugunu kareden (area) kendisi hesaplar
-  if Ctl.autoOn(e) and (key == "origin" or key == "heading" or key == "length") then return "otomatik" end
+  if not Ctl.isSwarm(e) and e.parent ~= nil and (key == "origin" or key == "heading" or key == "length") then return "suruden" end
+  -- (length otomatikte karakoldan max uzakliktir; degisirse siradaki kat bandindan gecerli olur)
+  if Ctl.autoOn(e) and (key == "origin" or key == "heading") then return "otomatik" end
   return nil
 end
 
@@ -671,6 +672,8 @@ function Ctl.resetRoute(e)
   end
   if not Ctl.autoInternal then
     if e.auto then e.auto.jobStarted = false end
+    e.laneLen = nil
+    for _, u in ipairs(list) do u.laneLen = nil end
     Ctl.log("Rota sifirlandi: " .. e.name .. " (sonraki deploy liderin konumundan baslar)")
   end
   Ctl.dirty = true
@@ -679,13 +682,13 @@ end
 
 ---------------------------------------------------------------- otomatik kazi
 -- Asil kazi yontemi. Her ekip (solo / grup / suru) kendi otomatik kazisini calistirir:
--- karakolun altinda bir kat bandi ayirir ve o katta, karakolu ortalayan `area` x `area`
--- blokluk KAREYI yilan gibi (serpantin) seritlerle tamamen kazar. Serit araligi ekibin
--- gordugu genislik kadardir (solo 3; grup/suru kanat genisligine gore, spread=1 tam grupta 9),
--- boylece karenin o yuksekliginde gorulmeyen blok kalmaz. Cift bantta ust kat bitince ekip
--- karakola donmeden bir alt kata iner ve kareyi ters yonde tarayarak geri gelir; sonra
--- karakola donup hizmet alir ve siradaki bos banda iner. Envanter/yakit icin erken donulurse
--- hizmetten sonra ayni seritte kaldigi yerden devam eder.
+-- karakolun altinda bir kat bandi ayirir ve o katta, karakolu ortalayan KAREYI (kenari
+-- 2 x length: length = karakoldan en fazla uzaklik) yilan gibi (serpantin) seritlerle tamamen
+-- kazar. Serit araligi ekibin gordugu genislik kadardir (solo 3; grup/suru kanat genisligine
+-- gore, spread=1 tam grupta 9), boylece karenin o yuksekliginde gorulmeyen blok kalmaz.
+-- Kat bitince ekip karakola DONMEZ: bir alt kata iner ve kareyi ters yonde tarar; bant bitince
+-- siradaki bos banda iner ve bitirdigi koseden devam eder. Karakola sadece envanter/yakit
+-- (hizmetten sonra ayni seritte kaldigi yerden devam), DURDUR ya da en alt kat icin donulur.
 -- Ayni karakola bagli ekipler farkli bantlar alir, birbirinin katina girmez. Bant yuksekligi:
 -- solo/grup 3 blok, suru (katman x katman araligi). Ilk bant karakolun 5 blok altindan baslar;
 -- bedrock'a yaklasinca kazi kendiliginden biter.
@@ -738,11 +741,12 @@ function Ctl.laneSpan(e)
   return a, b, back or 0
 end
 
--- Kare: karakolu ortalar. Seritler dogu-bati yonunde, z boyunca ilerler.
+-- Kare: karakolu ortalar, her yone length (karakoldan en fazla uzaklik) blok.
+-- Seritler dogu-bati yonunde, z boyunca ilerler.
 local function autoSquare(e, o)
-  local S = math.max(4, math.floor(e.cfg.area or 64))
-  local x1, z1 = o.pos.x - math.floor(S / 2), o.pos.z - math.floor(S / 2)
-  return { x1 = x1, z1 = z1, x2 = x1 + S - 1, z2 = z1 + S - 1, S = S }
+  local R = math.max(2, math.floor(e.cfg.length or 256))
+  local x1, z1 = o.pos.x - R, o.pos.z - R
+  return { x1 = x1, z1 = z1, x2 = o.pos.x + R, z2 = o.pos.z + R, S = 2 * R + 1 }
 end
 
 local function laneCount(band)
@@ -759,6 +763,7 @@ local function laneOf(band, leg, k)
   if k < 1 or k > n then return nil end
   local east = (k % 2 == 1)
   if leg == 2 and n % 2 == 1 then east = not east end   -- ust kat batida (x2'de) bitti
+  if band.flipX then east = not east end                -- onceki bant x2 tarafinda bitti
   local h = east and 1 or 3
   local c
   if leg == 1 then
@@ -805,7 +810,7 @@ end
 function Ctl.routeUnfinished(e)
   local list = Ctl.isSwarm(e) and e:groupList() or { e }
   for _, u in ipairs(list) do
-    if u.routeDone or (u.resumeS and u.resumeS >= u.cfg.length) then return false end
+    if u.routeDone or (u.resumeS and u.resumeS >= u:routeLen()) then return false end
   end
   return true
 end
@@ -820,10 +825,11 @@ end
 
 -- Karakolun altinda siradaki bos bandi ayir
 -- Cift bant: ust katta (top) kare kazilir, sonra bir alt katta (top - step) kare ters yonde
--- kazilarak karakol tarafina donulur. Iki kat birlikte ayrilir, baska ekip giremez.
+-- kazilir. Iki kat birlikte ayrilir, baska ekip giremez.
 -- Bant, ayrildigi andaki kareyi ve serit genisligini (kanat genisligi) saklar; ekip
 -- sonradan degisse de yarim kalan kat ayni seritlerle bitirilir.
-local function claimBand(e, o)
+-- flipX: ilk serit batiya (x2'den) baslar (onceki bant x2 tarafinda bittiyse)
+local function claimBand(e, o, flipX)
   local step, height = Ctl.autoGeometry(e)
   local top = o.autoNext or (o.pos.y - 5)
   local band
@@ -840,7 +846,14 @@ local function claimBand(e, o)
   local sq = autoSquare(e, o)
   for k, v in pairs(sq) do band[k] = v end
   band.a, band.b, band.back = Ctl.laneSpan(e)
+  band.flipX = flipX or nil
   return band
+end
+
+-- Bandin son seridi hangi x tarafinda bitiyor? (true: x2 / dogu tarafi)
+local function bandEndsEast(band)
+  local L = laneOf(band, band.paired and 2 or 1, laneCount(band))
+  return L.heading == 1
 end
 
 -- Rota sonuna gelip bekleyen (gidis bitti, donus rotasi bekleniyor) ekip
@@ -931,7 +944,8 @@ local function autoStartJob(e)
     A.lane, A.leg = nil, 1
   end
   if not A.band then
-    A.band, A.leg, A.lane = claimBand(e, o), 1, 1
+    A.band, A.leg, A.lane = claimBand(e, o, A.nextFlip), 1, 1
+    A.nextFlip = nil
     if not A.band then
       Ctl.autoStop(e, "en alt kata ulasildi, kazi bitti")
       return internal(Ctl.stopTeam, e)
@@ -946,15 +960,15 @@ local function autoStartJob(e)
   local L = laneOf(A.band, A.leg, A.lane)
   -- suruda katmanlar en alttaki grubun y'sinden yukari dizilir
   local origin = { x = L.x, y = top - A.band.height, z = L.z }
-  local last = A.lane >= n and (A.leg == 2 or not A.band.paired)
   local ok, err = internal(Ctl.resetRoute, e)
   if ok then
     e.origin = origin
     e.heading = L.heading
-    e.cfg.length = L.length
+    e.laneLen = L.length            -- cfg.length (karakoldan max uzaklik) degismez
     if Ctl.isSwarm(e) then ok, err = e:layout() end
-    -- son serit haric: serit bitince karakola donme, siradaki serit (ya da alt kat) oradan baslar
-    setChain(e, not last)
+    -- serit bitince karakola donme: siradaki serit / alt kat / alttaki bant oradan baslar
+    -- (alt bant kalmadiysa autoNextJob ekibi karakola dondurur)
+    setChain(e, true)
   end
   if ok then ok, err = internal(Ctl.action, e, "start") end
   A.jobStarted = ok and true or false
@@ -975,6 +989,8 @@ local function autoNextJob(e)
       if A.band.paired and (A.leg or 1) == 1 then
         A.leg, A.lane = 2, 1          -- alt kat, kare ters yonde
       else
+        -- bant bitti: karakola donmeden alttaki banda, bitirilen koseden devam
+        A.nextFlip = bandEndsEast(A.band)
         A.band, A.leg, A.lane = nil, nil, nil
       end
     end
@@ -1190,12 +1206,13 @@ function Ctl.attach(e, name)
   -- otomatik kazinin kat/yon kaydi sifirlanir; sonraki BASLAT yeni karakolun siradaki katindan baslar.
   if Ctl.isSwarm(e) then e.origin = nil end
   for _, u in ipairs(list) do
-    u.s, u.d, u.resumeS, u.origin, u.routeDone, u.chainNext = 0, 0, nil, nil, nil, nil
+    u.s, u.d, u.resumeS, u.origin, u.routeDone, u.chainNext, u.laneLen = 0, 0, nil, nil, nil, nil, nil
     u.ops, u.busy, u.queue, u.queued = {}, {}, {}, {}
     u.autoResume = false
     if u.auto then u.auto.band, u.auto.dir, u.auto.jobStarted = nil, nil, false end
   end
-  if e.auto then e.auto.band, e.auto.dir, e.auto.jobStarted = nil, nil, false end
+  if e.auto then e.auto.band, e.auto.dir, e.auto.jobStarted, e.auto.nextFlip = nil, nil, false, nil end
+  e.laneLen = nil
   Ctl.log(e.name .. " -> karakol " .. tostring(name or "yok") .. " (ilerleme sifirlandi)")
   Ctl.dirty = true
   return true
@@ -1266,8 +1283,8 @@ assign <ad> <slot> <id>  slot: leader L1-3 R1-3 M S1 S2
 unassign <id>   del <ad>   list   units
 set <ad> <anahtar> <deger>
   origin <x> <y> <z>|leader|clear  heading n|e|s|w
-  grup: area length spread detourMax loaderRadius ...
-  suru: area length layerGap maxLag
+  grup: length spread detourMax loaderRadius ...
+  suru: length layerGap maxLag
 info <ad>
 -- KAZI (asil yontem: otomatik) --
 baslat <ad>              otomatik kaziyi baslat (karakol

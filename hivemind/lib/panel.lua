@@ -263,7 +263,7 @@ local attachMenu   -- asagida tanimlanir (ayarlar menusu kullanir)
 
 ---------------------------------------------------------------- ayarlar menusu
 local CFG_LABEL = {
-  length = "Rota uzunlugu", area = "Kare kenari (oto)", spread = "Kol araligi", detourMax = "Damar sapmasi",
+  length = "Rota uzunlugu/menzil", spread = "Kol araligi", detourMax = "Damar sapmasi",
   loaderRadius = "Loader yaricapi", veinMax = "Damar max blok", veinRadius = "Damar yaricapi", veinArms = "Damar basina kol",
   veinReach = "Damar menzili", veinTimeout = "Damar zaman asimi", stepTimeout = "Adim zaman asimi",
   fuelMargin = "Yakit payi", loaderFuelMin = "Loader yakit esigi", feedCount = "Aktarim miktari",
@@ -801,7 +801,7 @@ end
 local function unitProg(u)
   local s = u.s or 0
   if u.state == "parked" or u.state == "recalling" then s = math.max(s, u.resumeS or 0) end
-  return math.min(1, s / math.max(1, u.cfg.length or 1))
+  return math.min(1, s / math.max(1, (u.laneLen or u.cfg.length) or 1))
 end
 
 -- Ekibin ozet bilgileri: cevrimici, toplam, en dusuk yakit, rota ilerlemesi (0..1)
@@ -1249,15 +1249,15 @@ function P.startFlow(e)
   local det
   local I = ctl.autoInfo(e)
   if A and A.band and I and I.lanes then
-    det = ("Kaldigi yerden devam eder (y=%d, serit %d/%d). Kare bitince alt kata iner; envanter/yakit icin karakola donup devam eder.")
+    det = ("Kaldigi yerden devam eder (y=%d, serit %d/%d). Kat bitince karakola donmeden alt kata iner; sadece envanter/yakit icin donup ayni yerden devam eder.")
       :format(I.y, I.lane or 1, I.lanes)
   elseif A and A.band then
     det = ("Kaldigi yerden devam eder (y=%d)."):format(A.band.top)
   else
     local a, b = ctl.laneSpan(e)
-    local S = e.cfg.area or 64
-    det = ("Karakol %s'in altindan baslar (ilk kat y=%d). Karakolu ortalayan %dx%d karede %d blok arayla yilan gibi seritler kazar (kanat genisligi %d), kat bitince %d blok inip kareyi ters yonde kazar; sonra karakolda bosaltip yakit alir ve alttaki katlara iner.")
-      :format(o.name, o.autoNext or (o.pos.y - 5), S, S, b - a + 1, b - a + 1, step)
+    local R = e.cfg.length or 256
+    det = ("Karakol %s'in altindan baslar (ilk kat y=%d). Karakolu ortalayan %dx%d karede (her yone %d blok) %d blok arayla yilan gibi seritler kazar (kanat genisligi). Kat bitince karakola donmeden %d blok inip devam eder; sadece envanter/yakit icin karakola donup kaldigi yerden surdurur.")
+      :format(o.name, o.autoNext or (o.pos.y - 5), 2 * R + 1, 2 * R + 1, R, b - a + 1, step)
   end
   P.confirm(e.name .. " kaziya baslasin mi?", function() try(ctl.autoStart(e)) end, det)
 end

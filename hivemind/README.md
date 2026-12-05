@@ -382,11 +382,12 @@ update github [id]  -- turtle dosyalarını GitHub'dan (main) agent_src'ye indir
 ### Otomatik kazı
 
 Karakola bağlı bir solo, grup veya sürü `BASLAT` ile otomatik kazar. Kazı karakolun 5 blok altından başlar.
-Her katta karakolu ortalayan `area` × `area` (varsayılan 64×64) blokluk bir **kare** yılan gibi şeritlerle
-baştan sona taranır; eski "+" desenindeki gibi 4 kol arasında kazılmamış alan kalmaz:
+Ekibin `length` ayarı (**Rota uzunluğu/menzil**) karakoldan en fazla uzaklıktır: her katta karakolu ortalayan,
+her yöne `length` blok uzanan bir **kare** (`length=200` → yaklaşık 400×400) yılan gibi şeritlerle baştan sona
+taranır; eski "+" desenindeki gibi 4 kol arasında kazılmamış alan kalmaz:
 
 ```
- üstten görünüm (bir kat, area kenarlı kare, K = karakol)
+ üstten görünüm (bir kat, kenarı 2 × length, K = karakol)
    ==@=========================>   şerit 1  (doğu)
    <===========================+   şerit 2  (batı)  şeritler arası = ekibin gördüğü genişlik
    +===========K===============>   şerit 3
@@ -405,12 +406,13 @@ baştan sona taranır; eski "+" desenindeki gibi 4 kol arasında kazılmamış a
   - Hesaplanan genişlik `auto` komutunda (`gen`) ve `BASLAT` onayında görünür.
 - Şerit bitince ekip karakola dönmez: yanındaki şeride geçip ters yöne kazar. Grup/sürü U dönüşünü konvoyla
   yapar (lider yeni şeride geçer, loaderlar sırayla yerine oturur, kollar arkadan yerleşir).
-- Kare bitince bir alt kata (solo/grup 3 blok, sürü katman sayısı × `layerGap` blok) inilir ve kare **ters yönde**
-  taranır (karenin bittiği köşeden başlar). Böylece her yükseklik boşluksuz kazılır. İki kat bitince ekip
-  karakola döner, boşaltır, yakıt alır ve alttaki boş kat çiftine iner.
-- Envanter dolar ya da yakıt azalırsa ekip karakola gidip hizmet alır ve **aynı şeritte kaldığı yerden** devam eder.
-- `area` kat başına değil, bir sonraki kat çiftinden itibaren geçerli olur (yarım kalan kat aynı şeritlerle biter).
-  Otomatik kazı açıkken `length` (şerit uzunluğu) kareden hesaplanır, elle değiştirilemez.
+- Kat bitince ekip **karakola dönmez**: bir alt kata (solo/grup 3 blok, sürü katman sayısı × `layerGap` blok)
+  iner ve kareyi **ters yönde**, karenin bittiği köşeden başlayarak tarar. Böylece her yükseklik boşluksuz kazılır.
+  Ekibin kat bandı bitince yine dönmeden karakolun altındaki sıradaki boş banda iner ve bitirdiği köşeden devam eder.
+- Karakola sadece şu durumlarda dönülür: envanter dolu / yakıt az (hizmetten sonra **aynı şeritte kaldığı yerden**
+  devam eder), `DURDUR`, ya da en alt kata (bedrock) ulaşıldı. Örneğin bir katın %99'unda yakıt biterse ekip
+  hizmet alıp kalan %1'i bitirir ve oradan doğrudan alt kata iner, ikinci kez karakola gitmez.
+- `length` değişikliği sıradaki kat bandından itibaren geçerli olur (yarım kalan bant aynı kareyle biter).
 
 **Aynı karakola bağlı birden fazla ekip aynı anda otomatik kazabilir**: her ekip karakolun
 altında kendine ayrı bir kat bandı ayırır, birbirinin katına girmez. Karakol sıradaki boş katı hatırlar
@@ -436,8 +438,7 @@ Sadece bu özelliği bilen (ajan sürüm ≥ 2) turtle'lar güncellenebilir; esk
 
 | Anahtar | Varsayılan | Açıklama |
 |---|---|---|
-| `length` | 256 | Rota uzunluğu (tüm gruplara uygulanır) |
-| `area` | 64 | Otomatik kazı: karakolu ortalayan karenin kenarı (blok) |
+| `length` | 256 | Rota uzunluğu; otomatik kazıda karakoldan en fazla uzaklık (kare kenarı 2 × length). Tüm gruplara uygulanır |
 | `layerGap` | 3 | Katmanlar arası dikey mesafe |
 | `maxLag` | 2 | Bir grubun diğerlerinden en fazla kaç adım önde olabileceği |
 
@@ -448,8 +449,7 @@ her grupta ayrı yapılabilir.
 
 | Anahtar | Varsayılan | Açıklama |
 |---|---|---|
-| `length` | 256 | Rota uzunluğu (blok). Otomatik kazıda şerit uzunluğu kareden hesaplanır |
-| `area` | 64 | Otomatik kazı: karakolu ortalayan karenin kenarı (blok). Sürüde sürünün ayarı geçerlidir |
+| `length` | 256 | Elle kazıda rota uzunluğu (blok); otomatik kazıda karakoldan en fazla uzaklık (kare kenarı 2 × length). Sürüde sürünün ayarı geçerlidir |
 | `spread` | 1 | Kollar arası yanal mesafe. >1 daha geniş tarar (tüneller arasında duvar kalır; kollar ve gerekirse lider yanlarına bakar, 3'e kadar arada taranmayan blok kalmaz; daha genişte kalır). Yana kaymada lider loaderların yolunu açar |
 | `detourMax` | 4 | Damar için rotadan en fazla sapma (0 = sapma yok) |
 | `loaderRadius` | 1 | Chunky turtle yükleme yarıçapı (chunk) |

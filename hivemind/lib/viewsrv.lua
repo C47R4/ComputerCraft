@@ -29,7 +29,7 @@ end
 local function unitProg(u)
   local s = u.s or 0
   if u.state == "parked" or u.state == "recalling" then s = math.max(s, u.resumeS or 0) end
-  return math.min(1, s / math.max(1, u.cfg.length or 1))
+  return math.min(1, s / math.max(1, (u.laneLen or u.cfg.length) or 1))
 end
 
 local function worstAlert(name)

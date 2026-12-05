@@ -39,8 +39,8 @@ local cfg = {
 
   -- Her suru icin varsayilanlar (shell: set <suru> <anahtar> <deger>)
   swarmDefaults = {
-    length = 256,           -- rotada gidilecek blok sayisi (elle kazi; otomatikte serit uzunlugu kareden gelir)
-    area = 64,              -- otomatik kazi: karakolu ortalayan karenin kenari (blok). Her katta kare tamamen taranir
+    length = 256,           -- elle kazi: rotada gidilecek blok. Otomatik kazi: karakoldan en fazla uzaklik
+                            -- (karakolu ortalayan 2*length kenarli kare taranir)
     spread = 1,             -- kollar arasi yanal bosluk (1 = bitisik, loaderlar her yere ulasir)
     detourMax = 4,          -- damar icin liderin rotadan sapabilecegi en fazla blok
     loaderRadius = 1,       -- chunky turtle yukleme yaricapi (chunk). AP ayariyla ayni olmali

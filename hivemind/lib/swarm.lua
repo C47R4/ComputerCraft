@@ -13,7 +13,7 @@ local U = require("lib.util")
 local Swarm = {}
 Swarm.__index = Swarm
 
-Swarm.DEFAULTS = { layerGap = 3, maxLag = 2, length = 256, lookAhead = 5, area = 64 }
+Swarm.DEFAULTS = { layerGap = 3, maxLag = 2, length = 256, lookAhead = 5 }
 Swarm.MIN_GROUPS = 2
 
 function Swarm.new(ctl, name, data)
@@ -30,8 +30,10 @@ function Swarm.new(ctl, name, data)
   if data then
     self.outpost = data.outpost
     self.auto, self.trip, self.returnWhy = data.auto, data.trip, data.returnWhy
+    self.laneLen = data.laneLen
     self.groups = data.groups or {}
     U.merge(self.cfg, data.cfg)
+    self.cfg.area = nil
     self.origin, self.heading = data.origin, data.heading
     local st = data.state or "idle"
     if st == "mining" or st == "deploying" or st == "recalling" then st = "paused" end
@@ -42,7 +44,7 @@ end
 
 function Swarm:serialize()
   return { outpost = self.outpost, groups = self.groups, cfg = self.cfg, origin = self.origin, heading = self.heading, state = self.state,
-    auto = self.auto, trip = self.trip, returnWhy = self.returnWhy }
+    auto = self.auto, trip = self.trip, returnWhy = self.returnWhy, laneLen = self.laneLen }
 end
 
 function Swarm:log(msg) self.ctl.log("{" .. self.name .. "} " .. msg) end
@@ -88,6 +90,7 @@ function Swarm:layout()
     g.origin = { x = origin.x, y = origin.y + (i - 1) * self.cfg.layerGap, z = origin.z }
     g.heading = heading
     g.cfg.length = self.cfg.length
+    g.laneLen = self.laneLen
     g.cfg.lookAhead = self.cfg.lookAhead
     g.outpost = self.outpost
   end
