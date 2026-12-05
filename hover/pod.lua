@@ -113,10 +113,16 @@ local function worker()
     end
     local sensing = cfg.master and (gimbal or #vels > 0)
     if sensing then
-      if gimbal then jobs[#jobs + 1] = function()
-        local ok, g = pcall(gimbal.getGravity)
-        if ok and type(g) == "table" then r.g = g end
-      end end
+      if gimbal then
+        jobs[#jobs + 1] = function()
+          local ok, g = pcall(gimbal.getGravity)
+          if ok and type(g) == "table" then r.g = g end
+        end
+        jobs[#jobs + 1] = function()
+          local ok, w = pcall(gimbal.getAngularRates)
+          if ok and type(w) == "table" then r.w = w end
+        end
+      end
       for _, v in ipairs(vels) do jobs[#jobs + 1] = function()
         local ok, x = pcall(v.get)
         if ok and type(x) == "number" then r.vel[v.name] = x end
@@ -126,7 +132,7 @@ local function worker()
     -- sensor verisi her turda, sensor yoksa 0.25 sn'de bir "buradayim"
     if cfg.master and (sensing or t - sentAt > 0.25) then
       sentAt = t
-      rednet.send(cfg.master, { t = "sens", g = r.g, vel = r.vel }, POD_PROTO)
+      rednet.send(cfg.master, { t = "sens", g = r.g, w = r.w, vel = r.vel }, POD_PROTO)
     end
     -- her turda mutlaka bekle: bazi sensor/kontrolcu cagrilari hic beklemeden doner ve
     -- dongu hic durmazsa CC programi "Too long without yielding" ile kapatir

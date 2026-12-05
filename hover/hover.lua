@@ -1,20 +1,20 @@
 -- Hover Motoru - arac bilgisayari
 -- CC:Tweaked + Create Aeronautics (Simulated) + Create: Avionics
 --
--- Arac: 4 kose iticisi (nozzle, en yakin bloktan uzak iter -> araci yerden yuksekte tutar)
---       + 1 arka itici (sadece ileri / geri iter). Hepsi sabit, egilmez.
---       Her itici bir Rotation Speed Controller (veya creative motor) ile surulur: toplam 5.
--- Sensorler: Gimbal Sensor (denge), Velocity Sensor (hiz; ileri ve/veya yan eksende)
+-- Arac: 3 sabit itici, her biri bir Rotation Speed Controller (veya creative motor) ile surulur:
+--   * YUKARI itici (nozzle, en yakin bloktan uzak iter -> araci yerden yuksekte tutar)
+--   * ILERI / GERI itici
+--   * SAG / SOL itici (burunda: araci saga / sola dondurur)
+-- Sensorler (hepsi istege bagli):
+--   * Velocity Sensor ileri eksende: W/S hedef hiza gider, birakinca fren yapar
+--   * Gimbal Sensor: A/D birakilinca donmeyi durdurur, arac devrilirse iticileri keser
 -- Iticiler / sensorler baska bir alt seviyedeyse (iple bagli platform vb.) oraya pod.lua
 -- calisan kucuk bir bilgisayar konur; ana bilgisayar onlari ender modemle surer.
 --
 -- Kullanim:
---   hover setup   -> sensorleri bulur, 5 iticiyi tek tek calistirip yerlerini sorar
+--   hover setup   -> sensorleri bulur, iticileri tek tek calistirip ne oldugunu sorar
 --   hover         -> surus programi (klavye veya tablet ile)
---   hover ayar    -> ayarlari listele / degistir (hover ayar maxBank 8)
---
--- Yon verme: govde yana yatirilir. Saga icin sag kose iticileri (en cok on-sag) yavaslar,
--- sol taraf hizlanir; itki saga egilir ve arac saga kayar / burnu saga doner.
+--   hover ayar    -> ayarlari listele / degistir (hover ayar sideMax 200)
 
 local args = { ... }
 
@@ -23,45 +23,40 @@ local STATE_PATH = "/hover.state"
 local PROTO = "hover_motor"
 local POD_PROTO = "hover_motor_pod"
 
-local CORNERS = {
-  fl = { x = -1, y = 1, label = "on-sol" },
-  fr = { x = 1, y = 1, label = "on-sag" },
-  bl = { x = -1, y = -1, label = "arka-sol" },
-  br = { x = 1, y = -1, label = "arka-sag" },
+local THRUSTERS = {
+  lift = { label = "yukari itici", q = "Araci YUKARI mi kaldiriyor?" },
+  fwd = { label = "ileri/geri itici", q = "Araci ILERI mi itiyor?" },
+  side = { label = "sag/sol itici", q = "Burnu (araci) SAGA mi itiyor?" },
 }
-local ORDER = { "fl", "fr", "bl", "br" }
+local ORDER = { "lift", "fwd", "side" }
 local FRONT = { north = { 0, 0, -1 }, south = { 0, 0, 1 }, east = { 1, 0, 0 }, west = { -1, 0, 0 } }
 
 local DEFAULTS = {
-  baseRPM = 96,      -- kose iticilerinin taban hizi (yerden yukseklik). Space/Shift ile degisir, saklanir
+  baseRPM = 96,      -- yukari iticinin hizi (yerden yukseklik). Space/Shift ile degisir, saklanir
   minBase = 16, maxRPM = 256,
-  baseRate = 24,     -- Space/Shift basiliyken taban hiz degisimi (RPM/sn)
-  spinUp = 3,        -- calistirinca iticilerin tam hiza cikma suresi (sn)
+  baseRate = 24,     -- Space/Shift basiliyken hiz degisimi (RPM/sn)
+  spinUp = 3,        -- calistirinca yukari iticinin tam hiza cikma suresi (sn)
   spinDown = 3,      -- durdurunca yavaslayarak inme suresi (sn)
-  -- denge (taban 100 RPM icin, RPM / derece)
-  kpAtt = 1.5, kdAtt = 0.6, kiAtt = 0.6, iAttMax = 40,
-  maxCorr = 60,      -- denge duzeltmesi en fazla (RPM, taban 100 icin)
-  trimP = 0, trimR = 0, -- ogrenilen agirlik dengesizligi (on/arka, sag/sol), surus sonunda saklanir
-  -- yon verme
-  maxBank = 8,       -- A/D tam basiliyken govdenin yana yatma acisi (derece)
-  steerRPM = 30,     -- A/D tam basiliyken dogrudan uygulanan sag/sol hiz farki (RPM, taban 100 icin)
-  bankRate = 20,     -- yatma acisi en fazla bu hizla degisir (derece/sn)
-  frontBias = 0.5,   -- yatirma duzeltmesinin on iticilere fazladan payi (0 = esit, 1 = sadece on)
-  kSide = 2,         -- yan hiz sensoru varsa: tus birakilinca yana kaymayi durdurma (derece / m/s)
-  steerSign = 1,     -- A/D ters calisiyorsa -1
-  -- ileri / geri (arka itici)
-  rearMax = 256,     -- arka iticinin en yuksek hizi (RPM)
+  tipAbort = 60,     -- gimbal varsa: arac bu kadar (derece) devrilirse iticiler kesilir
+  -- ileri / geri
+  fwdMax = 256,      -- ileri/geri iticinin en yuksek hizi (RPM)
   maxSpeed = 12,     -- tam gazda hedef hiz (m/s), ileri hiz sensoru varsa
   reverseFrac = 0.5, -- geri giderken hizin bu orani
   accel = 4,         -- hedef hiz en fazla bu hizla degisir (m/s^2)
-  kFF = 12,          -- hedef hiz -> arka itici RPM on beslemesi (RPM / m/s)
+  kFF = 12,          -- hedef hiz -> itici RPM on beslemesi (RPM / m/s)
   kpV = 25, kiV = 8, iVMax = 128,
+  -- sag / sol (donus)
+  sideMax = 160,     -- A/D tam basiliyken sag/sol iticinin hizi (RPM)
+  steerSign = 1,     -- A/D ters calisiyorsa -1
+  yawDamp = 3,       -- gimbal varsa: A/D birakilinca donmeyi durdurma gucu (RPM / derece/sn). 0 = kapali
+  yawSign = 0,       -- gimbal donus yonu; ilk donuslerde kendisi ogrenir (0 = henuz bilinmiyor)
 }
 
 -- ---------------------------------------------------------------- yardimcilar
 local function clamp(v, lo, hi) if v < lo then return lo elseif v > hi then return hi end return v end
 local function round(v) return v >= 0 and math.floor(v + 0.5) or -math.floor(-v + 0.5) end
 local function dot(a, b) return a[1] * b[1] + a[2] * b[2] + a[3] * b[3] end
+local function sign(v) return v < 0 and -1 or 1 end
 local function now() return os.clock() end
 
 local function loadTable(path)
@@ -79,7 +74,7 @@ end
 local function loadCfg()
   local cfg = loadTable(CFG_PATH) or {}
   for k, v in pairs(DEFAULTS) do if cfg[k] == nil then cfg[k] = v end end
-  cfg.corners = cfg.corners or {}
+  cfg.thr = cfg.thr or {}
   if type(cfg.gimbal) == "string" then cfg.gimbal = { name = cfg.gimbal } end
   return cfg
 end
@@ -128,100 +123,81 @@ local function vectors(front)
   local f = FRONT[front] or FRONT.north
   return f, { -f[3], 0, f[1] } -- on, sag (yukaridan bakinca saat yonunde 90)
 end
--- pitch: burun yukari +, roll: sag taraf asagi + (derece)
-local function attitude(g, F, R)
+-- pitch: burun yukari +, roll: sag taraf asagi +, tilt: toplam egim (derece)
+-- yawRate: gimbal'in acisal hizinin dikey bileseni (isareti cfg.yawSign ile duzeltilir)
+local function attitude(g, w, F, R)
   local gl = math.sqrt(dot(g, g))
-  if gl < 1e-6 then return 0, 0 end
+  if gl < 1e-6 then return 0, 0, 0, nil end
   local u = { -g[1] / gl, -g[2] / gl, -g[3] / gl }
-  return math.deg(math.asin(clamp(dot(F, u), -1, 1))), math.deg(math.asin(clamp(-dot(R, u), -1, 1)))
+  local pitch = math.deg(math.asin(clamp(dot(F, u), -1, 1)))
+  local roll = math.deg(math.asin(clamp(-dot(R, u), -1, 1)))
+  local tilt = math.deg(math.acos(clamp(u[2], -1, 1))) -- govdenin yukari ekseni (y) ile dunya yukari arasi
+  local yawRate
+  if type(w) == "table" and type(w[1]) == "number" and type(w[3]) == "number" then yawRate = -dot(w, u) end
+  return pitch, roll, tilt, yawRate
 end
 
 -- ---------------------------------------------------------------- kontrol
--- s: {pitch, roll, vf, vs} (vf/vs nil olabilir; s.ok=false ise gimbal okunamadi)
--- cmd: {thr, turn, up} (-1..1)
--- donus: out.rpm[k] (kose itki RPM'i, isaretsiz), out.rear (isaretli: + ileri)
+-- s: {yawRate, vf} (nil olabilir), cmd: {thr, turn, up} (-1..1)
+-- donus: out.lift / out.fwd / out.side (RPM; fwd + ileri, side + saga)
 local function control(cfg, st, s, cmd, dt)
-  local out = { rpm = {}, rear = 0 }
+  local out = { lift = 0, fwd = 0, side = 0 }
   if not st.armed then
-    for _, k in ipairs(ORDER) do out.rpm[k] = 0 end
-    st.lift, st.bank, st.vSp, st.iV, st.fdP, st.fdR, st.prevP = 0, 0, 0, 0, 0, 0, nil
+    st.lift, st.vSp, st.iV, st.yawAcc = 0, 0, 0, 0
     return out
   end
-  st.fdP, st.fdR, st.lift = st.fdP or 0, st.fdR or 0, st.lift or 0
-  -- calistirma / durdurma rampasi
+  st.lift = st.lift or 0
   if st.stopping then
     st.lift = st.lift - dt / math.max(cfg.spinDown, 0.1)
     if st.lift <= 0 then st.lift, st.armed, st.stopping = 0, false, false end
   else
-    st.lift = math.min(1, (st.lift or 0) + dt / math.max(cfg.spinUp, 0.1))
+    st.lift = math.min(1, st.lift + dt / math.max(cfg.spinUp, 0.1))
   end
-  -- taban hiz (yukseklik)
   if cmd.up ~= 0 and not st.stopping then
     cfg.baseRPM = clamp(cfg.baseRPM + cmd.up * cfg.baseRate * dt, cfg.minBase, cfg.maxRPM)
   end
-  local base = cfg.baseRPM
-  local scale = base / 100
-  st.iP = st.iP or cfg.trimP / math.max(scale, 0.1)
-  st.iR = st.iR or cfg.trimR / math.max(scale, 0.1)
+  out.lift = cfg.baseRPM * st.lift
+  local driving = st.lift >= 1 and not st.stopping
 
-  local turn = clamp(cmd.turn * (cfg.steerSign or 1), -1, 1)
-  local corrP, corrR = 0, 0
-  if s.ok then
-    -- aci hizi (iki olcum farki, suzulmus)
-    if st.prevP and dt > 0 then
-      local a = clamp(dt / 0.15, 0, 1)
-      st.fdP = st.fdP + a * ((s.pitch - st.prevP) / dt - st.fdP)
-      st.fdR = st.fdR + a * ((s.roll - st.prevR) / dt - st.fdR)
-    end
-    st.prevP, st.prevR = s.pitch, s.roll
-    -- hedef yatis: tus varsa ona yatir, yoksa yan kaymayi durdur
-    local bankTarget
-    if math.abs(turn) > 0.05 then bankTarget = turn * cfg.maxBank
-    elseif s.vs then bankTarget = clamp(-cfg.kSide * s.vs, -cfg.maxBank, cfg.maxBank)
-    else bankTarget = 0 end
-    local step = cfg.bankRate * dt
-    st.bank = (st.bank or 0) + clamp(bankTarget - (st.bank or 0), -step, step)
-    local eP, eR = 0 - s.pitch, st.bank - s.roll
-    -- agirlik dengesizligi: sadece duz giderken ogren (yon verirken degil)
-    if st.lift >= 1 and math.abs(turn) < 0.05 then
-      st.iP = clamp(st.iP + cfg.kiAtt * eP * dt, -cfg.iAttMax, cfg.iAttMax)
-      st.iR = clamp(st.iR + cfg.kiAtt * eR * dt, -cfg.iAttMax, cfg.iAttMax)
-    end
-    corrP = clamp(cfg.kpAtt * eP - cfg.kdAtt * st.fdP + st.iP, -cfg.maxCorr, cfg.maxCorr) * scale
-    corrR = clamp(cfg.kpAtt * eR - cfg.kdAtt * st.fdR + st.iR, -cfg.maxCorr, cfg.maxCorr) * scale
-  else
-    st.prevP = nil
-  end
-  -- yon verme on beslemesi: sag icin sag iticiler (en cok on-sag) dogrudan yavaslar
-  corrR = corrR + turn * cfg.steerRPM * scale
-  -- corrP>0: burnu kaldir (on hizlan, arka yavasla). corrR>0: saga yatir (sag yavasla, sol hizlan)
-  local fb = clamp(cfg.frontBias, 0, 1)
-  for _, k in ipairs(ORDER) do
-    local c = CORNERS[k]
-    local w = c.y > 0 and (1 + fb) or (1 - fb)
-    local r = base + c.y * corrP / 2 - c.x * corrR * w / 2
-    out.rpm[k] = clamp(r, 0, cfg.maxRPM) * st.lift
-  end
-
-  -- arka itici: ileri / geri
-  local thr = clamp(cmd.thr, -1, 1)
-  if st.stopping or st.lift < 1 or not s.ok then thr = 0 end
+  -- ileri / geri
+  local thr = driving and clamp(cmd.thr, -1, 1) or 0
   if s.vf then
     local target = thr * cfg.maxSpeed * (thr < 0 and cfg.reverseFrac or 1)
     local step = cfg.accel * dt
     st.vSp = (st.vSp or 0) + clamp(target - (st.vSp or 0), -step, step)
     local err = st.vSp - s.vf
     if thr == 0 and math.abs(s.vf) < 0.3 then
-      st.iV = (st.iV or 0) * 0.9 -- durdu: itme
-      out.rear = 0
+      st.iV = (st.iV or 0) * 0.9
+      out.fwd = 0
     else
       st.iV = clamp((st.iV or 0) + cfg.kiV * err * dt, -cfg.iVMax, cfg.iVMax)
-      out.rear = cfg.kFF * st.vSp + cfg.kpV * err + st.iV
+      out.fwd = cfg.kFF * st.vSp + cfg.kpV * err + st.iV
     end
   else
-    out.rear = thr * cfg.rearMax * (thr < 0 and cfg.reverseFrac or 1)
+    out.fwd = thr * cfg.fwdMax * (thr < 0 and cfg.reverseFrac or 1)
   end
-  out.rear = clamp(out.rear, -cfg.rearMax, cfg.rearMax)
+  out.fwd = clamp(out.fwd, -cfg.fwdMax, cfg.fwdMax)
+
+  -- sag / sol
+  local turn = driving and clamp(cmd.turn * (cfg.steerSign or 1), -1, 1) or 0
+  if math.abs(turn) > 0.05 then
+    out.side = turn * cfg.sideMax
+    -- gimbal'in donus yonunu ogren: tusla donerken olculen donus hangi isaretli?
+    if s.yawRate then
+      st.yawAcc = (st.yawAcc or 0) + sign(turn) * s.yawRate * dt
+      if math.abs(st.yawAcc) > 30 then
+        local ys = sign(st.yawAcc)
+        if cfg.yawSign ~= ys then cfg.yawSign = ys; st.learned = true end
+        st.yawAcc = 0
+      end
+    end
+  else
+    st.yawAcc = 0
+    -- birakinca donmeyi durdur (yon ogrenildiyse)
+    if driving and s.yawRate and cfg.yawSign ~= 0 and cfg.yawDamp > 0 and math.abs(s.yawRate) > 1 then
+      out.side = clamp(-cfg.yawDamp * s.yawRate * cfg.yawSign, -cfg.sideMax, cfg.sideMax)
+    end
+  end
   return out
 end
 
@@ -276,7 +252,6 @@ local function setup()
   if not openModem() then
     print("UYARI: kablosuz/ender modem yok; tablet ve pod'lar calismaz.")
   end
-  -- yerel kontrolculer + pod'lardakiler
   local cands = {}
   for _, m in ipairs(motorNames()) do pcall(setRPM, m, 0); cands[#cands + 1] = { name = m } end
   local pods = rednet.isOpen() and findPods() or {}
@@ -289,28 +264,25 @@ local function setup()
   end
   print(#cands .. " hiz kontrolcusu (" .. #podIds .. " pod), hepsi 0 RPM.")
 
-  -- gimbal: yerel ya da pod'da. Birden coksa iticilerin oldugu seviyedeki secilmeli
+  -- gimbal (istege bagli)
   local gims = {}
   for _, n in ipairs(namesOfType("gimbal_sensor")) do gims[#gims + 1] = { name = n } end
   for _, id in ipairs(podIds) do if pods[id].gimbal then gims[#gims + 1] = { name = "gimbal", pod = id } end end
-  if #gims == 0 then
-    error("Gimbal sensor gerekli (bu bilgisayarin ya da bir pod'un seviyesinde, kabloyla bagli).", 0)
-  end
-  local gi = 1
-  if #gims > 1 then
-    print("Birden cok gimbal var. KOSE ITICILERININ oldugu")
-    print("seviyedekini secin:")
+  cfg.gimbal = nil
+  if #gims == 1 then cfg.gimbal = gims[1]
+  elseif #gims > 1 then
+    print("Birden cok gimbal var, hangisi?")
     for i, g in ipairs(gims) do print("  " .. i .. ") " .. refLabel(g)) end
+    local gi
     repeat gi = tonumber(ask("Gimbal", 1)) until gi and gims[gi]
+    cfg.gimbal = gims[gi]
   end
-  cfg.gimbal = gims[gi]
-  print("Gimbal : " .. refLabel(cfg.gimbal))
+  print("Gimbal : " .. (cfg.gimbal and refLabel(cfg.gimbal) or "YOK (A/D birakinca donme durmaz)"))
 
   print("")
   print("Araci monte ettiginiz (assemble) anda ON tarafi")
   print("hangi yone bakiyordu? (F3 ekraninda Facing)")
   cfg.front = askChoice("On yonu", { "north", "south", "east", "west" }, cfg.front or "north")
-  -- sensoru olan her pod seviyesinin on yonu (genelde ayni)
   cfg.podFront = {}
   local function frontOf(pod)
     if not pod then return cfg.front end
@@ -319,9 +291,9 @@ local function setup()
     end
     return cfg.podFront[pod]
   end
-  cfg.gimbal.front = frontOf(cfg.gimbal.pod)
+  if cfg.gimbal then cfg.gimbal.front = frontOf(cfg.gimbal.pod) end
 
-  cfg.velF, cfg.velS = nil, nil
+  cfg.velF = nil
   local idx = { x = 1, y = 2, z = 3 }
   local vs = {}
   for _, n in ipairs(namesOfType("velocity_sensor")) do
@@ -331,15 +303,11 @@ local function setup()
     for _, v in ipairs(pods[id].vel or {}) do vs[#vs + 1] = { name = v.name, axis = v.axis, pod = id } end
   end
   for _, v in ipairs(vs) do
-    local F, R = vectors(frontOf(v.pod))
+    local F = vectors(frontOf(v.pod))
     local i = idx[v.axis]
-    if i and F[i] ~= 0 and not cfg.velF then cfg.velF = { name = v.name, pod = v.pod, sign = F[i] }
-    elseif i and R[i] ~= 0 and not cfg.velS then cfg.velS = { name = v.name, pod = v.pod, sign = R[i] } end
+    if i and F[i] ~= 0 and not cfg.velF then cfg.velF = { name = v.name, pod = v.pod, sign = F[i] } end
   end
-  print("Hiz sensoru ileri: " .. (cfg.velF and refLabel(cfg.velF) or "YOK") ..
-    ", yan: " .. (cfg.velS and refLabel(cfg.velS) or "YOK"))
-  if not cfg.velF then print("  (ileri sensor yok: W/S arka iticiyi dogrudan surer)") end
-  if not cfg.velS then print("  (yan sensor yok: birakinca yana kayabilir)") end
+  print("Ileri hiz sensoru: " .. (cfg.velF and refLabel(cfg.velF) or "YOK (W/S iticiyi dogrudan surer)"))
 
   print("")
   print("Arac YERDE olmali. Her kontrolcu cevap verene")
@@ -350,7 +318,7 @@ local function setup()
     if ref.pod then rednet.send(ref.pod, { t = "spd", v = { [ref.name] = v } }, POD_PROTO)
     else pcall(setRPM, ref.name, v) end
   end
-  cfg.corners, cfg.rear = {}, nil
+  cfg.thr = {}
   for i, ref in ipairs(cands) do
     local function pulse()
       while true do
@@ -360,20 +328,16 @@ local function setup()
     end
     print("")
     print(("Kontrolcu %d/%d (%s)"):format(i, #cands, refLabel(ref)))
-    print("  1=on-sol 2=on-sag 3=arka-sol 4=arka-sag")
-    print("  5=ARKA itici  0=hicbiri")
+    print("  1=YUKARI itici  2=ILERI/GERI itici")
+    print("  3=SAG/SOL itici  0=hicbiri")
     local n
-    repeat n = tonumber(ask("Hangi itici calisti?", nil, pulse)) until n and n >= 0 and n <= 5
+    repeat n = tonumber(ask("Hangi itici calisti?", nil, pulse)) until n and n >= 0 and n <= 3
     set(ref, 0)
-    if n >= 1 and n <= 4 then
+    if n >= 1 then
       local k = ORDER[n]
-      local sign = askYes("Itki araci YUKARI kaldiran yonde mi?", true, pulse) and 1 or -1
-      cfg.corners[k] = { motor = ref.name, pod = ref.pod, sign = sign }
-      print("  -> " .. CORNERS[k].label .. " tamam")
-    elseif n == 5 then
-      local sign = askYes("Araci ILERI mi itiyor?", true, pulse) and 1 or -1
-      cfg.rear = { motor = ref.name, pod = ref.pod, sign = sign }
-      print("  -> arka itici tamam")
+      local sg = askYes(THRUSTERS[k].q, true, pulse) and 1 or -1
+      cfg.thr[k] = { motor = ref.name, pod = ref.pod, sign = sg }
+      print("  -> " .. THRUSTERS[k].label .. " tamam")
     end
     set(ref, 0)
   end
@@ -383,11 +347,12 @@ local function setup()
   cfg.pilots = {}
   for id in ids:gmatch("%d+") do cfg.pilots[#cfg.pilots + 1] = tonumber(id) end
   cfg.name = ask("Arac adi", cfg.name or ("hover" .. os.getComputerID()))
+  cfg.yawSign = 0 -- yeni kurulum: donus yonu yeniden ogrenilsin
+  cfg.corners, cfg.rear = nil, nil -- eski (5 iticili) kurulum
 
-  local ok = cfg.rear ~= nil
-  if not cfg.rear then print("EKSIK: arka itici") end
+  local ok = true
   for _, k in ipairs(ORDER) do
-    if not cfg.corners[k] then ok = false; print("EKSIK: " .. CORNERS[k].label) end
+    if not cfg.thr[k] then ok = false; print("EKSIK: " .. THRUSTERS[k].label) end
   end
   saveTable(CFG_PATH, cfg)
   saveTable(STATE_PATH, { armed = false })
@@ -397,22 +362,18 @@ end
 -- ---------------------------------------------------------------- surus
 local function drive()
   local cfg = loadCfg()
-  if not cfg.gimbal then error("Once 'hover setup' calistirin.", 0) end
-  if not cfg.rear then error("Kurulum eksik: arka itici. 'hover setup'", 0) end
   for _, k in ipairs(ORDER) do
-    if not cfg.corners[k] then error("Kurulum eksik: " .. k .. ". 'hover setup'", 0) end
+    if not cfg.thr[k] then error("Kurulum eksik/eski: " .. THRUSTERS[k].label .. ". 'hover setup'", 0) end
   end
   openModem()
-  local F, R = vectors(cfg.gimbal.front or cfg.front)
+  local F, R = vectors(cfg.gimbal and cfg.gimbal.front or cfg.front)
   local function wrapLocal(ref) return ref and not ref.pod and peripheral.wrap(ref.name) or nil end
-  local gimbal = wrapLocal(cfg.gimbal)
-  local velF, velS = wrapLocal(cfg.velF), wrapLocal(cfg.velS)
-  if not cfg.gimbal.pod and not gimbal then error("Gimbal sensore ulasilamiyor (avionics controller / kablo?)", 0) end
+  local gimbal, velF = wrapLocal(cfg.gimbal), wrapLocal(cfg.velF)
   -- kullanilan pod'lar ve onlardan gelen son sensor verisi
   local podUsed, podSens = {}, {}
   local function usePod(ref) if ref and ref.pod then podUsed[ref.pod] = true end end
-  usePod(cfg.gimbal); usePod(cfg.velF); usePod(cfg.velS); usePod(cfg.rear)
-  for _, k in ipairs(ORDER) do usePod(cfg.corners[k]) end
+  usePod(cfg.gimbal); usePod(cfg.velF)
+  for _, k in ipairs(ORDER) do usePod(cfg.thr[k]) end
   if next(podUsed) and not rednet.isOpen() then error("Pod'lar icin ender modem gerekli.", 0) end
   local function podFresh(id) return podSens[id] and now() - podSens[id].at < 0.6 end
 
@@ -423,15 +384,7 @@ local function drive()
     st.armed, st.lift = true, 1 -- yeniden baslatma: calisir halde devam
     msg = "Yeniden baslatildi"
   end
-  local function saveState()
-    saveTable(STATE_PATH, { armed = st.armed and not st.stopping })
-  end
-  local function saveLearned()
-    local scale = cfg.baseRPM / 100
-    if st.iP then cfg.trimP = st.iP * scale; cfg.trimR = st.iR * scale end
-    st.iP, st.iR = nil, nil
-    saveTable(CFG_PATH, cfg)
-  end
+  local function saveState() saveTable(STATE_PATH, { armed = st.armed and not st.stopping }) end
 
   -- motor yazma: yerelde sadece degisince (ve saniyede bir yenile); pod'lara her karede toplu
   local sent, sentAt = {}, {}
@@ -441,39 +394,36 @@ local function drive()
     sent[name], sentAt[name] = rpm, t
     return function() pcall(setRPM, name, rpm) end
   end
-  local function allMotors(o)
-    local list = {}
-    for _, k in ipairs(ORDER) do local c = cfg.corners[k]; list[#list + 1] = { c, (o.rpm[k] or 0) * c.sign } end
-    list[#list + 1] = { cfg.rear, (o.rear or 0) * cfg.rear.sign }
-    return list
-  end
   local function stopAll()
     local batch = {}
-    for _, m in ipairs(allMotors({ rpm = {}, rear = 0 })) do
-      local c = m[1]
+    for _, k in ipairs(ORDER) do
+      local c = cfg.thr[k]
       if c.pod then batch[c.pod] = batch[c.pod] or {}; batch[c.pod][c.motor] = 0
       else pcall(setRPM, c.motor, 0) end
     end
     for id, v in pairs(batch) do rednet.send(id, { t = "spd", v = v }, POD_PROTO) end
   end
 
-  local s, out = { ok = false }, { rpm = {}, rear = 0 }
-  local badSince
+  local s, out = {}, { lift = 0, fwd = 0, side = 0 }
   local function frameIO(t)
     local jobs, r = {}, {}
-    if gimbal then jobs[#jobs + 1] = function()
-      local ok, g = pcall(gimbal.getGravity)
-      if ok and type(g) == "table" and type(g[1]) == "number" then r.g = g end
-    end end
+    if gimbal then
+      jobs[#jobs + 1] = function()
+        local ok, g = pcall(gimbal.getGravity)
+        if ok and type(g) == "table" and type(g[1]) == "number" then r.g = g end
+      end
+      jobs[#jobs + 1] = function()
+        local ok, w = pcall(gimbal.getAngularRates)
+        if ok and type(w) == "table" then r.w = w end
+      end
+    end
     if velF then jobs[#jobs + 1] = function()
       local ok, v = pcall(velF.getVelocity); if ok and type(v) == "number" then r.vf = v end
     end end
-    if velS then jobs[#jobs + 1] = function()
-      local ok, v = pcall(velS.getVelocity); if ok and type(v) == "number" then r.vs = v end
-    end end
     local batch = {}
-    for _, m in ipairs(allMotors(out)) do
-      local c, rpm = m[1], m[2]
+    for _, k in ipairs(ORDER) do
+      local c = cfg.thr[k]
+      local rpm = (out[k] or 0) * c.sign
       if c.pod then batch[c.pod] = batch[c.pod] or {}; batch[c.pod][c.motor] = round(rpm)
       else
         local j = writer(c.motor, rpm, t)
@@ -483,26 +433,21 @@ local function drive()
     for id, v in pairs(batch) do rednet.send(id, { t = "spd", v = v }, POD_PROTO) end
     if #jobs > 0 then parallel.waitForAll(table.unpack(jobs)) end
     -- pod'daki sensorler: son gelen veri (taze ise)
-    local function fromPod(ref)
-      if not (ref and ref.pod and podFresh(ref.pod)) then return nil end
-      local p = podSens[ref.pod]
-      if ref == cfg.gimbal then return type(p.g) == "table" and type(p.g[1]) == "number" and p.g or nil end
-      local v = type(p.vel) == "table" and p.vel[ref.name]
-      return type(v) == "number" and v or nil
+    if cfg.gimbal and cfg.gimbal.pod and podFresh(cfg.gimbal.pod) then
+      local p = podSens[cfg.gimbal.pod]
+      if type(p.g) == "table" and type(p.g[1]) == "number" then r.g = p.g end
+      if type(p.w) == "table" then r.w = p.w end
     end
-    if cfg.gimbal.pod then r.g = fromPod(cfg.gimbal) end
-    if cfg.velF and cfg.velF.pod then r.vf = fromPod(cfg.velF) end
-    if cfg.velS and cfg.velS.pod then r.vs = fromPod(cfg.velS) end
+    if cfg.velF and cfg.velF.pod and podFresh(cfg.velF.pod) then
+      local v = type(podSens[cfg.velF.pod].vel) == "table" and podSens[cfg.velF.pod].vel[cfg.velF.name]
+      if type(v) == "number" then r.vf = v end
+    end
     s.vf = r.vf and r.vf * cfg.velF.sign or nil
-    s.vs = r.vs and r.vs * cfg.velS.sign or nil
     if r.g then
-      s.pitch, s.roll = attitude(r.g, F, R)
-      s.ok, badSince = true, nil
+      s.pitch, s.roll, s.tilt, s.yawRate = attitude(r.g, r.w, F, R)
     else
-      badSince = badSince or t
-      s.ok = false
+      s.pitch, s.roll, s.tilt, s.yawRate = nil, nil, nil, nil
     end
-    -- itici pod'u koptu mu?
     s.podLost = nil
     for id in pairs(podUsed) do
       if not podFresh(id) then s.podLost = id end
@@ -559,13 +504,13 @@ local function drive()
     term.setBackgroundColor(colors.black); term.clear(); term.setCursorPos(1, 1)
     print("Hover: " .. tostring(cfg.name))
     print((st.armed and (st.stopping and "DURUYOR" or "CALISIYOR") or "KAPALI") ..
-      string.format("  taban %d RPM", round(cfg.baseRPM)))
-    if s.ok then print(string.format("Burun %+.1f  Yatis %+.1f (hedef %+.1f)", s.pitch, s.roll, st.bank or 0))
-    else print("Gimbal okunamiyor!") end
-    print(string.format("Hiz ileri %s  yan %s",
-      s.vf and string.format("%+.1f", s.vf) or "-", s.vs and string.format("%+.1f", s.vs) or "-"))
-    print(string.format("OS %3d OS %3d  arka %+4d", round(out.rpm.fl or 0), round(out.rpm.fr or 0), round(out.rear or 0)))
-    print(string.format("AS %3d AS %3d", round(out.rpm.bl or 0), round(out.rpm.br or 0)))
+      string.format("  yukseklik %d RPM", round(cfg.baseRPM)))
+    print(string.format("Itici yukari %d  ileri %+d  yan %+d", round(out.lift), round(out.fwd), round(out.side)))
+    print("Hiz: " .. (s.vf and string.format("%+.1f m/s", s.vf) or "-"))
+    if s.pitch then
+      print(string.format("Burun %+.0f Yatis %+.0f Donus %+.0f", s.pitch, s.roll, (s.yawRate or 0) * (cfg.yawSign ~= 0 and cfg.yawSign or 1)))
+      print("Donus durdurma: " .. (cfg.yawDamp <= 0 and "kapali" or (cfg.yawSign == 0 and "ogreniyor (A/D ile donun)" or "acik")))
+    elseif cfg.gimbal then print("Gimbal okunamiyor") end
     print("")
     print("W/S ileri-geri  A/D sol-sag")
     print("Space/Shift yukari-asagi")
@@ -583,11 +528,6 @@ local function drive()
       local dt = clamp(t - last, 0, 0.5)
       last = t
       frameIO(t)
-      if badSince and t - badSince > 3 and st.armed and not st.stopping then
-        st.stopping = true
-        msg = "Gimbal okunamiyor: duruyor"
-        saveState()
-      end
       if s.podLost then
         podLostAt = podLostAt or t
         if t - podLostAt > 2 and st.armed and not st.stopping then
@@ -596,6 +536,11 @@ local function drive()
           saveState()
         end
       else podLostAt = nil end
+      if s.tilt and s.tilt > cfg.tipAbort and st.armed then
+        st.armed, st.stopping, st.lift = false, false, 0
+        msg = "Devrildi: iticiler kesildi"
+        saveState()
+      end
       local wasArmed = st.armed
       local cmd = command()
       local ok, res = pcall(control, cfg, st, s, cmd, dt)
@@ -603,12 +548,13 @@ local function drive()
         msg = "Hata: " .. tostring(res)
         pcall(function() local f = fs.open("/hover.err", "a"); f.writeLine(tostring(res)); f.close() end)
       end
-      if wasArmed and not st.armed then saveLearned(); saveState() end
+      if st.learned then st.learned = false; saveTable(CFG_PATH, cfg); msg = "Donus yonu ogrenildi" end
+      if wasArmed and not st.armed then saveTable(CFG_PATH, cfg); saveState() end
       if t - lastTel > 0.2 then
         lastTel = t
         local tel = { t = "tel", name = cfg.name, armed = st.armed, stopping = st.stopping, base = cfg.baseRPM,
-          pitch = s.pitch, roll = s.roll, ok = s.ok, vf = s.vf, vs = s.vs, rpm = out.rpm, rear = out.rear, msg = s.podLost and ("Pod #" .. s.podLost .. " baglanti yok") or msg,
-          thr = cmd.thr }
+          pitch = s.pitch, roll = s.roll, ok = s.pitch ~= nil, vf = s.vf, lift = out.lift, fwd = out.fwd,
+          side = out.side, msg = s.podLost and ("Pod #" .. s.podLost .. " baglanti yok") or msg, thr = cmd.thr }
         for id, at in pairs(remoteIds) do
           if t - at < 5 then rednet.send(id, tel, PROTO) else remoteIds[id] = nil end
         end
@@ -631,7 +577,7 @@ local function drive()
         elseif a == keys.k then act("kill") end
       elseif e == "key_up" then held[a] = nil
       elseif e == "rednet_message" and c == POD_PROTO and podUsed[a] and type(b) == "table" and b.t == "sens" then
-        podSens[a] = { g = b.g, vel = b.vel, at = now() }
+        podSens[a] = { g = b.g, w = b.w, vel = b.vel, at = now() }
       elseif e == "rednet_message" and c == PROTO and type(b) == "table" and allowed(a) then
         if b.t == "find" then rednet.send(a, { t = "here", name = cfg.name }, PROTO)
         elseif b.t == "cmd" then remote, remoteAt, remoteIds[a] = b, now(), now()
@@ -672,11 +618,9 @@ elseif args[1] == "ayar" then settings()
 elseif args[1] == nil then
   local ok, err = pcall(drive)
   if not ok then
-    -- beklenmeyen hata: iticileri durdurmaya calis
+    -- beklenmeyen hata: yerel iticileri durdurmaya calis (pod'lar komut gelmeyince kendiliginden yavaslar)
     local cfg = loadTable(CFG_PATH) or {}
-    -- (pod'lar komut gelmeyince kendiliginden yavaslar)
-    for _, c in pairs(cfg.corners or {}) do if not c.pod then pcall(setRPM, c.motor, 0) end end
-    if cfg.rear and not cfg.rear.pod then pcall(setRPM, cfg.rear.motor, 0) end
+    for _, c in pairs(cfg.thr or {}) do if not c.pod then pcall(setRPM, c.motor, 0) end end
     error(err, 0)
   end
 else

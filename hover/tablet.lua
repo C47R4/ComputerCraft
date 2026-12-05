@@ -160,14 +160,9 @@ local function draw()
   else
     local state = tel.armed and (tel.stopping and "DURUYOR" or "CALISIYOR") or "KAPALI"
     at(1, 2, state, col(tel.armed and colors.lime or colors.lightGray, colors.white))
-    at(W - 11, 2, ("taban %3d"):format(round(tel.base or 0)), colors.white)
-    at(1, 3, ("Hiz %s  yan %s"):format(
-      tel.vf and ("%+.1f"):format(tel.vf) or "-", tel.vs and ("%+.1f"):format(tel.vs) or "-"), colors.white)
-    if tel.ok then
-      at(1, 4, ("Burun %+.0f  Yatis %+.0f"):format(tel.pitch or 0, tel.roll or 0), colors.white)
-    else
-      at(1, 4, "Gimbal okunamiyor!", col(colors.red, colors.white))
-    end
+    at(W - 11, 2, ("yuks. %3d"):format(round(tel.base or 0)), colors.white)
+    at(1, 3, ("Hiz %s"):format(tel.vf and ("%+.1f m/s"):format(tel.vf) or "-"), colors.white)
+    at(1, 4, ("Itici Y%d I%+d S%+d"):format(round(tel.lift or 0), round(tel.fwd or 0), round(tel.side or 0)):sub(1, W), colors.white)
   end
   -- gaz cubugu
   at(1, 5, ("Gaz %+4d%%"):format(round(gas * 100)), colors.white)
