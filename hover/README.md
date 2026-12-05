@@ -17,7 +17,7 @@ motorunu anahtarla en yüksek hıza ayarlayın, hızı kontrolcü belirler.
 | Create: Avionics + Avionics Controller, bilgisayara **düz kablo** ile | Kontrolcüleri ve sensörleri bilgisayara bağlar | evet |
 | Ender modem (araç bilgisayarı, pod'lar, tablet) | Tablet ve pod bağlantısı | tablet / pod için evet |
 | Velocity Sensor, **ileri** eksende | W/S hedef hıza gider, bırakınca fren yapar | önerilir |
-| Gimbal Sensor | A/D bırakınca dönmeyi durdurur; araç devrilirse iticileri keser | önerilir |
+| Gimbal Sensor | A/D bırakınca dönmeyi durdurur | önerilir |
 
 İleri sensör yoksa W/S iticiyi doğrudan tam güçte sürer, bırakınca itici durur (araç süzülerek yavaşlar).
 Gimbal yoksa A/D bırakınca araç dönmeye devam edebilir (ters yöne basıp durdurun).
@@ -68,7 +68,8 @@ ana bilgisayarın seviyesine iple bağlı ayrı bir seviyedeyse, o seviyeye kü�
 `R` gazı sıfırlar, `Backspace` araç değiştirir.
 
 Güvenlik: tabletten 1 sn komut gelmezse araç gazı ve yön tuşlarını bırakılmış sayar (yerinde süzülür).
-Bağlantı koparsa tablet gazı 0'a çeker. Çalışırken Ctrl+T programı kapatmaz (önce T ile durdurun).
+Bağlantı koparsa tablet gazı 0'a çeker. Araç devrilse de ters dönse de iticiler kesilmez;
+kötü bir durumda acil durdurmayı (K, K) kullanın. Çalışırken Ctrl+T programı kapatmaz (önce T ile durdurun).
 
 ## Dönüşü durdurma (gimbal ile)
 
@@ -92,7 +93,6 @@ hover ayar sideMax varsayilan
 | `baseRPM` | 96 | Yukarı iticinin hızı (yükseklik). Space/Shift ile değişir |
 | `baseRate` | 24 | Space/Shift ile hız değişimi (RPM/sn) |
 | `spinUp`, `spinDown` | 3, 3 | Çalıştırma / durdurma süresi (sn) |
-| `tipAbort` | 60 | Gimbal varsa: araç bu kadar derece devrilirse iticiler kesilir |
 | `fwdMax` | 256 | İleri/geri iticinin en yüksek hızı (RPM) |
 | `maxSpeed`, `reverseFrac` | 12, 0.5 | Tam gazda hız (m/s), geri giderken oranı |
 | `accel` | 4 | Hızlanma / fren sınırı (m/s²) |

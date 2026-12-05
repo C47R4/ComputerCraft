@@ -7,7 +7,7 @@
 --   * SAG / SOL itici (burunda: araci saga / sola dondurur)
 -- Sensorler (hepsi istege bagli):
 --   * Velocity Sensor ileri eksende: W/S hedef hiza gider, birakinca fren yapar
---   * Gimbal Sensor: A/D birakilinca donmeyi durdurur, arac devrilirse iticileri keser
+--   * Gimbal Sensor: A/D birakilinca donmeyi durdurur
 -- Iticiler / sensorler baska bir alt seviyedeyse (iple bagli platform vb.) oraya pod.lua
 -- calisan kucuk bir bilgisayar konur; ana bilgisayar onlari ender modemle surer.
 --
@@ -37,7 +37,6 @@ local DEFAULTS = {
   baseRate = 24,     -- Space/Shift basiliyken hiz degisimi (RPM/sn)
   spinUp = 3,        -- calistirinca yukari iticinin tam hiza cikma suresi (sn)
   spinDown = 3,      -- durdurunca yavaslayarak inme suresi (sn)
-  tipAbort = 60,     -- gimbal varsa: arac bu kadar (derece) devrilirse iticiler kesilir
   -- ileri / geri
   fwdMax = 256,      -- ileri/geri iticinin en yuksek hizi (RPM)
   maxSpeed = 12,     -- tam gazda hedef hiz (m/s), ileri hiz sensoru varsa
@@ -536,11 +535,6 @@ local function drive()
           saveState()
         end
       else podLostAt = nil end
-      if s.tilt and s.tilt > cfg.tipAbort and st.armed then
-        st.armed, st.stopping, st.lift = false, false, 0
-        msg = "Devrildi: iticiler kesildi"
-        saveState()
-      end
       local wasArmed = st.armed
       local cmd = command()
       local ok, res = pcall(control, cfg, st, s, cmd, dt)
