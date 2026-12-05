@@ -614,7 +614,8 @@ local function drive()
         end
       end
       if t - lastDraw > 0.3 then lastDraw = t; draw() end
-      if now() - t < 0.05 then sleep(0.05) end
+      -- her karede mutlaka bekle ("Too long without yielding" olmasin)
+      if now() - t < 0.05 then sleep(0.05) else os.queueEvent("hover_yield"); os.pullEvent("hover_yield") end
     end
   end
 

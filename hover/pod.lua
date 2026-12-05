@@ -128,7 +128,9 @@ local function worker()
       sentAt = t
       rednet.send(cfg.master, { t = "sens", g = r.g, vel = r.vel }, POD_PROTO)
     end
-    if not sensing or #jobs == 0 then
+    -- her turda mutlaka bekle: bazi sensor/kontrolcu cagrilari hic beklemeden doner ve
+    -- dongu hic durmazsa CC programi "Too long without yielding" ile kapatir
+    do
       local tm = os.startTimer(0.05)
       while true do
         local e, p = os.pullEvent()
