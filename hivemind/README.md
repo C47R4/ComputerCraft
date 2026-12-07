@@ -419,6 +419,9 @@ taranır; eski "+" desenindeki gibi 4 kol arasında kazılmamış alan kalmaz:
   - Hesaplanan genişlik `auto` komutunda (`gen`) ve `BASLAT` onayında görünür.
 - Şerit bitince ekip karakola dönmez: yanındaki şeride geçip ters yöne kazar. Grup/sürü U dönüşünü konvoyla
   yapar (lider yeni şeride geçer, loaderlar sırayla yerine oturur, kollar arkadan yerleşir).
+  Konvoyda (dönüş ve karakoldan gidiş/geliş) loaderlar, yükledikleri alandaki bir miner'ı ya da arkadakilerin
+  yürüyeceği yolu yüksüz bırakacak kadar ilerlemez: kuyruk yetişene kadar bekler, arkadakiler sıkışarak yaklaşır.
+  Böylece en uçtaki kol `loaderRadius`'un dışında kalıp donmaz (log: "loader arkadakileri yuklu alanda tutmak icin bekliyor").
 - Kat bitince ekip **karakola dönmez**: bir alt kata (solo/grup 3 blok, sürü katman sayısı × `layerGap` blok)
   iner ve kareyi **ters yönde**, karenin bittiği köşeden başlayarak tarar. Böylece her yükseklik boşluksuz kazılır.
   Ekibin kat bandı bitince yine dönmeden karakolun altındaki sıradaki boş banda iner ve bitirdiği köşeden devam eder.

@@ -75,9 +75,13 @@ local function invInsert(chest, name, n)
   return moved
 end
 -- Chunk yukleme: sabit yuklu bolge (us, karakol, solo sahasi) + her loader turtle'in cevresi (yaricap 1)
+-- SIM_SCEN=turn: sabit yuklu bolge sadece karakolun cevresi; disarida sadece loaderlar yukler
+local TURN = os.getenv("SIM_SCEN") == "turn"
 function CHUNK_LOADED(x, z)
   local cx, cz = math.floor(x / 16), math.floor(z / 16)
-  if cx >= -1 and cx <= 3 and cz >= -3 and cz <= 1 then return true end
+  if TURN then
+    if cx >= -1 and cx <= 1 and cz >= -1 and cz <= 0 then return true end
+  elseif cx >= -1 and cx <= 3 and cz >= -3 and cz <= 1 then return true end
   for _, c in pairs(computers) do
     if c.turtle and c.kind == "loader" and not c.dead then
       local lx, lz = math.floor(c.pos.x / 16), math.floor(c.pos.z / 16)
@@ -369,7 +373,7 @@ local function makeComputer(opts)
   end
   env.rednet = rednet
 
-  env.gps = { locate = function() cos.sleep(0.05); if c.pos then return c.pos.x + 0.5, c.pos.y, c.pos.z + 0.5 end return 0, 70, 0 end }
+  env.gps = { locate = function() cos.sleep(0.05); if c.pos then return c.pos.x, c.pos.y, c.pos.z end return 0, 70, 0 end }
 
   -- parallel
   local function runParallel(any, ...)
@@ -653,6 +657,21 @@ if os.getenv("SIM_SCEN") == "veins" then
   TOUCHES, SCREENS = {}, {}
   NO_EVENTS = true
 end
+-- SIM_SCEN=turn: tek loaderli (sadece M) grup otomatik kazida serit sonunda U donusu yapar.
+-- Yuklu olmayan chunk'taki turtle donar (oyundaki gibi); SIM_SPREAD: kollar arasi mesafe
+if TURN then
+  script = {
+    { 8, "group g1" },
+    { 8.2, "assign g1 leader 3" }, { 8.3, "assign g1 L1 4" }, { 8.4, "assign g1 L2 5" }, { 8.5, "assign g1 L3 6" },
+    { 8.6, "assign g1 R1 7" }, { 8.7, "assign g1 R2 8" }, { 8.8, "assign g1 R3 9" }, { 8.9, "assign g1 M 13" },
+    { 9, "attach g1 base" },
+    { 9.5, "set g1 length " .. (os.getenv("SIM_LEN") or "40") },
+    { 9.7, "set g1 spread " .. (os.getenv("SIM_SPREAD") or "1") },
+    { 10, "baslat g1" },
+  }
+  TOUCHES, SCREENS = {}, {}
+  NO_EVENTS = true
+end
 local ctl = makeComputer({ program = "controller.lua", label = "ctl", script = script, monitor = true, verbose = true,
   diskQuota = tonumber(os.getenv("SIM_DISK") or "") })
 local station = makeComputer({ program = "station.lua", label = "karakol", wired = WIRED, verbose = true, script = {
@@ -851,6 +870,20 @@ end
 table.sort(POCKET_SCREENS, function(a, b) return a[1] < b[1] end)
 while NOW < MAXTIME do
   while EVENTS[1] and EVENTS[1][1] <= NOW do table.remove(EVENTS, 1)[2]() end
+  if TURN then
+    for _, c in pairs(computers) do
+      if c.turtle and not c.dead then
+        local fz = not CHUNK_LOADED(c.pos.x, c.pos.z)
+        if fz and not c.frozen then
+          World.frozenCount = (World.frozenCount or 0) + 1
+          print(string.format("[%7.2f] OLAY: #%d yuklu olmayan chunk'ta kaldi (%d,%d,%d)", NOW, c.id, c.pos.x, c.pos.y, c.pos.z))
+        elseif c.frozen and not fz then
+          print(string.format("[%7.2f] OLAY: #%d chunk'i yuklendi", NOW, c.id))
+        end
+        c.frozen = fz or nil
+      end
+    end
+  end
   for _, c in pairs(computers) do if not c.frozen then runComputer(c) end end
   while SCREENS[1] and SCREENS[1] <= NOW do dumpScreen(tostring(table.remove(SCREENS, 1))) end
   while POCKET_SCREENS[1] and POCKET_SCREENS[1][1] <= NOW do
@@ -879,7 +912,7 @@ while NOW < MAXTIME do
     else keep[#keep + 1] = d end
   end
   delayed = keep
-  if NOW - lastReport >= 50 then
+  if NOW - lastReport >= (tonumber(os.getenv("SIM_REPORT") or "") or 50) then
     lastReport = NOW
     local line = {}
     for _, t in ipairs(tlist) do line[#line + 1] = string.format("#%d%s(%d,%d,%d)f%d", t.id, t.kind == "loader" and "L" or "", t.pos.x, t.pos.y, t.pos.z, t.fuel) end
@@ -934,6 +967,7 @@ do
   print("cep bilgisayarinin gonderdigi mesajlar:", table.concat(t, " "))
 end
 print("yuklu olmayan chunk'a girme denemesi:", World.unloadedHits or 0)
+if TURN then print("yuklu olmayan chunk'ta donma:", World.frozenCount or 0) end
 print("ores mined:", World.oresMined or 0, "remaining in world:", remaining, "lost(overflow):", World.lostItems or 0)
 local dl = {}
 for n, c in pairs(World.dropped or {}) do dl[#dl + 1] = n:gsub("minecraft:", "") .. "=" .. c end

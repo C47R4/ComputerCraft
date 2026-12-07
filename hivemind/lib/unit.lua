@@ -588,13 +588,41 @@ function Unit:convoy(dest, st, opts)
     end
   end
 
+  -- Yuklu alan korumasi: tren uzayinca (turtle basina GAP..GAP+SLACK blok) kuyruktaki kollar
+  -- liderin hemen arkasindaki loaderlardan 2 chunk'tan fazla geride kalip donuyordu (bir oyuncu
+  -- gelip chunk'i yukleyene kadar butun ekip bekliyordu). Bir loader, su an loaderlarin yukledigi
+  -- alanda olan bir miner'i ya da arkadakilerin yurumesi gereken yolu yuksuz birakacaksa ilerlemez;
+  -- bu sirada arkadakiler sikisarak (1 blok arayla) yetisir.
+  local R = self.cfg.loaderRadius or 1
+  local function cdist(a, b)
+    local ax, az = U.chunk(a)
+    local bx, bz = U.chunk(b)
+    return math.max(math.abs(ax - bx), math.abs(az - bz))
+  end
+  -- loaderin [i0, i1] yol araliginda (i0 = -1: henuz yola katilmamis, kendi yerinde) gececegi hucreler
+  local function cellsOf(slot, i0, i1)
+    local r = {}
+    if i0 < 0 then
+      local m = self:member(slot)
+      if m and m.pos then r[1] = m.pos end
+      i0 = 0
+    end
+    for j = i0, i1 do r[#r + 1] = (j == 0) and P0 or path[j] end
+    return r
+  end
+  local function coversAll(cells, q)
+    for _, c in ipairs(cells) do if cdist(c, q) > R then return false end end
+    return #cells > 0
+  end
+  local squeeze = false
+
   local sent, sentAt = {}, {}
   local lastSum, lastMove = nil, U.now()
   while true do
     if self.state ~= st then stopAll(); return nil, "iptal" end
     local act = active()
     if #act == 0 then return false, "konvoyda cevrimici turtle yok" end
-    local all, sum = true, 0
+    local all, sum = true, ""
     for _, slot in ipairs(act) do
       local m = self:member(slot)
       if (m.lastDone or 0) >= ids[slot] then
@@ -605,24 +633,81 @@ function Unit:convoy(dest, st, opts)
       else
         all = false
       end
-      sum = sum + idxOf(slot)
+      -- ilerleme: yol indeksi ya da (yola katilmak icin yuruyenler) konum
+      sum = sum .. idxOf(slot) .. (m.pos and U.key(m.pos) or "") .. ";"
     end
     if all then return true end
     if sum ~= lastSum then lastSum, lastMove = sum, U.now()
     elseif U.now() - lastMove > 90 then stopAll(); return false, "konvoy ilerleyemiyor" end
 
-    -- en ondeki yerine vardiysa arkadakiler sikisarak dizilir
+    -- korunacak noktalar: loaderlarin su an yukledigi alandaki miner'lar ve arkadakilerin
+    -- henuz yuruyecegi yol hucreleri (en geridekinden en geri loadera kadar)
+    local loaders, minerLo, loaderLo = {}, nil, nil
+    for _, slot in ipairs(act) do
+      local i = idxOf(slot)
+      if IS_LOADER[slot] then
+        loaders[#loaders + 1] = slot
+        loaderLo = math.min(loaderLo or i, i)
+      else
+        minerLo = math.min(minerLo or i, i)
+      end
+    end
+    local guard = {}
+    if #loaders > 0 then
+      local pts = {}
+      for _, m in pairs(self.ctl.members) do
+        if m.unit == self.name and not IS_LOADER[m.slot] and U.online(m) and m.pos then pts[#pts + 1] = m.pos end
+      end
+      if minerLo and loaderLo and minerLo < loaderLo then
+        for j = math.max(minerLo, 0), math.max(loaderLo, 0) do pts[#pts + 1] = (j == 0) and P0 or path[j] end
+      end
+      for _, q in ipairs(pts) do
+        for _, ls in ipairs(loaders) do
+          local lm = self:member(ls)
+          if lm.pos and cdist(lm.pos, q) <= R then guard[#guard + 1] = q; break end
+        end
+      end
+    end
+    -- loaderlarin bu turda izin verilen yol araliklari (henuz karar verilmeyenler: son gonderilen)
+    local lim = {}
+    for _, ls in ipairs(loaders) do lim[ls] = math.max(idxOf(ls), sent[ls] or idxOf(ls)) end
+    local capped = false
+
+    -- en ondeki yerine vardiysa (ya da bir loader yuklu alan icin bekliyorsa) arkadakiler sikisarak dizilir
     local headDone = idxOf(act[1]) >= endI[act[1]]
-    local back = headDone and 1 or GAP
+    local back = (headDone or squeeze) and 1 or GAP
     for k, slot in ipairs(act) do
       local l = endI[slot]
       if k > 1 then l = math.min(l, idxOf(act[k - 1]) - back) end
       if k < #act then l = math.min(l, idxOf(act[k + 1]) + GAP + SLACK) end
+      if IS_LOADER[slot] and #guard > 0 then
+        local cur = idxOf(slot)
+        local ok = cur
+        for j = math.max(cur, 0) + ((cur < 0) and 0 or 1), l do
+          local here = (j == 0) and P0 or path[j]
+          local fine = true
+          for _, q in ipairs(guard) do
+            if cdist(here, q) > R then
+              local other = false
+              for _, ls in ipairs(loaders) do
+                if ls ~= slot and coversAll(cellsOf(ls, idxOf(ls), lim[ls]), q) then other = true; break end
+              end
+              if not other then fine = false; break end
+            end
+          end
+          if not fine then break end
+          ok = j
+        end
+        if ok < l then l, capped = ok, true end
+        lim[slot] = math.max(cur, l)
+      end
       if sent[slot] ~= l or U.now() - (sentAt[slot] or 0) > 3 then
         sent[slot], sentAt[slot] = l, U.now()
         self.ctl.send(self:member(slot).id, { t = "limit", id = ids[slot], n = l })
       end
     end
+    if capped and not squeeze then self:log("Konvoy: loader arkadakileri yuklu alanda tutmak icin bekliyor") end
+    squeeze = capped
     os.sleep(0.2)
   end
 end
