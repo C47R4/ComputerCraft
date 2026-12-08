@@ -1,0 +1,41 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="ccredstonelinkbridge"
+version="1.1.0-kisisel"
+displayName="CC Redstone Link Bridge (kisisel)"
+authors="CC Redstone Link Bridge Team; kisisel degisiklikler"
+description='''
+Bridge between Create Redstone Link and CC:Tweaked computers.
+Kisisel surum: sinyal her tick yenilenir (kalici), toplu setSignals, watchdog.
+'''
+
+[[dependencies.ccredstonelinkbridge]]
+modId="neoforge"
+mandatory=true
+versionRange="[21.1.226,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.ccredstonelinkbridge]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.21.1,1.22)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.ccredstonelinkbridge]]
+modId="create"
+mandatory=true
+versionRange="[6.0.0,)"
+ordering="AFTER"
+side="BOTH"
+
+[[dependencies.ccredstonelinkbridge]]
+modId="computercraft"
+mandatory=true
+versionRange="[1.117.1,)"
+ordering="AFTER"
+side="BOTH"

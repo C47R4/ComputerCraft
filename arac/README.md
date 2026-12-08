@@ -58,6 +58,13 @@ wget https://raw.githubusercontent.com/C47R4/ComputerCraft/main/arac/arac.lua ar
 4. `arac ayar`: 2 sn "yüksel" komutu verir, gemi yukarı gitti mi diye sorar. "h" derseniz itiş
    yönü ters çevrilip `/arac.cfg`'ye kaydedilir.
 
+### Kişisel bridge modu (önerilen)
+
+`mods/ccredstonelinkbridge/` altındaki düzenlenmiş bridge modunda sinyal kalıcıdır ve 16 sinyal tek
+çağrıda gönderilir. `arac` bunu kendiliğinden anlar (ekranda `[kisisel bridge]` yazar): sadece değişen
+sinyalleri gönderir ve 1 sn'lik watchdog kurar (program donarsa thruster'lar kendiliğinden kapanır).
+`arac sinyal` testine gerek kalmaz.
+
 ### Bridge yerine Redstone Relay (sinyal yine titrerse)
 
 CC:Tweaked'in **Redstone Relay** bloğu verdiği sinyali tutar; bridge'in sinyal sorunu olmaz.

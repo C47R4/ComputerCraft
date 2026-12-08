@@ -238,7 +238,9 @@ if args[1] ~= "esle" then
   assert(HARITA or bridge, "Ne relay eslemesi ne de redstone_link_bridge var. Once: arac esle")
 end
 -- 0: sadece degisince gonder; >0: o kadar sn'de bir hepsini tekrar gonder (sadece bridge)
-local TAZELE = HARITA and 0 or (cfg.tazele or 0)
+-- Kisisel bridge modu (mods/ccredstonelinkbridge): sinyal kalici, toplu setSignals, watchdog.
+local KISISEL = (not HARITA) and bridge ~= nil and bridge.setSignals ~= nil
+local TAZELE = (HARITA or KISISEL) and 0 or (cfg.tazele or 0)
 
 local function ham(m, v)
   local key = m.duvar .. "/" .. m.taraf
@@ -267,6 +269,11 @@ local function yaz(m, v, zorla)
 end
 local function hepsiniKapat()
   ISTENEN = {}
+  if KISISEL then
+    bridge.clearAll()
+    son = {}
+    return
+  end
   local isler = {}
   for _, m in ipairs(M) do isler[#isler + 1] = function() ham(m, 0) end end
   paralel(isler)
@@ -276,7 +283,23 @@ end
 -- Bridge sinyali tutmuyor: TAZELE > 0 ise 0'dan buyuk sinyaller surekli tekrar gonderilir
 -- (0 olanlar sadece degisince; zaten kendiliginden soner). Surus sirasinda bunu ayri bir
 -- korutin (gonderici) her tick yapar; hesap beklenmez.
+local sonCagri = 0
 local function gonderTur()
+  if KISISEL then
+    -- degisenleri tek cagride gonder; degisen yoksa watchdog'u ayakta tut
+    local liste = {}
+    for _, m in ipairs(M) do
+      local key = m.duvar .. "/" .. m.taraf
+      local v = ISTENEN[key] or 0
+      if son[key] ~= v then
+        son[key] = v
+        liste[#liste + 1] = { THRUSTER[m.duvar], TARAF[m.taraf], v }
+      end
+    end
+    if #liste > 0 then bridge.setSignals(liste); sonCagri = os.clock()
+    elseif os.clock() - sonCagri > 0.4 then bridge.getWatchdog(); sonCagri = os.clock() end
+    return #liste
+  end
   local isler = {}
   for _, m in ipairs(M) do
     local key = m.duvar .. "/" .. m.taraf
@@ -666,7 +689,8 @@ local function kontrol()
     if imza ~= onceki and os.clock() - sonCiz >= 0.25 then
       onceki, sonCiz = imza, os.clock()
       term.clear(); term.setCursorPos(1, 1)
-      print("ARAC  (ID " .. os.getComputerID() .. ")" .. (cfg.ters and "" or "  [itis ters]"))
+      print("ARAC  (ID " .. os.getComputerID() .. ")" .. (cfg.ters and "" or "  [itis ters]")
+    .. (KISISEL and "  [kisisel bridge]" or ""))
       print("")
       for _, s in ipairs(YARDIM) do print(s) end
       print("")
@@ -703,6 +727,7 @@ local ok, err = pcall(function()
   else print("Konum alinamadi: yukseklik tutma kapali."); os.sleep(2) end
 
   gondericiVar = true
+  if KISISEL then bridge.setWatchdog(1) end -- program donarsa 1 sn sonra thruster'lar kapanir
   local isler = { function() klavye(yerel) end, kontrol, konumDongusu, gonderici }
   if gimbal then isler[#isler + 1] = egimDongusu end
   if rednet.isOpen() then isler[#isler + 1] = dinle end

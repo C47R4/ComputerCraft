@@ -1,0 +1,63 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.149'
+}
+
+version = '1.1.0-kisisel'
+group = 'de.ccredstonelinkbridge'
+base { archivesName = 'ccredstonelinkbridge-neoforge' }
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+sourceSets {
+    gametest {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+neoForge {
+    // modun istedigi en dusuk NeoForge surumu; daha yenileriyle de calisir
+    version = '21.1.226'
+    mods {
+        ccredstonelinkbridge { sourceSet sourceSets.main }
+        bridgetest { sourceSet sourceSets.gametest }
+    }
+    // Sadece gelistirme testi: gradle runGameTestServer (jar'a girmez)
+    runs {
+        gameTestServer {
+            type = "gameTestServer"
+            sourceSet = sourceSets.gametest
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'bridgetest'
+        }
+    }
+    addModdingDependenciesTo(sourceSets.gametest)
+}
+
+repositories {
+    maven { url = 'https://maven.createmod.net' }
+    maven {
+        url = 'https://maven.squiddev.cc'
+        content { includeGroup 'cc.tweaked' }
+    }
+}
+
+dependencies {
+    compileOnly('com.simibubi.create:create-1.21.1:6.0.11-346') { transitive = false }
+    compileOnly('net.createmod.ponder:ponder-neoforge:1.0.92+mc1.21.1') { transitive = false }
+    compileOnly('cc.tweaked:cc-tweaked-1.21.1-core-api:1.117.1') { transitive = false }
+    compileOnly('cc.tweaked:cc-tweaked-1.21.1-forge-api:1.117.1') { transitive = false }
+}
+
+dependencies {
+    gametestImplementation('com.simibubi.create:create-1.21.1:6.0.11-346') { transitive = false }
+    // Create'in icinde gelen (jarjar) Registrate, Flywheel, Ponder: run-libs/ klasorunden
+    gametestImplementation fileTree(dir: 'run-libs', include: '*.jar')
+    gametestImplementation('cc.tweaked:cc-tweaked-1.21.1-forge:1.117.1') { transitive = false }
+    gametestImplementation('cc.tweaked:cc-tweaked-1.21.1-core:1.117.1') { transitive = false }
+    gametestImplementation('cc.tweaked:cc-tweaked-1.21.1-core-api:1.117.1') { transitive = false }
+    gametestImplementation('cc.tweaked:cc-tweaked-1.21.1-forge-api:1.117.1') { transitive = false }
+    gametestImplementation('cc.tweaked:cc-tweaked-1.21.1-common-api:1.117.1') { transitive = false }
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
