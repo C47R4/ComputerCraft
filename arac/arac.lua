@@ -898,7 +898,7 @@ local function adim(d, dt, kaynak)
       py = clamp(POZ_P * (ey or 0) - POZ_D * vy, -POZ_MAX, POZ_MAX)
       -- isaret ters ise: fren uygulandigi halde hiz artar -> o ekseni cevir
       if H.ileri then
-        for _, e in ipairs({ { "hizIleri", vx, px }, { "hizYan", vy, py } }) do
+        for _, e in ipairs({ { "hizIleri", vx, px } }) do
           local ad, v, f = e[1], e[2], e[3]
           local a = math.abs(v)
           local k = "kacak_" .. ad
@@ -912,10 +912,39 @@ local function adim(d, dt, kaynak)
   end
   -- Yana gitme tusu yok: yan hiz her zaman sifira cekilir. Yatikken yana kacan itis
   -- (ornek: gemi tam ortadan kaldirilmiyorsa) zamanla ogrenilip karsilanir.
-  if H.yan and duz and havada then
+  if H.yan and duz and havada and not tut.yanKapali then
     if not tut.kilit then py = clamp(-POZ_D * H.yan, -POZ_MAX, POZ_MAX) end
     tut.iy = clamp((tut.iy or 0) - YAN_I * H.yan * dt, -0.5, 0.5)
     py = py + tut.iy
+    -- Yan sensor isareti: 0.5 sn'lik pencerelerde itisteki degisim ile olculen ivmedeki
+    -- degisim ayni yonde olmali (sabit bozucu kuvvet farkta yok olur). Ters yondeyse isaret
+    -- terstir: cevirip /arac.cfg'ye kaydet. 3 kez cevirip yine tutmazsa yan duzeltmeyi kapat.
+    local w = tut.yanPen or { t = os.clock(), v = H.yan, p = 0, n = 0 }
+    tut.yanPen = w
+    w.p, w.n = w.p + py, w.n + 1
+    local simdi = os.clock()
+    if simdi - w.t >= 0.5 then
+      local P, acc = w.p / w.n, (H.yan - w.v) / (simdi - w.t)
+      local o, cevrildi = tut.yanOnceki, false
+      if o and simdi - (tut.yanCevir or -99) > 2 then
+        local dP, dA = P - o.P, acc - o.acc
+        local kanit = 0
+        if math.abs(dP) > 0.08 and math.abs(dA) > 0.5 then kanit = dP * dA > 0 and 1 or -1 end
+        -- tam gucle karsi itiyoruz ama olculen hiz ayni yonde buyuyor: isaret ters
+        if math.abs(P) > 0.5 and P * H.yan < 0 and math.abs(H.yan) > math.abs(w.v) + 0.5 then kanit = -1 end
+        if kanit ~= 0 then
+          tut.yanKanit = clamp((tut.yanKanit or 0) + kanit, -4, 4)
+          if tut.yanKanit <= -4 then
+            cfg.hizYan = -(cfg.hizYan or 1); cfgYaz(cfg)
+            tut.iy, tut.yanKanit, tut.kilit, cevrildi, tut.yanCevir = 0, 0, nil, true, simdi
+            tut.yanSay = (tut.yanSay or 0) + 1
+            if tut.yanSay >= 3 then tut.yanKapali = true end
+          end
+        end
+      end
+      tut.yanOnceki = (not cevrildi) and { P = P, acc = acc } or nil
+      tut.yanPen = { t = simdi, v = H.yan, p = 0, n = 0 }
+    end
   end
   uygula({ ek("w", "s") * guc + fx + px, fy + py, fz, tx, ty, clamp(tz, -1, 1) })
   return up
@@ -944,7 +973,9 @@ local function satirlar(d, kaynak, up)
   l[#l + 1] = ("Salinim 3sn: egim %d derece, yukseklik %.1f blok"):format(math.floor(me + 0.5), hmax - hmin)
   l[#l + 1] = ("Denge %s x%.1f   Yukseklik x%.1f"):format(tut.denge and "ACIK" or "KAPALI", tut.dk, tut.yk)
   local kaynakP = H.ileri and "hiz sensoru" or (Y.t and Y.hdg and Y.kaynak) or nil
-  if H.ileri then l[#l + 1] = ("Hiz: ileri %+.1f  sag %+.1f blok/sn  yan duzeltme %+.2f"):format(H.ileri, H.yan, tut.iy or 0) end
+  if H.ileri then l[#l + 1] = ("Hiz: ileri %+.1f  sag %+.1f blok/sn  yan duzeltme %+.2f"):format(H.ileri, H.yan, tut.iy or 0)
+    .. (tut.yanSay and (" (isaret %d kez cevrildi)"):format(tut.yanSay) or "") end
+  if tut.yanKapali then l[#l + 1] = "YAN DUZELTME KAPALI: yan hiz sensoru tutarsiz" end
   if not tut.pozAcik then l[#l + 1] = "Konum tutma KAPALI (P)"
   elseif not kaynakP then l[#l + 1] = "Konum tutma: hiz sensoru / CC: Sable yok"
   elseif tut.acik and not tut.havada then l[#l + 1] = "Konum tutma: kalkis bekleniyor"
