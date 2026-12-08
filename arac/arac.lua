@@ -143,11 +143,15 @@ local YARDIM = {
   "W/S ileri-geri  A/D yana kay",
   "Q/E don  Space / Ctrl(Shift) yuksel-alcal",
   "1-9 guc  X acil dur  H burada tut",
+  "G denge ac/kapa  -/= denge  [/] yukseklik",
   "Backspace cikis",
 }
 
 -- Sadece tuslari dinler, d'yi gunceller. Ayri korutinde calisir: baska isler
 -- (peripheral cagrilari) olay kacirsa bile tus birakma (key_up) kaybolmaz.
+-- Canli ayar: - / = denge sertligi, [ / ] yukseklik sertligi
+local AYAR_TUSU = { ["-"] = "d-", ["="] = "d+", ["+"] = "d+", ["["] = "y-", ["]"] = "y+" }
+
 local function klavye(d)
   while true do
     local e, a = os.pullEventRaw()
@@ -156,9 +160,11 @@ local function klavye(d)
       -- X / H: sayac + komut (kumandadan gelen mesaj kaybolsa da bir kez uygulanir)
       if a == keys.x then d.tus = {}; d.olay = d.olay + 1; d.son = "x"
       elseif a == keys.h then d.olay = d.olay + 1; d.son = "h"
+      elseif a == keys.g then d.olay = d.olay + 1; d.son = "g"
       elseif TUS[a] then d.tus[TUS[a]] = true end
     elseif e == "key_up" and TUS[a] then d.tus[TUS[a]] = nil
     elseif e == "char" and tonumber(a) and tonumber(a) >= 1 then d.guc = tonumber(a)
+    elseif e == "char" and AYAR_TUSU[a] then d.olay = d.olay + 1; d.son = AYAR_TUSU[a]
     end
   end
 end
@@ -559,7 +565,9 @@ pcall(modemAc)
 local yerel = yeniDurum()
 local uzak, uzakId, uzakZaman = nil, nil, 0
 local tut = { acik = false, durdu = false, hedef = nil, hover = cfg.hover or 0.3, olay = {},
-  ip = 0, ir = 0, devrik = false }
+  ip = 0, ir = 0, devrik = false, denge = true,
+  dk = cfg.dk or 1, yk = cfg.yk or 1, -- canli ayar katsayilari
+  gecmis = {} } -- son 3 sn: { t, pitch, roll, yukseklik hatasi }
 
 local function adim(d, dt, kaynak)
   -- X / H olaylari (kaynak basina sayac; ilk goruste sadece kaydedilir)
@@ -571,22 +579,29 @@ local function adim(d, dt, kaynak)
       tut.durdu, tut.devrik = false, false
       tut.ip, tut.ir = 0, 0
       if K.y then tut.acik = true; tut.hedef = K.y end
+    elseif d.son == "g" then tut.denge = not tut.denge; tut.ip, tut.ir = 0, 0
+    elseif d.son == "d-" then tut.dk = math.max(0.1, tut.dk * 0.7)
+    elseif d.son == "d+" then tut.dk = math.min(5, tut.dk / 0.7)
+    elseif d.son == "y-" then tut.yk = math.max(0.1, tut.yk * 0.7)
+    elseif d.son == "y+" then tut.yk = math.min(5, tut.yk / 0.7)
     end
+    cfg.dk, cfg.yk = tut.dk, tut.yk
   end
   if tut.durdu then return 0 end
 
   -- denge
   local tx, ty = 0, 0
   local egimVar = gimbal and A.t and os.clock() - A.t < 1
-  if egimVar then
+  if egimVar and tut.denge then
     if math.abs(A.pitch) > DEVRILDI or math.abs(A.roll) > DEVRILDI then
       tut.devrik, tut.durdu, tut.acik = true, true, false
       hepsiniKapat(); return 0
     end
-    tut.ir = clamp(tut.ir + DENGE_I * A.roll * dt, -0.3, 0.3)
-    tut.ip = clamp(tut.ip + DENGE_I * A.pitch * dt, -0.3, 0.3)
-    tx = DENGE_P * A.roll + DENGE_D * (A.rr or 0) + tut.ir
-    ty = DENGE_P * A.pitch + DENGE_D * (A.pr or 0) + tut.ip
+    local k = tut.dk
+    tut.ir = clamp(tut.ir + DENGE_I * k * A.roll * dt, -0.3, 0.3)
+    tut.ip = clamp(tut.ip + DENGE_I * k * A.pitch * dt, -0.3, 0.3)
+    tx = k * (DENGE_P * A.roll + DENGE_D * (A.rr or 0)) + tut.ir
+    ty = k * (DENGE_P * A.pitch + DENGE_D * (A.pr or 0)) + tut.ip
   end
 
   -- yukseklik
@@ -598,13 +613,18 @@ local function adim(d, dt, kaynak)
     if yas < 1 then
       tut.hedef = tut.hedef + yon * YUKSELME_HIZI * dt
       local hata = tut.hedef - K.y
-      tut.hover = clamp(tut.hover + KI * hata * dt, 0, 1)
-      up = tut.hover + KP * hata - KD * (K.vy or 0)
+      tut.hover = clamp(tut.hover + KI * tut.yk * hata * dt, 0, 1)
+      up = tut.hover + tut.yk * (KP * hata - KD * (K.vy or 0))
+      tut.hata = hata
     elseif yas < 3 then up = tut.hover           -- konum kisa sure gelmedi: oldugu gibi
     else up = tut.hover - 0.15 end              -- uzun sure yok: yavasca alcal
   else
     up = yon * (d.guc or 9) / 9                  -- tutma kapali: elle
   end
+
+  local now = os.clock()
+  table.insert(tut.gecmis, { now, A.pitch or 0, A.roll or 0, tut.hata or 0 })
+  while #tut.gecmis > 0 and now - tut.gecmis[1][1] > 3 do table.remove(tut.gecmis, 1) end
 
   local guc = (d.guc or 9) / 9
   local function ek(p, n) return (b[p] and 1 or 0) - (b[n] and 1 or 0) end
@@ -624,19 +644,27 @@ local function satirlar(d, kaynak, up)
   if gimbal then
     l[#l + 1] = A.t and ("Burun %+.0f  Yatis %+.0f derece"):format(A.pitch, A.roll) or "Gimbal okunamiyor"
   else l[#l + 1] = "Denge kontrolu yok (gimbal sensoru?)" end
+  -- son 3 sn'deki salinim: en buyuk egim ve yukseklik hatasi araligi
+  local me, hmin, hmax = 0, 0, 0
+  for _, g in ipairs(tut.gecmis) do
+    me = math.max(me, math.abs(g[2]), math.abs(g[3]))
+    hmin, hmax = math.min(hmin, g[4]), math.max(hmax, g[4])
+  end
+  l[#l + 1] = ("Salinim 3sn: egim %d derece, yukseklik %.1f blok"):format(math.floor(me + 0.5), hmax - hmin)
+  l[#l + 1] = ("Denge %s x%.1f   Yukseklik x%.1f"):format(tut.denge and "ACIK" or "KAPALI", tut.dk, tut.yk)
   return l
 end
 
 local function kontrol()
-  local onceki, sonDurum = "", 0
+  local onceki, sonDurum, sonCiz = "", 0, 0
   while true do
     if uzak and os.clock() - uzakZaman > 0.8 then uzak = nil end -- kumanda koptu: tuslar birakilir
     local d, kaynak = uzak or yerel, uzak and "kumanda" or "klavye"
     local up = adim(d, 0.05, kaynak)
     local l = satirlar(d, kaynak, up)
     local imza = table.concat(l, "|")
-    if imza ~= onceki then
-      onceki = imza
+    if imza ~= onceki and os.clock() - sonCiz >= 0.25 then
+      onceki, sonCiz = imza, os.clock()
       term.clear(); term.setCursorPos(1, 1)
       print("ARAC  (ID " .. os.getComputerID() .. ")" .. (cfg.ters and "" or "  [itis ters]"))
       print("")

@@ -82,9 +82,15 @@ CC:Tweaked'in **Redstone Relay** bloğu verdiği sinyali tutar; bridge'in sinyal
 | Space / Ctrl | Basılıyken hedef yüksekliği yükselt / alçalt (2 blok/sn). Shift de alçaltır |
 | 1-9 | Güç (yatay hareket ve dönme) |
 | X | Acil dur: bütün thruster'lar kapanır, yükseklik tutma kapanır |
+| G | Denge kontrolünü aç/kapa (sallanmanın kaynağını bulmak için) |
+| - / = | Denge kontrolünü yumuşat / sertleştir (×0.7 / ×1.4) |
+| [ / ] | Yükseklik tutmayı yumuşat / sertleştir |
 | H | Yükseklik tutmayı aç: **şu anki** yükseklikte durur |
 | Backspace / Ctrl+T | Çıkış (tüm linkler 0'a çekilir) |
 
+- **Sallanma ayarı:** ekranda son 3 sn'deki en büyük eğim ve yükseklik oynaması yazar.
+  Gemi öne/yana yatıp geri geliyorsa `-` ile denge kontrolünü yumuşatın; aşağı yukarı inip
+  çıkıyorsa `[` ile yükseklik tutmayı yumuşatın. Ayar `/arac.cfg`'ye kaydedilir.
 - **Denge:** Gimbal sensörü varsa gemi yatınca yatan tarafın thruster'ları güçlenir. Gemi
   60°'den fazla yatarsa bütün thruster'lar kapanır (ekranda DEVRILDI). H ile devam edilir.
   Gemi denge kurarken sallanıyorsa (hızlı sağa-sola, öne-arkaya) `DENGE_P` ve `DENGE_D`'yi
