@@ -43,8 +43,12 @@ local DENGE_P = 0.04            -- derece basina (25 derecede tam guc)
 local DENGE_D = 0.02            -- derece/sn basina (yatma hizini frenler)
 local DENGE_I = 0.02            -- surekli yatiksa (agirlik dengesiz) yavasca duzeltir
 local DENGE_KAT = 0.2           -- denge sertligi varsayilani (oyunda -/= ile degisir)
-local DONUS_GUC = 0.15          -- Q/E donus gucu carpani (donme hizi olculemezse)
-local DONUS_HIZI = 30           -- Q/E basiliyken hedef donme hizi (derece/sn, gucle carpilir)
+local DONUS_GUC = 0.22          -- Q/E donus gucu carpani (donme hizi olculemezse)
+local DONUS_HIZI = 45           -- Q/E basiliyken hedef donme hizi (derece/sn, gucle carpilir)
+local YON_P = 0.008             -- tus birakilinca yonu tutma: derece basina itis
+local POZ_P = 0.08              -- tus birakilinca konumu tutma: blok basina itis
+local POZ_D = 0.15              -- kayma hizi (blok/sn) basina fren
+local POZ_MAX = 0.6             -- konum tutmanin kullanabilecegi en fazla itis
 local DONUS_K = 0.01            -- donme hizi hatasi (derece/sn) basina itis
 local CEVIRME = 30              -- bu dereceden fazla yatiksa "dogrulma" (integral durur)
 -----------------------------------------
@@ -156,6 +160,7 @@ local YARDIM = {
   "W/S ileri-geri  A/D yana kay",
   "Q/E don  Space / Ctrl(Shift) yuksel-alcal",
   "1-9 guc  X acil dur  H burada tut",
+  "P konum tutma ac/kapa",
   "G denge ac/kapa  -/= denge  [/] yukseklik",
   "Backspace cikis",
 }
@@ -174,6 +179,7 @@ local function klavye(d)
       if a == keys.x then d.tus = {}; d.olay = d.olay + 1; d.son = "x"
       elseif a == keys.h then d.olay = d.olay + 1; d.son = "h"
       elseif a == keys.g then d.olay = d.olay + 1; d.son = "g"
+      elseif a == keys.p then d.olay = d.olay + 1; d.son = "p"
       elseif TUS[a] then d.tus[TUS[a]] = true end
     elseif e == "key_up" and TUS[a] then d.tus[TUS[a]] = nil
     elseif e == "char" and tonumber(a) and tonumber(a) >= 1 then d.guc = tonumber(a)
@@ -403,10 +409,31 @@ local function sensorBul()
   return g, a
 end
 
+-- Hiz sensorleri (velocity_sensor): eksenine gore ileri ve yan olani bul.
+-- donus: { ileri = {p, isaret}, yan = {p, isaret} } (bulunamayan nil)
+local function hizSensorleri(F, R)
+  local h, idx = {}, { x = 1, y = 2, z = 3 }
+  if not F then return h end
+  for _, n in ipairs(peripheral.getNames()) do
+    if peripheral.getType(n) == "velocity_sensor" then
+      local ok, ax = pcall(peripheral.call, n, "getAxis")
+      local i = ok and idx[tostring(ax):lower()]
+      if i and F[i] ~= 0 and not h.ileri then h.ileri = { peripheral.wrap(n), F[i] }
+      elseif i and R[i] ~= 0 and not h.yan then h.yan = { peripheral.wrap(n), R[i] } end
+    end
+  end
+  return h
+end
+
 if args[1] == "kur" then
   local g, a = sensorBul()
   print("Gimbal sensoru : " .. (g and peripheral.getName(g) or "YOK (denge kontrolu kapali)"))
   print("Irtifa sensoru : " .. (a and peripheral.getName(a) or "yok (GPS kullanilir)"))
+  local hs = 0
+  for _, n in ipairs(peripheral.getNames()) do
+    if peripheral.getType(n) == "velocity_sensor" then hs = hs + 1 end
+  end
+  print("Hiz sensoru    : " .. hs .. " (konum tutma icin 2 tane: biri ileri, biri yana)")
   print("")
   print("Gemiyi monte ettiginiz (assemble) anda ON tarafi")
   print("hangi yone bakiyordu? (F3 ekraninda Facing)")
@@ -571,6 +598,64 @@ local function konumDongusu()
   end
 end
 
+-- Yatay konum (dunya x, z) ve geminin on tarafinin yonu. Yon sadece CC: Sable veya
+-- navigation table ile bilinir; GPS irtifa sensoruyle tutmuyorsa (bilgisayar "plot"
+-- koordinatindaysa) kullanilmaz.
+local atan2 = math.atan2 or math.atan
+local function wrap180(a) return (a + 180) % 360 - 180 end
+local function quatParts(q)
+  if type(q) ~= "table" then return nil end
+  local v = rawget(q, "v")
+  if type(v) == "table" and type(rawget(q, "a")) == "number" then return v.x, v.y, v.z, q.a end
+  local x, y, z, w = rawget(q, "x"), rawget(q, "y"), rawget(q, "z"), rawget(q, "w")
+  if type(x) == "number" and type(w) == "number" then return x, y, z, w end
+  if type(q[1]) == "number" and type(q[4]) == "number" then return q[1], q[2], q[3], q[4] end
+end
+local function qrot(q, v)
+  local x, y, z, w = quatParts(q)
+  if not x then return nil end
+  local tx, ty, tz = 2 * (y * v[3] - z * v[2]), 2 * (z * v[1] - x * v[3]), 2 * (x * v[2] - y * v[1])
+  return { v[1] + w * tx + (y * tz - z * ty), v[2] + w * ty + (z * tx - x * tz), v[3] + w * tz + (x * ty - y * tx) }
+end
+local nav = peripheral.find("navigation_table")
+local function yatayOku()
+  local sl = rawget(_G, "sublevel")
+  if type(sl) == "table" and sl.getLogicalPose then
+    local ok, pose = pcall(sl.getLogicalPose)
+    if ok and type(pose) == "table" and type(pose.position) == "table" and type(pose.position.x) == "number" then
+      local okR, fw = pcall(qrot, pose.orientation, F)
+      local hdg = okR and fw and math.deg(atan2(fw[1], fw[3])) or nil
+      return pose.position.x, pose.position.z, hdg, "cc_sable"
+    end
+  end
+  local hdg
+  if nav then
+    local ok, h = pcall(nav.getHeading)
+    if ok and type(h) == "number" then hdg = wrap180(h + math.deg(atan2(F[1], F[3]))) end
+  end
+  local ac = rawget(_G, "astrocompass") or rawget(_G, "ac")
+  if type(ac) == "table" and ac.getCoord then
+    local ok, a, b, c = pcall(ac.getCoord)
+    if ok and type(a) == "table" then a, c = a.x or a[1], a.z or a[3] end
+    if ok and type(a) == "number" and type(c) == "number" then return a, c, hdg, "astrocompass" end
+  end
+  local x, y, z = gps.locate(0.3)
+  if x and (not K.y or K.kaynak == "gps" or math.abs(y - K.y) < 8) then return x, z, hdg, "gps" end
+  return nil, nil, hdg, nil
+end
+
+local Y = {} -- x, z, hdg (on tarafin yonu, derece), kaynak, t
+local function yatayDongusu()
+  local bos = 0
+  while true do
+    local x, z, hdg, src = yatayOku()
+    if x then Y.x, Y.z, Y.hdg, Y.kaynak, Y.t = x, z, hdg, src, os.clock(); bos = 0
+    else bos = bos + 1 end
+    -- konum kaynagi hic yoksa bosuna GPS sorma
+    os.sleep(bos > 20 and 2 or 0.05)
+  end
+end
+
 -- Egim: burun yukari +, sag taraf asagi + (derece)
 local A = {} -- pitch, roll, pr, rr (hizlar), t
 local function egimDongusu()
@@ -611,6 +696,31 @@ local function egimDongusu()
   end
 end
 
+-- Hiz sensorleri (gemiye gore ileri / sag, blok/sn) ve dunya konumundan hiz
+local HS = hizSensorleri(F, R)
+local H = {}
+local function hizDongusu()
+  local ox, oz, ot
+  while true do
+    if HS.ileri then
+      local ok, v = pcall(HS.ileri[1].getVelocity); H.ileri = ok and type(v) == "number" and v * HS.ileri[2] or nil
+    end
+    if HS.yan then
+      local ok, v = pcall(HS.yan[1].getVelocity); H.yan = ok and type(v) == "number" and v * HS.yan[2] or nil
+    end
+    if not (H.ileri and H.yan) then H.ileri, H.yan = nil, nil end
+    if Y.t and Y.t ~= ot then
+      if ot and Y.t > ot then
+        local k = 1 / (Y.t - ot)
+        Y.vx = (Y.vx or 0) * 0.5 + 0.5 * (Y.x - ox) * k
+        Y.vz = (Y.vz or 0) * 0.5 + 0.5 * (Y.z - oz) * k
+      end
+      ox, oz, ot = Y.x, Y.z, Y.t
+    end
+    os.sleep(0.05)
+  end
+end
+
 ---------------- surus ----------------
 pcall(modemAc)
 local yerel = yeniDurum()
@@ -618,6 +728,7 @@ local uzak, uzakId, uzakZaman = nil, nil, 0
 local tut = { acik = false, durdu = false, hedef = nil, hover = cfg.hover or 0.3, olay = {},
   ip = 0, ir = 0, denge = true,
   dk = cfg.dk or DENGE_KAT, yk = cfg.yk or 1, -- canli ayar katsayilari
+  pozAcik = cfg.poz ~= false, yonInt = 0,
   gecmis = {} } -- son 3 sn: { t, pitch, roll, yukseklik hatasi }
 
 local function adim(d, dt, kaynak)
@@ -631,6 +742,7 @@ local function adim(d, dt, kaynak)
       tut.ip, tut.ir = 0, 0
       if K.y then tut.acik = true; tut.hedef = K.y end
     elseif d.son == "g" then tut.denge = not tut.denge; tut.ip, tut.ir = 0, 0
+    elseif d.son == "p" then tut.pozAcik = not tut.pozAcik; cfg.poz = tut.pozAcik; tut.kilit = nil
     elseif d.son == "d-" then tut.dk = math.max(0.1, tut.dk * 0.7)
     elseif d.son == "d+" then tut.dk = math.min(5, tut.dk / 0.7)
     elseif d.son == "y-" then tut.yk = math.max(0.1, tut.yk * 0.7)
@@ -688,18 +800,74 @@ local function adim(d, dt, kaynak)
   -- (Q/E basili degilken donmeyi frenler; A/D'nin yarattigi donmeyi de duzeltir).
   local qe = ek("e", "q")
   local tz = qe * guc * DONUS_GUC
-  if egimVar and A.donus and (A.egim or 0) < CEVIRME then
+  local duz = (A.egim or 0) < CEVIRME
+  if egimVar and A.donus and duz then
     local hedefHiz = qe * guc * DONUS_HIZI
     tz = tz + DONUS_K * (hedefHiz - A.donus)
+    -- Q/E birakilip donme durunca o yonu kaydet ve tut
+    tut.yonInt = tut.yonInt + A.donus * dt
+    if qe ~= 0 or not tut.pozAcik then tut.yonHedef = nil
+    elseif not tut.yonHedef and math.abs(A.donus) < 5 then tut.yonHedef = tut.yonInt end
+    if tut.yonHedef then tz = tz + clamp(YON_P * (tut.yonHedef - tut.yonInt), -0.3, 0.3) end
     -- isaret kontrolu: Q/E basiliyken olculen donus, istenenin tersiyse isaret yanlistir
+    -- Q/E basili degilken donme frenlendigi halde hizlaniyorsa isaret yanlistir
+    if qe == 0 then
+      local a = math.abs(A.donus)
+      if a > 30 and a > (tut.oncekiDonus or 0) then tut.kacak = (tut.kacak or 0) + dt
+      else tut.kacak = math.max(0, (tut.kacak or 0) - dt) end
+      tut.oncekiDonus = a
+      if tut.kacak > 0.5 then
+        cfg.donusIsaret = -(cfg.donusIsaret or 1); tut.kacak = 0; tut.yonHedef = nil; cfgYaz(cfg)
+      end
+    end
     if qe ~= 0 and math.abs(A.donus) > 5 then
       tut.isaretKanit = (tut.isaretKanit or 0) + (A.donus * qe > 0 and dt or -dt)
       if tut.isaretKanit < -1.5 then
         cfg.donusIsaret = -(cfg.donusIsaret or 1); tut.isaretKanit = 0; cfgYaz(cfg)
+        tut.yonHedef = nil
       elseif tut.isaretKanit > 3 then tut.isaretKanit = 3 end
     end
   end
-  uygula({ ek("w", "s") * guc + fx, ek("d", "a") * guc + fy, fz, tx, ty, clamp(tz, -1, 1) })
+  -- Konum tutma: W/A/S/D birakilinca once fren, yavaslayinca o noktayi kaydedip tut.
+  local px, py = 0, 0
+  local hareket = b.w or b.s or b.a or b.d
+  if hareket or not tut.pozAcik or not duz then tut.kilit, tut.birak = nil, nil
+  else
+    local now2 = os.clock()
+    tut.birak = tut.birak or now2
+    -- hiz (gemiye gore: ileri, sag) ve kaydedilen noktaya gore konum hatasi
+    local vx, vy = H.ileri, H.yan
+    local ex, ey
+    local yatayVar = Y.t and now2 - Y.t < 1 and Y.hdg
+    local s_, c_
+    if yatayVar then s_, c_ = math.sin(math.rad(Y.hdg)), math.cos(math.rad(Y.hdg)) end
+    if not vx and yatayVar and Y.vx then
+      vx, vy = Y.vx * s_ + Y.vz * c_, -Y.vx * c_ + Y.vz * s_
+    end
+    if vx then
+      local hiz = math.sqrt(vx * vx + vy * vy)
+      if not tut.kilit and (hiz < 0.7 or now2 - tut.birak > 2) then
+        tut.kilit = { x = yatayVar and Y.x, z = yatayVar and Y.z, dx = 0, dy = 0 }
+      end
+      if tut.kilit then
+        local k = tut.kilit
+        if k.x and yatayVar then
+          local dx, dz = k.x - Y.x, k.z - Y.z
+          ex, ey = dx * s_ + dz * c_, -dx * c_ + dz * s_
+        else
+          -- dunya konumu yok: hiz sensorleriyle tahmin (gemi donerse vektor de doner)
+          k.dx, k.dy = k.dx + vx * dt, k.dy + vy * dt
+          local th = math.rad((A.donus or 0) * dt)
+          k.dx, k.dy = k.dx * math.cos(th) + k.dy * math.sin(th), -k.dx * math.sin(th) + k.dy * math.cos(th)
+          ex, ey = -k.dx, -k.dy
+        end
+        tut.sapma = math.sqrt(ex * ex + ey * ey)
+      end
+      px = clamp(POZ_P * (ex or 0) - POZ_D * vx, -POZ_MAX, POZ_MAX)
+      py = clamp(POZ_P * (ey or 0) - POZ_D * vy, -POZ_MAX, POZ_MAX)
+    end
+  end
+  uygula({ ek("w", "s") * guc + fx + px, ek("d", "a") * guc + fy + py, fz, tx, ty, clamp(tz, -1, 1) })
   return up
 end
 
@@ -724,6 +892,12 @@ local function satirlar(d, kaynak, up)
   end
   l[#l + 1] = ("Salinim 3sn: egim %d derece, yukseklik %.1f blok"):format(math.floor(me + 0.5), hmax - hmin)
   l[#l + 1] = ("Denge %s x%.1f   Yukseklik x%.1f"):format(tut.denge and "ACIK" or "KAPALI", tut.dk, tut.yk)
+  local kaynakP = H.ileri and "hiz sensoru" or (Y.t and Y.hdg and Y.kaynak) or nil
+  if not tut.pozAcik then l[#l + 1] = "Konum tutma KAPALI (P)"
+  elseif not kaynakP then l[#l + 1] = "Konum tutma: hiz sensoru / CC: Sable yok"
+  elseif tut.kilit then l[#l + 1] = ("Konum tutuluyor (%s): sapma %.1f blok"):format(kaynakP, tut.sapma or 0)
+  elseif tut.birak then l[#l + 1] = "Konum tutma: duruyor..."
+  else l[#l + 1] = "Konum tutma hazir (" .. kaynakP .. ")" end
   return l
 end
 
@@ -779,6 +953,7 @@ local ok, err = pcall(function()
   if KISISEL then bridge.setWatchdog(1) end -- program donarsa 1 sn sonra thruster'lar kapanir
   local isler = { function() klavye(yerel) end, kontrol, konumDongusu, gonderici }
   if gimbal then isler[#isler + 1] = egimDongusu end
+  if F then isler[#isler + 1] = yatayDongusu; isler[#isler + 1] = hizDongusu end
   if rednet.isOpen() then isler[#isler + 1] = dinle end
   parallel.waitForAny(table.unpack(isler))
 end)

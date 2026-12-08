@@ -93,6 +93,7 @@ CC:Tweaked'in **Redstone Relay** bloğu verdiği sinyali tutar; bridge'in sinyal
 | - / = | Denge kontrolünü yumuşat / sertleştir (×0.7 / ×1.4) |
 | [ / ] | Yükseklik tutmayı yumuşat / sertleştir |
 | H | Yükseklik tutmayı aç: **şu anki** yükseklikte durur |
+| P | Konum tutmayı aç/kapa (ayar `/arac.cfg`'ye kaydedilir) |
 | Backspace / Ctrl+T | Çıkış (tüm linkler 0'a çekilir) |
 
 - **Sallanma ayarı:** ekranda son 3 sn'deki en büyük eğim ve yükseklik oynaması yazar.
@@ -132,3 +133,15 @@ Tuşlar aynı. Kumandadan 0.8 sn mesaj gelmezse gemi tuşları bırakılmış sa
 Ön ve arka thruster'ların yan memeleri (on/sol, on/sag, arka/sol, arka/sag) sadece dönmek için kullanılır.
 A/D sadece karşı duvardaki thruster'la (ve onun ön/arka memeleriyle) iter; böylece ağırlık merkezi ortada olmasa bile gemi dönmez.
 Yine de oluşan dönme, gimbal'ın açısal hızıyla ölçülüp frenlenir (ekranda `Donus` değeri).
+
+## Konum ve yön tutma
+
+W/A/S/D bırakılınca gemi önce frenler, yavaşlayınca (veya 2 sn sonra) o noktayı kaydeder ve orada durmaya çalışır.
+Q/E bırakılınca dönme durur ve o yön tutulur. P ile kapatılabilir.
+
+Konumu ölçmek için biri yeterli:
+* **2 hız sensörü (velocity sensor):** biri geminin ileri eksenine, biri yan eksenine bakacak şekilde. Bilgisayara kabloyla bağlayın.
+* **CC: Sable** kuruluysa ek bir şey gerekmez (dünya konumu + yön).
+
+Ayarlar (`arac.lua` başında): `POZ_P` (blok başına itiş), `POZ_D` (fren), `POZ_MAX`, `YON_P`.
+Gemi noktanın etrafında gidip geliyorsa `POZ_P`'yi düşürün; yavaş geri dönüyorsa artırın.
