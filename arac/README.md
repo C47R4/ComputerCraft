@@ -85,8 +85,9 @@ CC:Tweaked'in **Redstone Relay** bloğu verdiği sinyali tutar; bridge'in sinyal
 | Tuş | İşlev |
 |---|---|
 | W / S | İleri / geri |
-| A / D | Sola / sağa kay |
-| Q / E | Sola / sağa dön. Gimbal varsa hedef hız `DONUS_HIZI` (30°/sn × güç) tutulur; Q/E basılı değilken istenmeyen dönme frenlenir. Gimbal yoksa güç `DONUS_GUC` = 0.15 ile çarpılır. Dönme yönü ilk Q/E basışlarında otomatik öğrenilip `/arac.cfg`'ye kaydedilir. |
+| A / D | Sola / sağa dön. Gimbal varsa hedef hız `DONUS_HIZI` (45°/sn × güç) tutulur; A/D basılı değilken istenmeyen dönme frenlenir. Gimbal yoksa güç `DONUS_GUC` = 0.22 ile çarpılır. Dönme yönü otomatik öğrenilip `/arac.cfg`'ye kaydedilir. |
+| Q / E | Yatışı (roll) ayarla: basılı tuttukça hedef yatış `ROLL_HIZI` (20°/sn) değişir, en fazla ±`ROLL_MAX` (45°). Bırakınca gemi o yatışta kalır. E sağ tarafı, Q sol tarafı indirir. |
+| R | Yatışı yavaşça sıfıra (düz) getir |
 | Space / Ctrl | Basılıyken hedef yüksekliği yükselt / alçalt (2 blok/sn). Shift de alçaltır |
 | 1-9 | Güç (yatay hareket ve dönme) |
 | X | Acil dur: bütün thruster'lar kapanır, yükseklik tutma kapanır |
@@ -129,16 +130,10 @@ arac kumanda <bridge'li bilgisayarın ID'si>
 ```
 Tuşlar aynı. Kumandadan 0.8 sn mesaj gelmezse gemi tuşları bırakılmış sayar ve olduğu yükseklikte durmaya devam eder.
 
-## A/D ile istenmeyen dönme
-
-Ön ve arka thruster'ların yan memeleri (on/sol, on/sag, arka/sol, arka/sag) sadece dönmek için kullanılır.
-A/D sadece karşı duvardaki thruster'la (ve onun ön/arka memeleriyle) iter; böylece ağırlık merkezi ortada olmasa bile gemi dönmez.
-Yine de oluşan dönme, gimbal'ın açısal hızıyla ölçülüp frenlenir (ekranda `Donus` değeri).
-
 ## Konum ve yön tutma
 
-W/A/S/D bırakılınca gemi önce frenler, yavaşlayınca (veya 2 sn sonra) o noktayı kaydeder ve orada durmaya çalışır.
-Q/E bırakılınca dönme durur ve o yön tutulur. P ile kapatılabilir.
+W/S bırakılınca gemi önce frenler, yavaşlayınca (veya 2 sn sonra) o noktayı kaydeder ve orada durmaya çalışır.
+A/D bırakılınca dönme durur ve o yön tutulur. P ile kapatılabilir.
 
 Konumu ölçmek için biri yeterli:
 * **2 hız sensörü (velocity sensor):** biri geminin ileri eksenine, biri yan eksenine bakacak şekilde. Bilgisayara kabloyla bağlayın.

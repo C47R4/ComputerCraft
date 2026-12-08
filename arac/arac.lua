@@ -43,8 +43,10 @@ local DENGE_P = 0.04            -- derece basina (25 derecede tam guc)
 local DENGE_D = 0.02            -- derece/sn basina (yatma hizini frenler)
 local DENGE_I = 0.02            -- surekli yatiksa (agirlik dengesiz) yavasca duzeltir
 local DENGE_KAT = 0.2           -- denge sertligi varsayilani (oyunda -/= ile degisir)
-local DONUS_GUC = 0.22          -- Q/E donus gucu carpani (donme hizi olculemezse)
-local DONUS_HIZI = 45           -- Q/E basiliyken hedef donme hizi (derece/sn, gucle carpilir)
+local DONUS_GUC = 0.22          -- A/D donus gucu carpani (donme hizi olculemezse)
+local DONUS_HIZI = 45           -- A/D basiliyken hedef donme hizi (derece/sn, gucle carpilir)
+local ROLL_HIZI = 20            -- Q/E basiliyken hedef yatis (roll) degisimi (derece/sn)
+local ROLL_MAX = 45             -- hedef yatis en fazla bu kadar olabilir (derece)
 local YON_P = 0.008             -- tus birakilinca yonu tutma: derece basina itis
 local POZ_P = 0.08              -- tus birakilinca konumu tutma: blok basina itis
 local POZ_D = 0.15              -- kayma hizi (blok/sn) basina fren
@@ -157,8 +159,9 @@ local TUS = {
 }
 
 local YARDIM = {
-  "W/S ileri-geri  A/D yana kay",
-  "Q/E don  Space / Ctrl(Shift) yuksel-alcal",
+  "W/S ileri-geri  A/D sola-saga don",
+  "Q/E yatis (roll) ayarla  R yatisi sifirla",
+  "Space / Ctrl(Shift) yuksel-alcal",
   "1-9 guc  X acil dur  H burada tut",
   "P konum tutma ac/kapa",
   "G denge ac/kapa  -/= denge  [/] yukseklik",
@@ -180,6 +183,7 @@ local function klavye(d)
       elseif a == keys.h then d.olay = d.olay + 1; d.son = "h"
       elseif a == keys.g then d.olay = d.olay + 1; d.son = "g"
       elseif a == keys.p then d.olay = d.olay + 1; d.son = "p"
+      elseif a == keys.r then d.olay = d.olay + 1; d.son = "r"
       elseif TUS[a] then d.tus[TUS[a]] = true end
     elseif e == "key_up" and TUS[a] then d.tus[TUS[a]] = nil
     elseif e == "char" and tonumber(a) and tonumber(a) >= 1 then d.guc = tonumber(a)
@@ -729,6 +733,7 @@ local tut = { acik = false, durdu = false, hedef = nil, hover = cfg.hover or 0.3
   ip = 0, ir = 0, denge = true,
   dk = cfg.dk or DENGE_KAT, yk = cfg.yk or 1, -- canli ayar katsayilari
   pozAcik = cfg.poz ~= false, yonInt = 0,
+  rollHedef = 0, -- Q/E ile ayarlanan hedef yatis (derece, sag taraf asagi +)
   gecmis = {} } -- son 3 sn: { t, pitch, roll, yukseklik hatasi }
 
 local function adim(d, dt, kaynak)
@@ -742,6 +747,7 @@ local function adim(d, dt, kaynak)
       tut.ip, tut.ir = 0, 0
       if K.y then tut.acik = true; tut.hedef = K.y end
     elseif d.son == "g" then tut.denge = not tut.denge; tut.ip, tut.ir = 0, 0
+    elseif d.son == "r" then tut.rollSifirla = true
     elseif d.son == "p" then tut.pozAcik = not tut.pozAcik; cfg.poz = tut.pozAcik; tut.kilit = nil
     elseif d.son == "d-" then tut.dk = math.max(0.1, tut.dk * 0.7)
     elseif d.son == "d+" then tut.dk = math.min(5, tut.dk / 0.7)
@@ -755,13 +761,26 @@ local function adim(d, dt, kaynak)
   -- denge
   local tx, ty = 0, 0
   local egimVar = gimbal and A.t and os.clock() - A.t < 1
+  -- Q/E: hedef yatisi degistir (birakilinca o degerde kalir)
+  local tus0 = d.tus or {}
+  local qeRoll = (tus0.e and 1 or 0) - (tus0.q and 1 or 0)
+  if qeRoll ~= 0 then tut.rollSifirla = false end
+  if tut.rollSifirla then -- R: yavasca duz konuma don
+    local adimR = ROLL_HIZI * dt
+    tut.rollHedef = math.abs(tut.rollHedef) <= adimR and 0 or tut.rollHedef - adimR * (tut.rollHedef > 0 and 1 or -1)
+    if tut.rollHedef == 0 then tut.rollSifirla = false end
+  end
+  tut.rollHedef = clamp(tut.rollHedef + qeRoll * ROLL_HIZI * dt, -ROLL_MAX, ROLL_MAX)
+  -- istenen yatis disindaki egim (devrilme/dogrulma karari icin)
+  local fazlaEgim = (A.egim or 0) - math.abs(tut.rollHedef)
+  local rollHata = (A.roll or 0) - tut.rollHedef
   if egimVar and tut.denge then
     local k = tut.dk
-    if (A.egim or 0) < CEVIRME then
-      tut.ir = clamp(tut.ir + DENGE_I * k * A.roll * dt, -0.3, 0.3)
+    if fazlaEgim < CEVIRME then
+      tut.ir = clamp(tut.ir + DENGE_I * k * rollHata * dt, -0.3, 0.3)
       tut.ip = clamp(tut.ip + DENGE_I * k * A.pitch * dt, -0.3, 0.3)
     end
-    tx = k * (DENGE_P * A.roll + DENGE_D * (A.rr or 0)) + tut.ir
+    tx = k * (DENGE_P * rollHata + DENGE_D * (A.rr or 0)) + tut.ir
     ty = k * (DENGE_P * A.pitch + DENGE_D * (A.pr or 0)) + tut.ip
   end
 
@@ -797,11 +816,11 @@ local function adim(d, dt, kaynak)
     local kuvvet = up * CAP[3]
     fx, fy, fz = kuvvet * A.u[1] / CAP[1], kuvvet * A.u[2] / CAP[2], kuvvet * A.u[3] / CAP[3]
   end
-  -- Donme: Q/E acik kontrol + donme hizi olculebiliyorsa istenen hizi tut
-  -- (Q/E basili degilken donmeyi frenler; A/D'nin yarattigi donmeyi de duzeltir).
-  local qe = ek("e", "q")
+  -- Donme: A/D acik kontrol + donme hizi olculebiliyorsa istenen hizi tut
+  -- (A/D basili degilken donmeyi frenler).
+  local qe = ek("d", "a")
   local tz = qe * guc * DONUS_GUC
-  local duz = (A.egim or 0) < CEVIRME
+  local duz = fazlaEgim < CEVIRME
   if egimVar and A.donus and duz then
     local hedefHiz = qe * guc * DONUS_HIZI
     tz = tz + DONUS_K * (hedefHiz - A.donus)
@@ -831,7 +850,7 @@ local function adim(d, dt, kaynak)
   end
   -- Konum tutma: W/A/S/D birakilinca once fren, yavaslayinca o noktayi kaydedip tut.
   local px, py = 0, 0
-  local hareket = b.w or b.s or b.a or b.d
+  local hareket = b.w or b.s
   -- Hiz sensoru isareti: W/A/S/D basiliyken olculen hiz basilan yonun tersiyse cevir
   local function isaretOgren(ad, istek, v)
     if istek == 0 or not v or math.abs(v) < 1 then return end
@@ -840,7 +859,6 @@ local function adim(d, dt, kaynak)
     if tut[k] <= -1 then cfg[ad] = -(cfg[ad] or 1); tut[k] = 0; tut.kilit = nil; cfgYaz(cfg) end
   end
   isaretOgren("hizIleri", ek("w", "s"), H.ileri)
-  isaretOgren("hizYan", ek("d", "a"), H.yan)
   -- Konum tutma ancak gemi kalkip hedef yukseklige ulasinca baslar (yerdeyken kaldirmayi yemesin)
   local havada = tut.havada or not tut.acik
   if hareket or not tut.pozAcik or not duz or not havada then tut.kilit, tut.birak = nil, nil
@@ -891,7 +909,7 @@ local function adim(d, dt, kaynak)
       end
     end
   end
-  uygula({ ek("w", "s") * guc + fx + px, ek("d", "a") * guc + fy + py, fz, tx, ty, clamp(tz, -1, 1) })
+  uygula({ ek("w", "s") * guc + fx + px, fy + py, fz, tx, ty, clamp(tz, -1, 1) })
   return up
 end
 
@@ -906,6 +924,7 @@ local function satirlar(d, kaynak, up)
   if gimbal then
     l[#l + 1] = A.t and ("Egim %d  Burun %+.0f  Yatis %+.0f"):format(math.floor(A.egim + 0.5), A.pitch, A.roll)
       .. ((A.egim or 0) > 90 and "  TERS: donuyor" or "")
+      .. (tut.rollHedef ~= 0 and ("  Hedef yatis %+.0f"):format(tut.rollHedef) or "")
       .. (A.donus and ("  Donus %+.0f/sn"):format(A.donus) or "") or "Gimbal okunamiyor"
   else l[#l + 1] = "Denge kontrolu yok (gimbal sensoru?)" end
   -- son 3 sn'deki salinim: en buyuk egim ve yukseklik hatasi araligi
