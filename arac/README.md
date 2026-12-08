@@ -1,45 +1,71 @@
-# Thruster'lı araç (CC: Redstone Link Bridge)
+# "+" thruster'lı gemi (CC: Redstone Link Bridge)
 
-Aracın 4 duvarında, duvarla aynı yöne (dışarı) bakan birer thruster var. Bilgisayar
-**redstone_link_bridge** ile Create Redstone Link frekanslarına sinyal (0-15) gönderir,
-thruster'ların yanındaki link alıcıları bu sinyali thruster'a verir.
+Geminin 4 duvarında, duvarla aynı yöne (dışarı) bakan birer "+" thruster var. Her thruster'ın
+4 memesi 45° dışa eğik; her memenin altındaki yan yüzde bir Create **Redstone Link** (alıcı)
+var. Link sinyal alınca (0-15) o taraftaki meme üfler. Toplam **16 link**.
+
+Duvara takılı thruster'ın 4 linki geminin yönlerine göre adlandırılır:
+- **ön / arka duvar** thruster'ı: ÜST, ALT, SOL, SAĞ linkleri
+- **sol / sağ duvar** thruster'ı: ÜST, ALT, ÖN, ARKA linkleri
 
 ## Frekanslar
 
-Her thruster'ın **üst yüzüne** (ya da duvara değmeyen herhangi bir boş yüzüne) bir
-Create **Redstone Link** koyun, **alıcı (receiver)** moduna alın ve frekansı girin:
+**1. slot** thruster'ın duvarı, **2. slot** linkin thruster'ın hangi tarafında olduğu:
 
-| Thruster (hangi duvar) | 1. slot | 2. slot |
-|---|---|---|
-| Ön duvar   | Tüy (feather) | Beyaz yün |
-| Arka duvar | Tüy (feather) | Siyah yün |
-| Sol duvar  | Tüy (feather) | Kırmızı yün |
-| Sağ duvar  | Tüy (feather) | Mavi yün |
+| 1. slot (thruster) | | 2. slot (taraf) | |
+|---|---|---|---|
+| Ön duvar | Beyaz yün | Üst | Tüy |
+| Arka duvar | Siyah yün | Alt | Taş |
+| Sol duvar | Kırmızı yün | Ön | Ok |
+| Sağ duvar | Mavi yün | Arka | Kemik |
+| | | Sol | Kırmızı boya |
+| | | Sağ | Mavi boya |
 
-"Ön", aracı sürerken baktığınız yön. Sol/sağ da o yöne göre.
+| Thruster | Üst | Alt | 3. link | 4. link |
+|---|---|---|---|---|
+| **Ön duvar** | Beyaz yün + Tüy | Beyaz yün + Taş | Sol: Beyaz yün + Kırmızı boya | Sağ: Beyaz yün + Mavi boya |
+| **Arka duvar** | Siyah yün + Tüy | Siyah yün + Taş | Sol: Siyah yün + Kırmızı boya | Sağ: Siyah yün + Mavi boya |
+| **Sol duvar** | Kırmızı yün + Tüy | Kırmızı yün + Taş | Ön: Kırmızı yün + Ok | Arka: Kırmızı yün + Kemik |
+| **Sağ duvar** | Mavi yün + Tüy | Mavi yün + Taş | Ön: Mavi yün + Ok | Arka: Mavi yün + Kemik |
+
+"Ön", sürerken baktığınız yön.
 
 ## Kurulum
 
-Bridge'e değen bilgisayara (araçta ya da yerde, link menzilinde):
+Bridge'e değen bilgisayara:
 ```
 wget https://raw.githubusercontent.com/C47R4/ComputerCraft/main/arac/arac.lua arac.lua
 ```
-Önce `arac test`: thruster'lar sırayla 2 sn çalışır (ÖN, ARKA, SOL, SAĞ). Doğru thruster'ın
-çalıştığını kontrol edin.
+1. `arac test`: 16 linkin her biri 2 sn çalışır, ekranda hangisi olduğu yazar. Yanlış meme
+   üflüyorsa o linkin frekansını düzeltin.
+2. `arac ayar`: 2 sn "yüksel" komutu verir, gemi yukarı gitti mi diye sorar. "h" derseniz itiş
+   yönü ters çevrilip `/arac.cfg`'ye kaydedilir (hava memeden çıkıp gemiyi ters yöne itiyor mu,
+   yoksa gemi memenin yönüne mi gidiyor, bunu öğrenir).
 
 ## Sürüş
 
-`arac` — tuşlar: **W/A/S/D** yön, **Space** dördü birden (yükselme), **1-9** güç, **X** dur, **Q** çıkış.
+`arac`:
 
-- İleri (W) için **arka** thruster çalışır (hava geriye üflenir, araç ileri itilir). Sol (A) için
-  **sağ** thruster çalışır. Araç ters gidiyorsa `arac.lua` içinde `TERS = true` yapın.
-- Thruster'lar aracın ortasına doğru ittiği için dönme yapılamaz.
-- Program kapanınca (Q, Ctrl+T, hata) tüm sinyaller 0'a çekilir.
+| Tuş | İşlev |
+|---|---|
+| W / S | İleri / geri |
+| A / D | Sola / sağa kay |
+| Q / E | Sola / sağa dön |
+| Space / Shift | Yüksel / alçal (basılıyken) |
+| R / F | Sabit kaldırma +1 / −1 (0-15, tuşa basmadan da sürekli uygulanır; havada durmak için) |
+| 1-9 | Güç |
+| X | Hepsini durdur (sabit kaldırma da 0) |
+| Backspace / Ctrl+T | Çıkış (tüm linkler 0'a çekilir) |
+
+Program basılı tuşlara göre 16 memenin gücünü hesaplar: istenen yöne iter, gemiyi
+yatırmaz (öne/yana devrilme olmaz). Örnek: yükselmek için 4 thruster'ın ALT memeleri, ileri
+gitmek için arka thruster'ın 4 memesi + yan thruster'ların ARKA memeleri çalışır.
 
 ### Cep bilgisayarından
 
-Bridge'li bilgisayara ve cep bilgisayarına kablosuz/ender modem takın. Cepte:
+Bridge'li bilgisayara ve cep bilgisayarına kablosuz/ender modem takın; bridge'li bilgisayarda
+`arac` çalışırken cepte:
 ```
 arac kumanda <bridge'li bilgisayarın ID'si>
 ```
-(ID, `arac` ekranının üstünde yazar.) Kumanda 0.8 sn sessiz kalırsa araç durur.
+Tuşlar aynı. Kumandadan 0.8 sn mesaj gelmezse gemi kumandayı bırakır (sabit kaldırma dahil).
