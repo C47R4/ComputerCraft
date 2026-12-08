@@ -30,17 +30,33 @@ Duvara takılı thruster'ın 4 linki geminin yönlerine göre adlandırılır:
 
 "Ön", sürerken baktığınız yön.
 
+## Gemiye konacak sensörler
+
+| Parça | Ne için | Gerekli mi |
+|---|---|---|
+| **Gimbal Sensor** | Geminin öne/yana yatmasını ölçer, program yatan tarafı kaldırarak gemiyi düz tutar | devrilmemesi için evet |
+| **Altitude Sensor** | Yükseklik ve dikey hız; GPS'ten hızlı ve doğru | önerilir (yoksa GPS) |
+| **Avionics Controller** + wired modem + kablo | Sensörleri bilgisayara bağlar (drone'daki gibi: bilgisayara wired modem, controller'a **düz kablo** değmeli) | sensörler için evet |
+
+Sensörlerin yönü önemli değil. Program geminin önünü `arac kur` ile öğrenir.
+
 ## Kurulum
 
-Bridge'e değen bilgisayara:
+Bridge'e değen bilgisayara (gemide):
 ```
 wget https://raw.githubusercontent.com/C47R4/ComputerCraft/main/arac/arac.lua arac.lua
 ```
-1. `arac test`: 16 linkin her biri 2 sn çalışır, ekranda hangisi olduğu yazar. Yanlış meme
-   üflüyorsa o linkin frekansını düzeltin.
-2. `arac ayar`: 2 sn "yüksel" komutu verir, gemi yukarı gitti mi diye sorar. "h" derseniz itiş
-   yönü ters çevrilip `/arac.cfg`'ye kaydedilir (hava memeden çıkıp gemiyi ters yöne itiyor mu,
-   yoksa gemi memenin yönüne mi gidiyor, bunu öğrenir).
+1. `arac kur`: sensörleri bulur, gemiyi monte ettiğiniz anda **önünün** hangi yöne baktığını
+   sorar (F3'teki `Facing`).
+2. `arac sinyal`: bridge'i ölçer (3 deneme, 5'er sn):
+   1. bir link'e bir kez gönderir (sinyal kalıcı mı?),
+   2. iki farklı link'e birer kez gönderir (aynı anda iki çift çalışıyor mu?),
+   3. bir link'e sürekli tekrar gönderir.
+   Sonra hangisinde kesintisiz üflediğini sorar, cevaba göre gönderme şeklini kaydeder.
+   Ekranda bridge'in kendi okuduğu değerler (`getLinkSignal`, `getActive`) de yazar.
+3. `arac test`: 16 linkin her biri 2 sn çalışır, ekranda hangisi olduğu yazar.
+4. `arac ayar`: 2 sn "yüksel" komutu verir, gemi yukarı gitti mi diye sorar. "h" derseniz itiş
+   yönü ters çevrilip `/arac.cfg`'ye kaydedilir.
 
 ## Sürüş
 
@@ -57,8 +73,12 @@ wget https://raw.githubusercontent.com/C47R4/ComputerCraft/main/arac/arac.lua ar
 | H | Yükseklik tutmayı aç: **şu anki** yükseklikte durur |
 | Backspace / Ctrl+T | Çıkış (tüm linkler 0'a çekilir) |
 
-- Link sinyali tazelenmezse söndüğü için 16 sinyalin hepsi her 0.1 sn'de yeniden gönderilir.
-- **Konum:** sırayla CC: Sable, Astrocompass, GPS denenir (ekranda hangisi kullanıldığı yazar).
+- **Denge:** Gimbal sensörü varsa gemi yatınca yatan tarafın thruster'ları güçlenir. Gemi
+  60°'den fazla yatarsa bütün thruster'lar kapanır (ekranda DEVRILDI). H ile devam edilir.
+  Gemi denge kurarken sallanıyorsa `DENGE_P` ve `DENGE_D`'yi küçültün; yavaş düzeliyorsa büyütün.
+- Sinyal varsayılan olarak sadece değişince gönderilir (dokümana göre kalıcı). `arac sinyal`
+  başka bir şekil seçtiyse ona göre tekrar gönderilir.
+- **Konum:** sırayla irtifa sensörü, CC: Sable, Astrocompass, GPS denenir (ekranda hangisi kullanıldığı yazar).
   Bridge'li bilgisayar gemide olmalı. Konum 1 sn gelmezse kaldırma olduğu gibi kalır, 3 sn
   gelmezse gemi yavaşça alçalır.
 - Havada kalmak için gereken gücü uçarken öğrenir ve `/arac.cfg`'ye kaydeder.
