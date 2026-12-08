@@ -53,7 +53,8 @@ local POZ_D = 0.15              -- kayma hizi (blok/sn) basina fren
 local POZ_MAX = 0.6             -- konum tutmanin kullanabilecegi en fazla itis
 local YAN_TEST = 1.0            -- T testi: yana itis gucu (2.5 sn saga, 2.5 sn sola)
 local YAN_SURE = 2.5
-local YAN_I = 0.05              -- yana kaymayi ogrenme hizi (yatikken kaldirmanin yana kacan kismi)
+local YAN_I = 0.05              -- yana kaymayi ogrenme hizi (gemi duzken sabit kacak)
+local YAN_G = 0.15              -- yatikken yana kacan kaldirmayi karsilama katsayisini ogrenme hizi
 local DONUS_K = 0.01            -- donme hizi hatasi (derece/sn) basina itis
 local CEVIRME = 30              -- bu dereceden fazla yatiksa "dogrulma" (integral durur)
 -----------------------------------------
@@ -741,6 +742,7 @@ local tut = { acik = false, durdu = false, hedef = nil, hover = cfg.hover or 0.3
   ip = 0, ir = 0, denge = true,
   dk = cfg.dk or DENGE_KAT, yk = cfg.yk or 1, -- canli ayar katsayilari
   pozAcik = cfg.poz ~= false, yonInt = 0,
+  yanG = cfg.yanG or 1, -- yatikken yana kacan kaldirmanin karsilanma katsayisi (ogrenilir)
   rollHedef = 0, -- Q/E ile ayarlanan hedef yatis (derece, sag taraf asagi +)
   gecmis = {} } -- son 3 sn: { t, pitch, roll, yukseklik hatasi }
 
@@ -953,8 +955,17 @@ local function adim(d, dt, kaynak)
     end
   elseif H.yan and duz and havada and not tut.yanKapali then
     if not tut.kilit then py = clamp(-POZ_D * H.yan, -POZ_MAX, POZ_MAX) end
-    tut.iy = clamp((tut.iy or 0) - YAN_I * H.yan * dt, -0.5, 0.5)
-    py = py + tut.iy
+    -- Yatikken kaldirmanin yana kacan kismi egimle buyur: sabit ek itis yerine karsilama
+    -- katsayisini (yanG) ogren; boylece bir acida ogrenilen her acida ise yarar.
+    -- Gemi duzken kalan kucuk kacak icin sabit ek itis (iy).
+    -- (yana itis zaten tamamen doluyken ogrenme durur: yoksa katsayi sacmalar)
+    if math.abs(tut.sonYan or 0) > 1 then
+    elseif math.abs(fy) > 0.05 then
+      tut.yanG = clamp(tut.yanG - YAN_G * H.yan * (fy > 0 and 1 or -1) * dt, 0.3, 5)
+    else
+      tut.iy = clamp((tut.iy or 0) - YAN_I * H.yan * dt, -0.3, 0.3)
+    end
+    py = py + tut.iy + fy * (tut.yanG - 1)
     -- Yan sensor isareti: 0.5 sn'lik pencerelerde itisteki degisim ile olculen ivmedeki
     -- degisim ayni yonde olmali (sabit bozucu kuvvet farkta yok olur). Ters yondeyse isaret
     -- terstir: cevirip /arac.cfg'ye kaydet. 3 kez cevirip yine tutmazsa yan duzeltmeyi kapat.
@@ -985,7 +996,19 @@ local function adim(d, dt, kaynak)
       tut.yanPen = { t = simdi, v = H.yan, p = 0, n = 0 }
     end
   end
-  uygula({ ek("w", "s") * guc + fx + px, fy + py, fz, tx, ty, clamp(tz, -1, 1) })
+  -- Yana itis tamamen dolduysa gemi bu yatisi tasiyamiyor: yatisi yavasca geri al
+  local yanToplam = fy + py
+  tut.sonYan = yanToplam
+  if math.abs(yanToplam) > 0.95 and tut.rollHedef ~= 0 and yanToplam * (H.yan or 0) < 0
+    and math.abs(H.yan) > 0.5 then
+    tut.yanDolu = (tut.yanDolu or 0) + dt
+  else tut.yanDolu = math.max(0, (tut.yanDolu or 0) - dt) end
+  if tut.yanDolu > 0.5 then
+    local geri = 5 * dt
+    tut.rollHedef = math.abs(tut.rollHedef) <= geri and 0 or tut.rollHedef - geri * (tut.rollHedef > 0 and 1 or -1)
+    tut.yatisSinir = math.abs(tut.rollHedef)
+  end
+  uygula({ ek("w", "s") * guc + fx + px, yanToplam, fz, tx, ty, clamp(tz, -1, 1) })
   return up
 end
 
@@ -1001,6 +1024,7 @@ local function satirlar(d, kaynak, up)
     l[#l + 1] = A.t and ("Egim %d  Burun %+.0f  Yatis %+.0f"):format(math.floor(A.egim + 0.5), A.pitch, A.roll)
       .. ((A.egim or 0) > 90 and "  TERS: donuyor" or "")
       .. (tut.rollHedef ~= 0 and ("  Hedef yatis %+.0f"):format(tut.rollHedef) or "")
+      .. ((tut.yanDolu or 0) > 0.5 and "  (yana itis yetmiyor, yatis azaltiliyor)" or "")
       .. (A.donus and ("  Donus %+.0f/sn"):format(A.donus) or "") or "Gimbal okunamiyor"
   else l[#l + 1] = "Denge kontrolu yok (gimbal sensoru?)" end
   -- son 3 sn'deki salinim: en buyuk egim ve yukseklik hatasi araligi
@@ -1012,7 +1036,7 @@ local function satirlar(d, kaynak, up)
   l[#l + 1] = ("Salinim 3sn: egim %d derece, yukseklik %.1f blok"):format(math.floor(me + 0.5), hmax - hmin)
   l[#l + 1] = ("Denge %s x%.1f   Yukseklik x%.1f"):format(tut.denge and "ACIK" or "KAPALI", tut.dk, tut.yk)
   local kaynakP = H.ileri and "hiz sensoru" or (Y.t and Y.hdg and Y.kaynak) or nil
-  if H.ileri then l[#l + 1] = ("Hiz: ileri %+.1f  sag %+.1f blok/sn  yan duzeltme %+.2f"):format(H.ileri, H.yan, tut.iy or 0)
+  if H.ileri then l[#l + 1] = ("Hiz: ileri %+.1f  sag %+.1f blok/sn  yan duzeltme x%.2f %+.2f"):format(H.ileri, H.yan, tut.yanG, tut.iy or 0)
     .. (tut.yanSay and (" (isaret %d kez cevrildi)"):format(tut.yanSay) or "") end
   if tut.test then
     l[#l + 1] = "TEST: simdi " .. (tut.test.yon or "") .. " itiliyor. Calismasi gereken memeler:"
@@ -1090,7 +1114,7 @@ local ok, err = pcall(function()
   parallel.waitForAny(table.unpack(isler))
 end)
 hepsiniKapat()
-cfg.hover = tut.hover; cfgYaz(cfg)
+cfg.hover = tut.hover; cfg.yanG = tut.yanG; cfgYaz(cfg)
 term.clear(); term.setCursorPos(1, 1)
 print("Thruster'lar durduruldu.")
 if not ok then printError(err) end

@@ -136,7 +136,7 @@ Tuşlar aynı. Kumandadan 0.8 sn mesaj gelmezse gemi tuşları bırakılmış sa
 W/S bırakılınca gemi önce frenler, yavaşlayınca (veya 2 sn sonra) o noktayı kaydeder ve orada durmaya çalışır.
 A/D bırakılınca dönme durur ve o yön tutulur. P ile kapatılabilir.
 
-Yan hız sensörü varsa gemi yana hiç kaymamaya çalışır (P kapalıyken ve W/S basılıyken de). Gemi yatıkken kaldırmanın yana kaçan kısmını zamanla öğrenir (ekranda `yan duzeltme`, hız `YAN_I`).
+Yan hız sensörü varsa gemi yana hiç kaymamaya çalışır (P kapalıyken ve W/S basılıyken de). Gemi yatıkken kaldırmanın yana kaçan kısmını bir katsayı olarak öğrenir (ekranda `yan duzeltme x1.60`, hız `YAN_G`); katsayı `/arac.cfg`'ye kaydedilir. Yana itiş tamamen dolduğu halde gemi kayıyorsa yatış o açıyı taşıyamıyordur: program yatışı yavaşça azaltır.
 
 Konumu ölçmek için biri yeterli:
 * **2 hız sensörü (velocity sensor):** biri geminin ileri eksenine, biri yan eksenine bakacak şekilde. Bilgisayara kabloyla bağlayın.
