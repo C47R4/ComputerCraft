@@ -43,7 +43,9 @@ local DENGE_P = 0.04            -- derece basina (25 derecede tam guc)
 local DENGE_D = 0.02            -- derece/sn basina (yatma hizini frenler)
 local DENGE_I = 0.02            -- surekli yatiksa (agirlik dengesiz) yavasca duzeltir
 local DENGE_KAT = 0.2           -- denge sertligi varsayilani (oyunda -/= ile degisir)
-local DONUS_GUC = 0.15          -- Q/E donus gucu carpani
+local DONUS_GUC = 0.15          -- Q/E donus gucu carpani (donme hizi olculemezse)
+local DONUS_HIZI = 30           -- Q/E basiliyken hedef donme hizi (derece/sn, gucle carpilir)
+local DONUS_K = 0.01            -- donme hizi hatasi (derece/sn) basina itis
 local CEVIRME = 30              -- bu dereceden fazla yatiksa "dogrulma" (integral durur)
 -----------------------------------------
 
@@ -90,7 +92,11 @@ local function memeler(ters)
       if dot(n, tv) == 0 then -- duvara dik taraflar
         local f = { s * k * (n[1] + tv[1]), s * k * (n[2] + tv[2]), s * k * (n[3] + tv[3]) }
         local tq = capraz(n, f) -- thruster duvarin ortasinda (r = n)
-        m[#m + 1] = { duvar = d, taraf = t, etki = { f[1], f[2], f[3], tq[1], tq[2], tq[3] } }
+        -- teget: on/arka thruster'in sol/sag memesi. Yana iterken on ve arka birlikte calisir;
+        -- ikisinin agirlik merkezine uzakligi farkliysa gemiyi dondurur. Sadece donmek icin.
+        local teget = (d == "on" or d == "arka") and (t == "sol" or t == "sag")
+        m[#m + 1] = { duvar = d, taraf = t, teget = teget,
+          etki = { f[1], f[2], f[3], tq[1], tq[2], tq[3] } }
       end
     end
   end
@@ -102,9 +108,11 @@ local AGIRLIK = { 1, 1, 1, 2, 2, 1 } -- yuvarlanma/yunuslama oncelikli
 -- Istenen hareketi (6 eksen) 16 memeye dagit: 0 <= u <= 1, en kucuk kareler
 local function dagit(M, hedef)
   local n = #M
-  local u, L = {}, 0.02
+  -- Onceki cozumden devam et (her tick biraz daha yaklasir; az islem)
+  local u, L = M.u or {}, 0.4
+  M.u = u
   for j = 1, n do
-    u[j] = 0
+    u[j] = u[j] or 0
     for i = 1, 6 do L = L + (AGIRLIK[i] * M[j].etki[i]) ^ 2 end
   end
   local adim = 1 / L
@@ -116,7 +124,7 @@ local function dagit(M, hedef)
       r[i] = v * AGIRLIK[i] * AGIRLIK[i]
     end
     for j = 1, n do
-      local g = 0.01 * u[j]
+      local g = (M[j].teget and 0.4 or 0.01) * u[j] -- teget memeler pahali: sadece gerekince
       for i = 1, 6 do g = g + M[j].etki[i] * r[i] end
       u[j] = clamp(u[j] - adim * g, 0, 1)
     end
@@ -129,7 +137,10 @@ local function kapasite(M)
   local c = {}
   for i = 1, 6 do
     c[i] = 0
-    for _, m in ipairs(M) do if m.etki[i] > 0 then c[i] = c[i] + m.etki[i] end end
+    for _, m in ipairs(M) do
+      -- ileri/yan/yukari tam guc: teget memeler olmadan (onlar sadece donme icin)
+      if m.etki[i] > 0 and not (m.teget and i <= 3) then c[i] = c[i] + m.etki[i] end
+    end
   end
   return c
 end
@@ -588,6 +599,12 @@ local function egimDongusu()
           A.rr = (A.rr or 0) * 0.5 + 0.5 * clamp((r - A.roll) / dt, -300, 300)
         end
         A.pitch, A.roll, A.t = p, r, t
+        -- donme hizi (saga +): drone ile ayni hesap; isaret ucarken ogrenilir (cfg.donusIsaret)
+        local okW, w = pcall(gimbal.getAngularRates)
+        if okW and type(w) == "table" then
+          w = { w[1] or w.x or 0, w[2] or w.y or 0, w[3] or w.z or 0 }
+          A.donus = -dot(w, u) * (cfg.donusIsaret or 1)
+        end
       end
     end
     os.sleep(0.05)
@@ -667,8 +684,22 @@ local function adim(d, dt, kaynak)
     local kuvvet = up * CAP[3]
     fx, fy, fz = kuvvet * A.u[1] / CAP[1], kuvvet * A.u[2] / CAP[2], kuvvet * A.u[3] / CAP[3]
   end
-  uygula({ ek("w", "s") * guc + fx, ek("d", "a") * guc + fy, fz, tx, ty,
-    ek("e", "q") * guc * DONUS_GUC })
+  -- Donme: Q/E acik kontrol + donme hizi olculebiliyorsa istenen hizi tut
+  -- (Q/E basili degilken donmeyi frenler; A/D'nin yarattigi donmeyi de duzeltir).
+  local qe = ek("e", "q")
+  local tz = qe * guc * DONUS_GUC
+  if egimVar and A.donus and (A.egim or 0) < CEVIRME then
+    local hedefHiz = qe * guc * DONUS_HIZI
+    tz = tz + DONUS_K * (hedefHiz - A.donus)
+    -- isaret kontrolu: Q/E basiliyken olculen donus, istenenin tersiyse isaret yanlistir
+    if qe ~= 0 and math.abs(A.donus) > 5 then
+      tut.isaretKanit = (tut.isaretKanit or 0) + (A.donus * qe > 0 and dt or -dt)
+      if tut.isaretKanit < -1.5 then
+        cfg.donusIsaret = -(cfg.donusIsaret or 1); tut.isaretKanit = 0; cfgYaz(cfg)
+      elseif tut.isaretKanit > 3 then tut.isaretKanit = 3 end
+    end
+  end
+  uygula({ ek("w", "s") * guc + fx, ek("d", "a") * guc + fy, fz, tx, ty, clamp(tz, -1, 1) })
   return up
 end
 
@@ -682,7 +713,8 @@ local function satirlar(d, kaynak, up)
   else l[#l + 1] = "Yukseklik tutma KAPALI (H ile ac)" end
   if gimbal then
     l[#l + 1] = A.t and ("Egim %d  Burun %+.0f  Yatis %+.0f"):format(math.floor(A.egim + 0.5), A.pitch, A.roll)
-      .. ((A.egim or 0) > 90 and "  TERS: donuyor" or "") or "Gimbal okunamiyor"
+      .. ((A.egim or 0) > 90 and "  TERS: donuyor" or "")
+      .. (A.donus and ("  Donus %+.0f/sn"):format(A.donus) or "") or "Gimbal okunamiyor"
   else l[#l + 1] = "Denge kontrolu yok (gimbal sensoru?)" end
   -- son 3 sn'deki salinim: en buyuk egim ve yukseklik hatasi araligi
   local me, hmin, hmax = 0, 0, 0
