@@ -54,7 +54,7 @@ local POZ_MAX = 0.6             -- konum tutmanin kullanabilecegi en fazla itis
 local YAN_TEST = 1.0            -- T testi: yana itis gucu (2.5 sn saga, 2.5 sn sola)
 local YAN_SURE = 2.5
 local YAN_I = 0.05              -- yana kaymayi ogrenme hizi (gemi duzken sabit kacak)
-local YAN_G = 0.15              -- yatikken yana kacan kaldirmayi karsilama katsayisini ogrenme hizi
+local YAN_G = 0.05              -- yatikken yana kacan kaldirmayi karsilama katsayisini ogrenme hizi
 local DONUS_K = 0.01            -- donme hizi hatasi (derece/sn) basina itis
 local CEVIRME = 30              -- bu dereceden fazla yatiksa "dogrulma" (integral durur)
 -----------------------------------------
@@ -999,12 +999,16 @@ local function adim(d, dt, kaynak)
   -- Yana itis tamamen dolduysa gemi bu yatisi tasiyamiyor: yatisi yavasca geri al
   local yanToplam = fy + py
   tut.sonYan = yanToplam
+  -- (sadece gemi yana hizlanmaya devam ederken; yavaslamaya basladiysa bu aci tasinabiliyor)
+  local vyA = math.abs(H.yan or 0)
+  tut.yanIvme = (tut.yanIvme or 0) * 0.9 + 0.1 * (vyA - (tut.vyOnce or vyA)) / dt
+  tut.vyOnce = vyA
   if math.abs(yanToplam) > 0.95 and tut.rollHedef ~= 0 and yanToplam * (H.yan or 0) < 0
-    and math.abs(H.yan) > 0.5 then
+    and vyA > 0.5 and tut.yanIvme > 0.05 then
     tut.yanDolu = (tut.yanDolu or 0) + dt
-  else tut.yanDolu = math.max(0, (tut.yanDolu or 0) - dt) end
-  if tut.yanDolu > 0.5 then
-    local geri = 5 * dt
+  else tut.yanDolu = math.max(0, (tut.yanDolu or 0) - 2 * dt) end
+  if tut.yanDolu > 1 then
+    local geri = 2 * dt
     tut.rollHedef = math.abs(tut.rollHedef) <= geri and 0 or tut.rollHedef - geri * (tut.rollHedef > 0 and 1 or -1)
     tut.yatisSinir = math.abs(tut.rollHedef)
   end
@@ -1024,7 +1028,7 @@ local function satirlar(d, kaynak, up)
     l[#l + 1] = A.t and ("Egim %d  Burun %+.0f  Yatis %+.0f"):format(math.floor(A.egim + 0.5), A.pitch, A.roll)
       .. ((A.egim or 0) > 90 and "  TERS: donuyor" or "")
       .. (tut.rollHedef ~= 0 and ("  Hedef yatis %+.0f"):format(tut.rollHedef) or "")
-      .. ((tut.yanDolu or 0) > 0.5 and "  (yana itis yetmiyor, yatis azaltiliyor)" or "")
+      .. ((tut.yanDolu or 0) > 1 and "  (yana itis yetmiyor, yatis azaltiliyor)" or "")
       .. (A.donus and ("  Donus %+.0f/sn"):format(A.donus) or "") or "Gimbal okunamiyor"
   else l[#l + 1] = "Denge kontrolu yok (gimbal sensoru?)" end
   -- son 3 sn'deki salinim: en buyuk egim ve yukseklik hatasi araligi
