@@ -84,13 +84,15 @@ CC:Tweaked'in **Redstone Relay** bloğu verdiği sinyali tutar; bridge'in sinyal
 
 | Tuş | İşlev |
 |---|---|
-| W / S | İleri / geri |
+| W / S | İleri / geri. Hız sensörü varsa modun hızına kadar hızlanır |
 | A / D | Sola / sağa dön. Gimbal varsa hedef hız `DONUS_HIZI` (45°/sn × güç) tutulur; A/D basılı değilken istenmeyen dönme frenlenir. Gimbal yoksa güç `DONUS_GUC` = 0.22 ile çarpılır. Dönme yönü otomatik öğrenilip `/arac.cfg`'ye kaydedilir. |
 | Q / E | Yatışı (roll) ayarla: basılı tuttukça hedef yatış `ROLL_HIZI` (20°/sn) değişir, en fazla ±`ROLL_MAX` (45°). Bırakınca gemi o yatışta kalır. E sağ tarafı, Q sol tarafı indirir. |
 | R | Yatışı yavaşça sıfıra (düz) getir |
 | T | Yan hız sensörü testi: gemi 1.5 sn sağa, 1.5 sn sola itilir; sensörün yönü ölçülüp kaydedilir |
-| Space / Ctrl | Basılıyken hedef yüksekliği yükselt / alçalt (2 blok/sn). Shift de alçaltır |
-| 1-9 | Güç (yatay hareket ve dönme) |
+| Space / Ctrl | Basılıyken hedef yüksekliği yükselt / alçalt (moda göre 1/2/4 blok/sn). Shift de alçaltır |
+| Space ×2 / Ctrl ×2 | Dash: hızlıca iki kez basınca 0.5 sn tam güç yukarı fırlar / kaldırmayı kesip aşağı düşer; sonra durduğu yükseklikte kalır. Başlangıç yüksekliğinin altına inmez |
+| 1 / 2 / 3 | Hız modu: YAVAŞ (4 blok/sn, 20°/sn dönüş), NORMAL (12 blok/sn, 45°/sn), HIZLI (40 blok/sn, 75°/sn). Dönme hızı yavaşça artar ve azalır; gemi frenleyemeyeceği kadar hızlı dönmez. Ayarlar `MODLAR` tablosunda |
+| F | Serbest yatış aç/kapa: açıkken gemi yatıksa yana düzeltme yapılmaz, gemi yattığı tarafa kayar (yükseklik korunur). R ile düzelince yana düzeltme geri gelir |
 | X | Acil dur: bütün thruster'lar kapanır, yükseklik tutma kapanır |
 | G | Denge kontrolünü aç/kapa (sallanmanın kaynağını bulmak için) |
 | - / = | Denge kontrolünü yumuşat / sertleştir (×0.7 / ×1.4) |

@@ -34,7 +34,6 @@ local CFG = "/arac.cfg"
 ---------------- AYARLAR ----------------
 -- Yukseklik tutma
 local BASLANGIC_YUKSEKLIK = 2   -- baslarken bulundugu yerden kac blok yukari ciksin
-local YUKSELME_HIZI = 2         -- Space/Ctrl basiliyken hedef yukseklik (blok/sn)
 local KP = 0.08                 -- hedefe uzaklik basina kaldirma
 local KD = 0.08                 -- dikey hiz basina fren
 local KI = 0.05                 -- havada kalma gucunu ogrenme hizi
@@ -44,7 +43,19 @@ local DENGE_D = 0.02            -- derece/sn basina (yatma hizini frenler)
 local DENGE_I = 0.02            -- surekli yatiksa (agirlik dengesiz) yavasca duzeltir
 local DENGE_KAT = 0.2           -- denge sertligi varsayilani (oyunda -/= ile degisir)
 local DONUS_GUC = 0.22          -- A/D donus gucu carpani (donme hizi olculemezse)
-local DONUS_HIZI = 45           -- A/D basiliyken hedef donme hizi (derece/sn, gucle carpilir)
+local DONUS_FF = DONUS_GUC / 45 -- istenen donme hizi (derece/sn) basina on itis
+-- Hiz modlari (1/2/3 tuslari). ileri: hedef ileri hiz (blok/sn, hiz sensoru varsa),
+-- guc: sensorsuz itis, donus: en fazla donme hizi (derece/sn), donusIvme: donme hizinin
+-- en hizli degisimi (derece/sn^2; dusuk = gemi frenleyebilecegi hizdan fazla donemez),
+-- yukselme: Space/Ctrl ile hedef yukseklik degisimi (blok/sn)
+local MODLAR = {
+  { ad = "YAVAS",  ileri = 4,  guc = 0.35, donus = 20, donusIvme = 30, yukselme = 1 },
+  { ad = "NORMAL", ileri = 12, guc = 0.7,  donus = 45, donusIvme = 50, yukselme = 2 },
+  { ad = "HIZLI",  ileri = 40, guc = 1.0,  donus = 75, donusIvme = 70, yukselme = 4 },
+}
+local HIZ_K = 0.25              -- ileri hiz hatasi (blok/sn) basina itis
+local DASH_SURE = 0.5           -- Space/Ctrl iki kez: bu kadar sn tam guc
+local DASH_CIFT = 0.35          -- iki basis arasi en fazla bu kadar sn
 local ROLL_HIZI = 20            -- Q/E basiliyken hedef yatis (roll) degisimi (derece/sn)
 local ROLL_MAX = 45             -- hedef yatis en fazla bu kadar olabilir (derece)
 local YON_P = 0.008             -- tus birakilinca yonu tutma: derece basina itis
@@ -163,11 +174,12 @@ local TUS = {
 }
 
 local YARDIM = {
-  "W/S ileri-geri  A/D sola-saga don",
-  "Q/E yatis (roll) ayarla  R yatisi sifirla",
+  "W/S ileri-geri  A/D sola-saga don  1/2/3 hiz modu",
+  "Q/E yatis (roll)  R yatisi sifirla  F serbest yatis",
+  "Space/Ctrl iki kez: yukari/asagi dash",
   "T yan hiz sensoru testi",
   "Space / Ctrl(Shift) yuksel-alcal",
-  "1-9 guc  X acil dur  H burada tut",
+  "X acil dur  H burada tut",
   "P konum tutma ac/kapa",
   "G denge ac/kapa  -/= denge  [/] yukseklik",
   "Backspace cikis",
@@ -180,7 +192,7 @@ local AYAR_TUSU = { ["-"] = "d-", ["="] = "d+", ["+"] = "d+", ["["] = "y-", ["]"
 
 local function klavye(d)
   while true do
-    local e, a = os.pullEventRaw()
+    local e, a, basili = os.pullEventRaw()
     if e == "terminate" or (e == "key" and a == keys.backspace) then return
     elseif e == "key" then
       -- X / H: sayac + komut (kumandadan gelen mesaj kaybolsa da bir kez uygulanir)
@@ -190,14 +202,26 @@ local function klavye(d)
       elseif a == keys.p then d.olay = d.olay + 1; d.son = "p"
       elseif a == keys.r then d.olay = d.olay + 1; d.son = "r"
       elseif a == keys.t then d.olay = d.olay + 1; d.son = "t"
-      elseif TUS[a] then d.tus[TUS[a]] = true end
+      elseif a == keys.f then d.olay = d.olay + 1; d.son = "f"
+      elseif TUS[a] then
+        local t_ = TUS[a]
+        -- Space / Ctrl iki kez hizlica: dash (basili tutmanin tekrarlari sayilmaz)
+        if (t_ == "space" or t_ == "ctrl") and not basili and not d.tus[t_] then
+          local simdi = os.clock()
+          d.sonBas = d.sonBas or {}
+          if d.sonBas[t_] and simdi - d.sonBas[t_] < DASH_CIFT then
+            d.olay = d.olay + 1; d.son = t_ == "space" and "dash+" or "dash-"; d.sonBas[t_] = nil
+          else d.sonBas[t_] = simdi end
+        end
+        d.tus[t_] = true
+      end
     elseif e == "key_up" and TUS[a] then d.tus[TUS[a]] = nil
-    elseif e == "char" and tonumber(a) and tonumber(a) >= 1 then d.guc = tonumber(a)
+    elseif e == "char" and (a == "1" or a == "2" or a == "3") then d.mod = tonumber(a)
     elseif e == "char" and AYAR_TUSU[a] then d.olay = d.olay + 1; d.son = AYAR_TUSU[a]
     end
   end
 end
-local function yeniDurum() return { tus = {}, guc = 9, olay = 0 } end
+local function yeniDurum() return { tus = {}, mod = 2, olay = 0 } end
 
 local function modemAc()
   local m = peripheral.find("modem", function(_, p) return p.isWireless() end)
@@ -229,7 +253,7 @@ if args[1] == "kumanda" then
       term.clear(); term.setCursorPos(1, 1)
       print("ARAC KUMANDA -> #" .. hedef); print("")
       for _, s in ipairs(YARDIM) do print(s) end
-      print(""); print("Guc: " .. d.guc .. "/9")
+      print(""); print("Mod: " .. MODLAR[d.mod or 2].ad)
       if durum.zaman and os.clock() - durum.zaman < 2 then
         for _, l in ipairs(durum.satir or {}) do print(l) end
       else print("Gemiden bilgi yok") end
@@ -744,6 +768,8 @@ local tut = { acik = false, durdu = false, hedef = nil, hover = cfg.hover or 0.3
   pozAcik = cfg.poz ~= false, yonInt = 0,
   yanG = cfg.yanG or 1, -- yatikken yana kacan kaldirmanin karsilanma katsayisi (ogrenilir)
   rollHedef = 0, -- Q/E ile ayarlanan hedef yatis (derece, sag taraf asagi +)
+  serbest = cfg.serbest == true, -- serbest yatis: yatikken yana duzeltme yok
+  donusHedef = 0, -- ivmesi sinirlanmis hedef donme hizi (derece/sn)
   gecmis = {} } -- son 3 sn: { t, pitch, roll, yukseklik hatasi }
 
 local function adim(d, dt, kaynak)
@@ -758,6 +784,9 @@ local function adim(d, dt, kaynak)
       if K.y then tut.acik = true; tut.hedef = K.y end
     elseif d.son == "g" then tut.denge = not tut.denge; tut.ip, tut.ir = 0, 0
     elseif d.son == "r" then tut.rollSifirla = true
+    elseif d.son == "f" then tut.serbest = not tut.serbest; cfg.serbest = tut.serbest
+    elseif d.son == "dash+" or d.son == "dash-" then
+      tut.dash = { yon = d.son == "dash+" and 1 or -1, t0 = os.clock() }
     elseif d.son == "t" then
       if H.yan then tut.test = { t0 = os.clock(), v0 = H.yan, i0 = H.ileri }; tut.testSonuc = nil
       else tut.testSonuc = "Test yapilamadi: yan hiz sensoru okunmuyor" end
@@ -799,12 +828,28 @@ local function adim(d, dt, kaynak)
 
   -- yukseklik
   local b = d.tus or {}
+  local MOD = MODLAR[d.mod or 2] or MODLAR[2]
   local yon = (b.space and 1 or 0) - (b.ctrl and 1 or 0)
   local up
-  if tut.acik then
+  -- asagi dash yere (baslangic yuksekligine) 4 bloktan fazla yaklasinca erken biter
+  local yereYakin = tut.dash and tut.dash.yon < 0 and K.y and tut.taban and K.y < tut.taban + 4
+  if tut.dash and os.clock() - tut.dash.t0 < DASH_SURE and not yereYakin then
+    -- dash: kisa sure tam guc yukari; asagi icin kaldirma kesilir (gemi duser)
+    up = tut.dash.yon > 0 and 1 or 0
+  elseif tut.dash then
+    -- dash bitti: gemi hizlanmis durumda; durabilecegi yukseklige hedefi koy (yerin ustunde)
+    if K.y then
+      local vy = K.vy or 0
+      tut.hedef = K.y + vy * 0.5
+      if tut.taban then tut.hedef = math.max(tut.hedef, tut.taban + 1) end
+    end
+    tut.dash = nil
+    up = tut.hover
+  elseif tut.acik then
     local yas = K.t and os.clock() - K.t or 99
     if yas < 1 then
-      tut.hedef = tut.hedef + yon * YUKSELME_HIZI * dt
+      tut.hedef = tut.hedef + yon * MOD.yukselme * dt
+      if tut.taban then tut.hedef = math.max(tut.hedef, tut.taban + 1) end
       local hata = tut.hedef - K.y
       tut.hover = clamp(tut.hover + KI * tut.yk * hata * dt, 0, 1)
       up = tut.hover + tut.yk * (KP * hata - KD * (K.vy or 0))
@@ -813,48 +858,63 @@ local function adim(d, dt, kaynak)
     elseif yas < 3 then up = tut.hover           -- konum kisa sure gelmedi: oldugu gibi
     else up = tut.hover - 0.15 end              -- uzun sure yok: yavasca alcal
   else
-    up = yon * (d.guc or 9) / 9                  -- tutma kapali: elle
+    up = yon * MOD.guc                           -- tutma kapali: elle
   end
 
   local now = os.clock()
   table.insert(tut.gecmis, { now, A.pitch or 0, A.roll or 0, tut.hata or 0 })
   while #tut.gecmis > 0 and now - tut.gecmis[1][1] > 3 do table.remove(tut.gecmis, 1) end
 
-  local guc = (d.guc or 9) / 9
+  local guc = MOD.guc
   local function ek(p, n) return (b[p] and 1 or 0) - (b[n] and 1 or 0) end
+  -- serbest yatis: yatikken yana duzeltme yok, gemi yattigi tarafa kayar
+  local serbestAktif = tut.serbest and math.abs(tut.rollHedef) > 0.5
   -- Kaldirma kuvveti gemiye gore degil dunyaya gore "yukari": yatik/ters gemide de
   -- yuksekligini korur. (Duz gemide eskisiyle ayni.)
   local fx, fy, fz = 0, 0, up
   if egimVar and A.u then
     local kuvvet = up * CAP[3]
     fx, fy, fz = kuvvet * A.u[1] / CAP[1], kuvvet * A.u[2] / CAP[2], kuvvet * A.u[3] / CAP[3]
+    if serbestAktif then
+      -- yana bileseni birak; kalan itisi dikey payi ayni kalacak sekilde buyut
+      local k = kuvvet / math.max(A.u[1] ^ 2 + A.u[3] ^ 2, 0.25)
+      fx, fy, fz = k * A.u[1] / CAP[1], 0, k * A.u[3] / CAP[3]
+    end
   end
   -- Donme: A/D acik kontrol + donme hizi olculebiliyorsa istenen hizi tut
   -- (A/D basili degilken donmeyi frenler).
   local qe = ek("d", "a")
   local tz = qe * guc * DONUS_GUC
   local duz = fazlaEgim < CEVIRME
+  -- hedef donme hizi birden degil, modun ivmesiyle degisir: gemi frenleyebilecegi
+  -- hizdan fazla donmez, birakinca da topac gibi donmeye devam etmez
+  local istenen = qe * MOD.donus
+  local adimD = MOD.donusIvme * dt
+  tut.donusHedef = tut.donusHedef + clamp(istenen - tut.donusHedef, -adimD, adimD)
   if egimVar and A.donus and duz then
-    local hedefHiz = qe * guc * DONUS_HIZI
-    tz = tz + DONUS_K * (hedefHiz - A.donus)
+    local hedefHiz = tut.donusHedef
+    -- istenenden hizli donuyorsa (fren) daha sert: topac gibi donmeye devam etmesin
+    local hataD = hedefHiz - A.donus
+    tz = DONUS_FF * hedefHiz + DONUS_K * hataD * (hataD * A.donus < 0 and 2.5 or 1)
     -- Q/E birakilip donme durunca o yonu kaydet ve tut
     tut.yonInt = tut.yonInt + A.donus * dt
-    if qe ~= 0 or not tut.pozAcik then tut.yonHedef = nil
+    if qe ~= 0 or not tut.pozAcik or math.abs(tut.donusHedef) > 1 then tut.yonHedef = nil
     elseif not tut.yonHedef and math.abs(A.donus) < 5 then tut.yonHedef = tut.yonInt end
     if tut.yonHedef then tz = tz + clamp(YON_P * (tut.yonHedef - tut.yonInt), -0.3, 0.3) end
     -- isaret kontrolu: Q/E basiliyken olculen donus, istenenin tersiyse isaret yanlistir
     -- Q/E basili degilken donme frenlendigi halde hizlaniyorsa isaret yanlistir
     if qe == 0 then
       local a = math.abs(A.donus)
-      if a > 30 and a > (tut.oncekiDonus or 0) then tut.kacak = (tut.kacak or 0) + dt
+      if a > 30 and a > (tut.oncekiDonus or 0) + 0.3 and a > math.abs(tut.donusHedef) + 20 then
+        tut.kacak = (tut.kacak or 0) + dt
       else tut.kacak = math.max(0, (tut.kacak or 0) - dt) end
       tut.oncekiDonus = a
       if tut.kacak > 0.5 then
         cfg.donusIsaret = -(cfg.donusIsaret or 1); tut.kacak = 0; tut.yonHedef = nil; cfgYaz(cfg)
       end
     end
-    if qe ~= 0 and math.abs(A.donus) > 5 then
-      tut.isaretKanit = (tut.isaretKanit or 0) + (A.donus * qe > 0 and dt or -dt)
+    if math.abs(tut.donusHedef) > 5 and math.abs(A.donus) > 5 then
+      tut.isaretKanit = (tut.isaretKanit or 0) + (A.donus * tut.donusHedef > 0 and dt or -dt)
       if tut.isaretKanit < -1.5 then
         cfg.donusIsaret = -(cfg.donusIsaret or 1); tut.isaretKanit = 0; cfgYaz(cfg)
         tut.yonHedef = nil
@@ -874,7 +934,12 @@ local function adim(d, dt, kaynak)
   isaretOgren("hizIleri", ek("w", "s"), H.ileri)
   -- Konum tutma ancak gemi kalkip hedef yukseklige ulasinca baslar (yerdeyken kaldirmayi yemesin)
   local havada = tut.havada or not tut.acik
-  if hareket or not tut.pozAcik or not duz or not havada then tut.kilit, tut.birak = nil, nil
+  if hareket or not tut.pozAcik or not duz or not havada or serbestAktif then
+    tut.kilit, tut.birak = nil, nil
+    -- serbest yatista: sadece ileri-geri kaymayi frenle (yana serbest)
+    if serbestAktif and not hareket and H.ileri and havada then
+      px = clamp(-POZ_D * H.ileri, -POZ_MAX, POZ_MAX)
+    end
   else
     local now2 = os.clock()
     tut.birak = tut.birak or now2
@@ -953,7 +1018,7 @@ local function adim(d, dt, kaynak)
         tut.testSonuc = "Test: hic tepki yok, gemi yana gitmedi mi? " .. sayi
       end
     end
-  elseif H.yan and duz and havada and not tut.yanKapali then
+  elseif H.yan and duz and havada and not tut.yanKapali and not serbestAktif then
     if not tut.kilit then py = clamp(-POZ_D * H.yan, -POZ_MAX, POZ_MAX) end
     -- Yatikken kaldirmanin yana kacan kismi egimle buyur: sabit ek itis yerine karsilama
     -- katsayisini (yanG) ogren; boylece bir acida ogrenilen her acida ise yarar.
@@ -1003,7 +1068,7 @@ local function adim(d, dt, kaynak)
   local vyA = math.abs(H.yan or 0)
   tut.yanIvme = (tut.yanIvme or 0) * 0.9 + 0.1 * (vyA - (tut.vyOnce or vyA)) / dt
   tut.vyOnce = vyA
-  if math.abs(yanToplam) > 0.95 and tut.rollHedef ~= 0 and yanToplam * (H.yan or 0) < 0
+  if not serbestAktif and math.abs(yanToplam) > 0.95 and tut.rollHedef ~= 0 and yanToplam * (H.yan or 0) < 0
     and vyA > 0.5 and tut.yanIvme > 0.05 then
     tut.yanDolu = (tut.yanDolu or 0) + dt
   else tut.yanDolu = math.max(0, (tut.yanDolu or 0) - 2 * dt) end
@@ -1012,13 +1077,23 @@ local function adim(d, dt, kaynak)
     tut.rollHedef = math.abs(tut.rollHedef) <= geri and 0 or tut.rollHedef - geri * (tut.rollHedef > 0 and 1 or -1)
     tut.yatisSinir = math.abs(tut.rollHedef)
   end
-  uygula({ ek("w", "s") * guc + fx + px, yanToplam, fz, tx, ty, clamp(tz, -1, 1) })
+  -- Ileri: hiz sensoru varsa modun hizina kadar hizlan (birakinca konum tutma frenler),
+  -- yoksa modun gucuyle it
+  local ileri = ek("w", "s") * guc
+  if H.ileri and ek("w", "s") ~= 0 then
+    local hedefV = ek("w", "s") * MOD.ileri * (ek("w", "s") < 0 and 0.6 or 1)
+    ileri = clamp(HIZ_K * (hedefV - H.ileri), -1, 1)
+  end
+  uygula({ ileri + fx + px, yanToplam, fz, tx, ty, clamp(tz, -1, 1) })
   return up
 end
 
 local function satirlar(d, kaynak, up)
   local l = {}
-  l[#l + 1] = "Guc: " .. d.guc .. "/9   Kontrol: " .. kaynak
+  local MOD = MODLAR[d.mod or 2] or MODLAR[2]
+  l[#l + 1] = "Mod: " .. MOD.ad .. "   Kontrol: " .. kaynak
+    .. (tut.serbest and "   SERBEST YATIS" or "")
+    .. (tut.dash and (tut.dash.yon > 0 and "   DASH YUKARI" or "   DASH ASAGI") or "")
   l[#l + 1] = ("Yukseklik: %s  (%s)"):format(K.y and ("%.1f"):format(K.y) or "?", K.kaynak)
   if tut.durdu then l[#l + 1] = "ACIL DURDU: thruster'lar kapali (H ile devam)"
   elseif tut.acik then
@@ -1106,7 +1181,7 @@ local ok, err = pcall(function()
     if y then K.y, K.t, K.kaynak, K.vy = y, os.clock(), src, vy; break end
     os.sleep(0.2)
   end
-  if K.y then tut.acik = true; tut.hedef = K.y + BASLANGIC_YUKSEKLIK
+  if K.y then tut.acik = true; tut.taban = K.y; tut.hedef = K.y + BASLANGIC_YUKSEKLIK
   else print("Konum alinamadi: yukseklik tutma kapali."); os.sleep(2) end
 
   gondericiVar = true
