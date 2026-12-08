@@ -51,6 +51,7 @@ local YON_P = 0.008             -- tus birakilinca yonu tutma: derece basina iti
 local POZ_P = 0.08              -- tus birakilinca konumu tutma: blok basina itis
 local POZ_D = 0.15              -- kayma hizi (blok/sn) basina fren
 local POZ_MAX = 0.6             -- konum tutmanin kullanabilecegi en fazla itis
+local YAN_I = 0.05              -- yana kaymayi ogrenme hizi (yatikken kaldirmanin yana kacan kismi)
 local DONUS_K = 0.01            -- donme hizi hatasi (derece/sn) basina itis
 local CEVIRME = 30              -- bu dereceden fazla yatiksa "dogrulma" (integral durur)
 -----------------------------------------
@@ -909,6 +910,13 @@ local function adim(d, dt, kaynak)
       end
     end
   end
+  -- Yana gitme tusu yok: yan hiz her zaman sifira cekilir. Yatikken yana kacan itis
+  -- (ornek: gemi tam ortadan kaldirilmiyorsa) zamanla ogrenilip karsilanir.
+  if H.yan and duz and havada then
+    if not tut.kilit then py = clamp(-POZ_D * H.yan, -POZ_MAX, POZ_MAX) end
+    tut.iy = clamp((tut.iy or 0) - YAN_I * H.yan * dt, -0.5, 0.5)
+    py = py + tut.iy
+  end
   uygula({ ek("w", "s") * guc + fx + px, fy + py, fz, tx, ty, clamp(tz, -1, 1) })
   return up
 end
@@ -936,7 +944,7 @@ local function satirlar(d, kaynak, up)
   l[#l + 1] = ("Salinim 3sn: egim %d derece, yukseklik %.1f blok"):format(math.floor(me + 0.5), hmax - hmin)
   l[#l + 1] = ("Denge %s x%.1f   Yukseklik x%.1f"):format(tut.denge and "ACIK" or "KAPALI", tut.dk, tut.yk)
   local kaynakP = H.ileri and "hiz sensoru" or (Y.t and Y.hdg and Y.kaynak) or nil
-  if H.ileri then l[#l + 1] = ("Hiz: ileri %+.1f  sag %+.1f blok/sn"):format(H.ileri, H.yan) end
+  if H.ileri then l[#l + 1] = ("Hiz: ileri %+.1f  sag %+.1f blok/sn  yan duzeltme %+.2f"):format(H.ileri, H.yan, tut.iy or 0) end
   if not tut.pozAcik then l[#l + 1] = "Konum tutma KAPALI (P)"
   elseif not kaynakP then l[#l + 1] = "Konum tutma: hiz sensoru / CC: Sable yok"
   elseif tut.acik and not tut.havada then l[#l + 1] = "Konum tutma: kalkis bekleniyor"
