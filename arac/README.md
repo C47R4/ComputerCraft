@@ -88,6 +88,7 @@ CC:Tweaked'in **Redstone Relay** bloğu verdiği sinyali tutar; bridge'in sinyal
 | A / D | Sola / sağa dön. Gimbal varsa hedef hız `DONUS_HIZI` (45°/sn × güç) tutulur; A/D basılı değilken istenmeyen dönme frenlenir. Gimbal yoksa güç `DONUS_GUC` = 0.22 ile çarpılır. Dönme yönü otomatik öğrenilip `/arac.cfg`'ye kaydedilir. |
 | Q / E | Yatışı (roll) ayarla: basılı tuttukça hedef yatış `ROLL_HIZI` (20°/sn) değişir, en fazla ±`ROLL_MAX` (45°). Bırakınca gemi o yatışta kalır. E sağ tarafı, Q sol tarafı indirir. |
 | R | Yatışı yavaşça sıfıra (düz) getir |
+| T | Yan hız sensörü testi: gemi 1.5 sn sağa, 1.5 sn sola itilir; sensörün yönü ölçülüp kaydedilir |
 | Space / Ctrl | Basılıyken hedef yüksekliği yükselt / alçalt (2 blok/sn). Shift de alçaltır |
 | 1-9 | Güç (yatay hareket ve dönme) |
 | X | Acil dur: bütün thruster'lar kapanır, yükseklik tutma kapanır |

@@ -51,6 +51,7 @@ local YON_P = 0.008             -- tus birakilinca yonu tutma: derece basina iti
 local POZ_P = 0.08              -- tus birakilinca konumu tutma: blok basina itis
 local POZ_D = 0.15              -- kayma hizi (blok/sn) basina fren
 local POZ_MAX = 0.6             -- konum tutmanin kullanabilecegi en fazla itis
+local YAN_TEST = 0.4            -- T testi: yana itis gucu (1.5 sn saga, 1.5 sn sola)
 local YAN_I = 0.05              -- yana kaymayi ogrenme hizi (yatikken kaldirmanin yana kacan kismi)
 local DONUS_K = 0.01            -- donme hizi hatasi (derece/sn) basina itis
 local CEVIRME = 30              -- bu dereceden fazla yatiksa "dogrulma" (integral durur)
@@ -162,6 +163,7 @@ local TUS = {
 local YARDIM = {
   "W/S ileri-geri  A/D sola-saga don",
   "Q/E yatis (roll) ayarla  R yatisi sifirla",
+  "T yan hiz sensoru testi",
   "Space / Ctrl(Shift) yuksel-alcal",
   "1-9 guc  X acil dur  H burada tut",
   "P konum tutma ac/kapa",
@@ -185,6 +187,7 @@ local function klavye(d)
       elseif a == keys.g then d.olay = d.olay + 1; d.son = "g"
       elseif a == keys.p then d.olay = d.olay + 1; d.son = "p"
       elseif a == keys.r then d.olay = d.olay + 1; d.son = "r"
+      elseif a == keys.t then d.olay = d.olay + 1; d.son = "t"
       elseif TUS[a] then d.tus[TUS[a]] = true end
     elseif e == "key_up" and TUS[a] then d.tus[TUS[a]] = nil
     elseif e == "char" and tonumber(a) and tonumber(a) >= 1 then d.guc = tonumber(a)
@@ -749,6 +752,9 @@ local function adim(d, dt, kaynak)
       if K.y then tut.acik = true; tut.hedef = K.y end
     elseif d.son == "g" then tut.denge = not tut.denge; tut.ip, tut.ir = 0, 0
     elseif d.son == "r" then tut.rollSifirla = true
+    elseif d.son == "t" then
+      if H.yan then tut.test = { t0 = os.clock(), v0 = H.yan }; tut.testSonuc = nil
+      else tut.testSonuc = "Test yapilamadi: yan hiz sensoru okunmuyor" end
     elseif d.son == "p" then tut.pozAcik = not tut.pozAcik; cfg.poz = tut.pozAcik; tut.kilit = nil
     elseif d.son == "d-" then tut.dk = math.max(0.1, tut.dk * 0.7)
     elseif d.son == "d+" then tut.dk = math.min(5, tut.dk / 0.7)
@@ -912,7 +918,29 @@ local function adim(d, dt, kaynak)
   end
   -- Yana gitme tusu yok: yan hiz her zaman sifira cekilir. Yatikken yana kacan itis
   -- (ornek: gemi tam ortadan kaldirilmiyorsa) zamanla ogrenilip karsilanir.
-  if H.yan and duz and havada and not tut.yanKapali then
+  if tut.test then
+    -- T testi: once saga, sonra sola it; sensorun tepkisini olc
+    local T, t = tut.test, os.clock() - tut.test.t0
+    tut.kilit = nil
+    if not H.yan then tut.test = nil; tut.testSonuc = "Test yarida kaldi: yan sensor okunmuyor"
+    elseif t < 1.5 then py = YAN_TEST
+    elseif t < 3 then T.v1 = T.v1 or H.yan; py = -YAN_TEST
+    elseif t < 3.2 then T.v2 = T.v2 or H.yan; py = 0
+    else
+      local d1, d2 = T.v1 - T.v0, T.v2 - T.v1
+      tut.test = nil
+      tut.iy, tut.yanKanit, tut.yanSay, tut.yanKapali = 0, 0, nil, false
+      if d1 > 0.3 and d2 < -0.3 then
+        cfg.yanTestli = true; cfgYaz(cfg)
+        tut.testSonuc = ("Test: sensor DOGRU (saga %+.1f, sola %+.1f)"):format(d1, d2)
+      elseif d1 < -0.3 and d2 > 0.3 then
+        cfg.hizYan = -(cfg.hizYan or 1); cfg.yanTestli = true; cfgYaz(cfg)
+        tut.testSonuc = ("Test: sensor TERSTI, cevrildi (saga %+.1f, sola %+.1f)"):format(d1, d2)
+      else
+        tut.testSonuc = ("Test: sensor tepki vermedi (saga %+.1f, sola %+.1f)"):format(d1, d2)
+      end
+    end
+  elseif H.yan and duz and havada and not tut.yanKapali then
     if not tut.kilit then py = clamp(-POZ_D * H.yan, -POZ_MAX, POZ_MAX) end
     tut.iy = clamp((tut.iy or 0) - YAN_I * H.yan * dt, -0.5, 0.5)
     py = py + tut.iy
@@ -926,7 +954,7 @@ local function adim(d, dt, kaynak)
     if simdi - w.t >= 0.5 then
       local P, acc = w.p / w.n, (H.yan - w.v) / (simdi - w.t)
       local o, cevrildi = tut.yanOnceki, false
-      if o and simdi - (tut.yanCevir or -99) > 2 then
+      if o and not cfg.yanTestli and simdi - (tut.yanCevir or -99) > 2 then
         local dP, dA = P - o.P, acc - o.acc
         local kanit = 0
         if math.abs(dP) > 0.08 and math.abs(dA) > 0.5 then kanit = dP * dA > 0 and 1 or -1 end
@@ -975,7 +1003,9 @@ local function satirlar(d, kaynak, up)
   local kaynakP = H.ileri and "hiz sensoru" or (Y.t and Y.hdg and Y.kaynak) or nil
   if H.ileri then l[#l + 1] = ("Hiz: ileri %+.1f  sag %+.1f blok/sn  yan duzeltme %+.2f"):format(H.ileri, H.yan, tut.iy or 0)
     .. (tut.yanSay and (" (isaret %d kez cevrildi)"):format(tut.yanSay) or "") end
-  if tut.yanKapali then l[#l + 1] = "YAN DUZELTME KAPALI: yan hiz sensoru tutarsiz" end
+  if tut.test then l[#l + 1] = "TEST: gemi once SAGA sonra SOLA itiliyor (bak!)"
+  elseif tut.testSonuc then l[#l + 1] = tut.testSonuc end
+  if tut.yanKapali then l[#l + 1] = "YAN DUZELTME KAPALI: sensor tutarsiz (T ile test et)" end
   if not tut.pozAcik then l[#l + 1] = "Konum tutma KAPALI (P)"
   elseif not kaynakP then l[#l + 1] = "Konum tutma: hiz sensoru / CC: Sable yok"
   elseif tut.acik and not tut.havada then l[#l + 1] = "Konum tutma: kalkis bekleniyor"
