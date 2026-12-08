@@ -36,6 +36,7 @@ Duvara takılı thruster'ın 4 linki geminin yönlerine göre adlandırılır:
 |---|---|---|
 | **Gimbal Sensor** | Geminin öne/yana yatmasını ölçer, program yatan tarafı kaldırarak gemiyi düz tutar | devrilmemesi için evet |
 | **Altitude Sensor** | Yükseklik ve dikey hız; GPS'ten hızlı ve doğru | önerilir (yoksa GPS) |
+| **Velocity Sensor** ×2 | Biri ileri, biri yan eksende: tuş bırakılınca konum tutma (CC: Sable varsa gerekmez) | konum tutma için |
 | **Avionics Controller** + wired modem + kablo | Sensörleri bilgisayara bağlar (drone'daki gibi: bilgisayara wired modem, controller'a **düz kablo** değmeli) | sensörler için evet |
 
 Sensörlerin yönü önemli değil. Program geminin önünü `arac kur` ile öğrenir.
