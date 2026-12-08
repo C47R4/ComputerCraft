@@ -51,7 +51,7 @@ local YON_P = 0.008             -- tus birakilinca yonu tutma: derece basina iti
 local POZ_P = 0.08              -- tus birakilinca konumu tutma: blok basina itis
 local POZ_D = 0.15              -- kayma hizi (blok/sn) basina fren
 local POZ_MAX = 0.6             -- konum tutmanin kullanabilecegi en fazla itis
-local YAN_TEST = 0.4            -- T testi: yana itis gucu (1.5 sn saga, 1.5 sn sola)
+local YAN_TEST = 0.6            -- T testi: yana itis gucu (1.5 sn saga, 1.5 sn sola)
 local YAN_I = 0.05              -- yana kaymayi ogrenme hizi (yatikken kaldirmanin yana kacan kismi)
 local DONUS_K = 0.01            -- donme hizi hatasi (derece/sn) basina itis
 local CEVIRME = 30              -- bu dereceden fazla yatiksa "dogrulma" (integral durur)
@@ -710,11 +710,14 @@ local H = {}
 local function hizDongusu()
   local ox, oz, ot
   while true do
-    if HS.ileri then
-      local ok, v = pcall(HS.ileri[1].getVelocity); H.ileri = ok and type(v) == "number" and v * HS.ileri[2] * (cfg.hizIleri or 1) or nil
+    -- cfg.hizTakas: T testi sensorlerin rollerini karisik bulduysa ileri/yan yer degistirir
+    local si, sy = HS.ileri, HS.yan
+    if cfg.hizTakas then si, sy = sy, si end
+    if si then
+      local ok, v = pcall(si[1].getVelocity); H.ileri = ok and type(v) == "number" and v * si[2] * (cfg.hizIleri or 1) or nil
     end
-    if HS.yan then
-      local ok, v = pcall(HS.yan[1].getVelocity); H.yan = ok and type(v) == "number" and v * HS.yan[2] * (cfg.hizYan or 1) or nil
+    if sy then
+      local ok, v = pcall(sy[1].getVelocity); H.yan = ok and type(v) == "number" and v * sy[2] * (cfg.hizYan or 1) or nil
     end
     if not (H.ileri and H.yan) then H.ileri, H.yan = nil, nil end
     if Y.t and Y.t ~= ot then
@@ -753,7 +756,7 @@ local function adim(d, dt, kaynak)
     elseif d.son == "g" then tut.denge = not tut.denge; tut.ip, tut.ir = 0, 0
     elseif d.son == "r" then tut.rollSifirla = true
     elseif d.son == "t" then
-      if H.yan then tut.test = { t0 = os.clock(), v0 = H.yan }; tut.testSonuc = nil
+      if H.yan then tut.test = { t0 = os.clock(), v0 = H.yan, i0 = H.ileri }; tut.testSonuc = nil
       else tut.testSonuc = "Test yapilamadi: yan hiz sensoru okunmuyor" end
     elseif d.son == "p" then tut.pozAcik = not tut.pozAcik; cfg.poz = tut.pozAcik; tut.kilit = nil
     elseif d.son == "d-" then tut.dk = math.max(0.1, tut.dk * 0.7)
@@ -924,20 +927,27 @@ local function adim(d, dt, kaynak)
     tut.kilit = nil
     if not H.yan then tut.test = nil; tut.testSonuc = "Test yarida kaldi: yan sensor okunmuyor"
     elseif t < 1.5 then py = YAN_TEST
-    elseif t < 3 then T.v1 = T.v1 or H.yan; py = -YAN_TEST
-    elseif t < 3.2 then T.v2 = T.v2 or H.yan; py = 0
+    elseif t < 3 then T.v1 = T.v1 or H.yan; T.i1 = T.i1 or H.ileri; py = -YAN_TEST
+    elseif t < 3.2 then T.v2 = T.v2 or H.yan; T.i2 = T.i2 or H.ileri; py = 0
     else
-      local d1, d2 = T.v1 - T.v0, T.v2 - T.v1
+      -- saga itiste hiz artmali, sola itiste azalmali: (d1 - d2) / 2 tepkiyi verir
+      local ty_ = ((T.v1 - T.v0) - (T.v2 - T.v1)) / 2
+      local ti_ = ((T.i1 - T.i0) - (T.i2 - T.i1)) / 2
+      local sayi = ("(yan sensor %+.2f, ileri sensor %+.2f)"):format(ty_, ti_)
       tut.test = nil
       tut.iy, tut.yanKanit, tut.yanSay, tut.yanKapali = 0, 0, nil, false
-      if d1 > 0.3 and d2 < -0.3 then
+      if math.abs(ty_) >= 0.15 and math.abs(ty_) >= math.abs(ti_) then
+        if ty_ < 0 then cfg.hizYan = -(cfg.hizYan or 1) end
         cfg.yanTestli = true; cfgYaz(cfg)
-        tut.testSonuc = ("Test: sensor DOGRU (saga %+.1f, sola %+.1f)"):format(d1, d2)
-      elseif d1 < -0.3 and d2 > 0.3 then
-        cfg.hizYan = -(cfg.hizYan or 1); cfg.yanTestli = true; cfgYaz(cfg)
-        tut.testSonuc = ("Test: sensor TERSTI, cevrildi (saga %+.1f, sola %+.1f)"):format(d1, d2)
+        tut.testSonuc = (ty_ > 0 and "Test: DOGRU " or "Test: yan sensor TERSTI, cevrildi ") .. sayi
+      elseif math.abs(ti_) >= 0.15 then
+        -- yana ittik ama "ileri" sensor tepki verdi: roller karisik, yer degistir
+        cfg.hizYan = (ti_ > 0 and 1 or -1) * (cfg.hizIleri or 1)
+        cfg.hizIleri = 1 -- ileri isareti W ile yeniden ogrenilir
+        cfg.hizTakas = not cfg.hizTakas; cfg.yanTestli = true; cfgYaz(cfg)
+        tut.testSonuc = "Test: sensorler KARISIKTI, yer degistirildi " .. sayi
       else
-        tut.testSonuc = ("Test: sensor tepki vermedi (saga %+.1f, sola %+.1f)"):format(d1, d2)
+        tut.testSonuc = "Test: hic tepki yok, gemi yana gitmedi mi? " .. sayi
       end
     end
   elseif H.yan and duz and havada and not tut.yanKapali then
