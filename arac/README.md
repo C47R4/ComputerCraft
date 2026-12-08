@@ -50,13 +50,25 @@ wget https://raw.githubusercontent.com/C47R4/ComputerCraft/main/arac/arac.lua ar
    sorar (F3'teki `Facing`).
 2. `arac sinyal`: bridge'i ölçer (3 deneme, 5'er sn):
    1. bir link'e bir kez gönderir (sinyal kalıcı mı?),
-   2. iki farklı link'e birer kez gönderir (aynı anda iki çift çalışıyor mu?),
-   3. bir link'e sürekli tekrar gönderir.
-   Sonra hangisinde kesintisiz üflediğini sorar, cevaba göre gönderme şeklini kaydeder.
-   Ekranda bridge'in kendi okuduğu değerler (`getLinkSignal`, `getActive`) de yazar.
+   2. bir link'e sürekli tekrar gönderir,
+   3. iki link'e aynı anda sürekli gönderir (iki çift birden çalışıyor mu?).
+   Cevaba göre gönderme şeklini kaydeder. Bridge sinyali tutmuyorsa (sadece gönderildiği an
+   veriyorsa) program 0'dan büyük sinyalleri her tick'te, hepsini aynı anda tekrar gönderir.
 3. `arac test`: 16 linkin her biri 2 sn çalışır, ekranda hangisi olduğu yazar.
 4. `arac ayar`: 2 sn "yüksel" komutu verir, gemi yukarı gitti mi diye sorar. "h" derseniz itiş
    yönü ters çevrilip `/arac.cfg`'ye kaydedilir.
+
+### Bridge yerine Redstone Relay (sinyal yine titrerse)
+
+CC:Tweaked'in **Redstone Relay** bloğu verdiği sinyali tutar; bridge'in sinyal sorunu olmaz.
+
+1. 16 link için 4 relay (her birinin 6 yüzü var, biri modem/kablo için) gemiye konur, wired
+   modem + kablo ile bilgisayara bağlanır.
+2. Relay yüzlerine Create Redstone Link konur, **verici (transmitter)** moduna alınır, frekansları
+   yukarıdaki tablodaki 16 çift olur (her çift bir yüze; hangi yüze olduğu önemli değil).
+3. `arac esle`: her relay yüzüne sırayla sinyal verir. Bridge varsa hangi link olduğunu kendisi
+   bulup önerir (Enter ile kabul), yoksa hangi memenin üflediğini yazarsınız (örn. `sol ust`).
+   Eşleme kaydedilir, sonra program bridge yerine relay'leri kullanır.
 
 ## Sürüş
 
@@ -75,7 +87,8 @@ wget https://raw.githubusercontent.com/C47R4/ComputerCraft/main/arac/arac.lua ar
 
 - **Denge:** Gimbal sensörü varsa gemi yatınca yatan tarafın thruster'ları güçlenir. Gemi
   60°'den fazla yatarsa bütün thruster'lar kapanır (ekranda DEVRILDI). H ile devam edilir.
-  Gemi denge kurarken sallanıyorsa `DENGE_P` ve `DENGE_D`'yi küçültün; yavaş düzeliyorsa büyütün.
+  Gemi denge kurarken sallanıyorsa (hızlı sağa-sola, öne-arkaya) `DENGE_P` ve `DENGE_D`'yi
+  yarıya indirin; yavaş düzeliyorsa ya da hep biraz yatık kalıyorsa `DENGE_P`'yi artırın.
 - Sinyal varsayılan olarak sadece değişince gönderilir (dokümana göre kalıcı). `arac sinyal`
   başka bir şekil seçtiyse ona göre tekrar gönderilir.
 - **Konum:** sırayla irtifa sensörü, CC: Sable, Astrocompass, GPS denenir (ekranda hangisi kullanıldığı yazar).

@@ -5,6 +5,7 @@
 --   arac            : sur. Basladigi yukseklikten 2 blok yukari cikip havada durur,
 --                     gimbal sensoru varsa gemiyi duz tutar.
 --   arac kur        : sensorleri bul, geminin on yonunu sor
+--   arac esle       : Redstone Relay yuzlerini linklerle esle (bridge yerine relay)
 --   arac sinyal     : bridge'i olc: sinyal kalici mi, ayni anda kac cift calisiyor
 --   arac test       : 16 link'i sirayla calistir (yerlesim kontrolu)
 --   arac ayar       : itis yonunu ogren (gemi yukselmeli; yukselmezse ters cevirir)
@@ -38,7 +39,7 @@ local KP = 0.08                 -- hedefe uzaklik basina kaldirma
 local KD = 0.08                 -- dikey hiz basina fren
 local KI = 0.05                 -- havada kalma gucunu ogrenme hizi
 -- Denge (gimbal sensoru): gemi yatinca ters tarafi kaldirir
-local DENGE_P = 0.06            -- derece basina (15 derecede tam guc)
+local DENGE_P = 0.04            -- derece basina (25 derecede tam guc)
 local DENGE_D = 0.02            -- derece/sn basina (yatma hizini frenler)
 local DENGE_I = 0.02            -- surekli yatiksa (agirlik dengesiz) yavasca duzeltir
 local DEVRILDI = 60             -- bu kadar dereceden fazla yatarsa thruster'lar kapanir
@@ -207,36 +208,151 @@ if args[1] == "kumanda" then
 end
 
 ---------------- GEMI ----------------
-local bridge = peripheral.find("redstone_link_bridge")
-assert(bridge, "redstone_link_bridge bulunamadi")
-
 local cfg = cfgOku()
 local M = memeler(cfg.ters)
 local CAP = kapasite(M)
--- 0: sadece degisince gonder (dokumana gore sinyal kalici); >0: o kadar sn'de bir hepsini
--- tekrar gonder. "arac sinyal" olcup kaydeder.
-local TAZELE = cfg.tazele or 0
+
+-- Cikis: Redstone Relay (onerilen) ya da bridge.
+-- Relay: her yuzune verici (transmitter) modunda Create Redstone Link konur; relay'in
+-- verdigi sinyal kalicidir. "arac esle" hangi yuzun hangi link oldugunu bulur ve kaydeder.
+local bridge = peripheral.find("redstone_link_bridge")
+local RELAY_TIP = { "redstone_relay", "redstoneIntegrator", "redstone_integrator" }
+local function relaylar()
+  local t = {}
+  for _, n in ipairs(peripheral.getNames()) do
+    for _, tip in ipairs(RELAY_TIP) do
+      if peripheral.hasType(n, tip) then t[#t + 1] = n; break end
+    end
+  end
+  table.sort(t)
+  return t
+end
+local HARITA = cfg.harita -- ["on/alt"] = { relay adi, yuz }
+if args[1] ~= "esle" then
+  assert(HARITA or bridge, "Ne relay eslemesi ne de redstone_link_bridge var. Once: arac esle")
+end
+-- 0: sadece degisince gonder; >0: o kadar sn'de bir hepsini tekrar gonder (sadece bridge)
+local TAZELE = HARITA and 0 or (cfg.tazele or 0)
+
+local function ham(m, v)
+  local key = m.duvar .. "/" .. m.taraf
+  if HARITA then
+    local h = HARITA[key]
+    if h then pcall(peripheral.call, h[1], "setAnalogOutput", h[2], v) end
+  else
+    bridge.sendLinkSignal(THRUSTER[m.duvar], TARAF[m.taraf], v)
+  end
+end
+
+-- Peripheral cagrilarini ayni anda yap (her biri bir oyun tick'i bekleyebilir; sirayla
+-- 16 cagri ~0.8 sn surer, paralelde ~1 tick)
+local function paralel(isler)
+  if #isler == 1 then isler[1]() elseif #isler > 1 then parallel.waitForAll(table.unpack(isler)) end
+end
 
 local son, sonTazeleme = {}, 0
+local ISTENEN, gondericiVar = {}, false
 local function yaz(m, v, zorla)
   local key = m.duvar .. "/" .. m.taraf
   if zorla or son[key] ~= v then
-    bridge.sendLinkSignal(THRUSTER[m.duvar], TARAF[m.taraf], v)
+    ham(m, v)
     son[key] = v
   end
 end
 local function hepsiniKapat()
-  for _, m in ipairs(M) do bridge.sendLinkSignal(THRUSTER[m.duvar], TARAF[m.taraf], 0) end
-  if bridge.clearAll then pcall(bridge.clearAll) end
+  ISTENEN = {}
+  local isler = {}
+  for _, m in ipairs(M) do isler[#isler + 1] = function() ham(m, 0) end end
+  paralel(isler)
+  if not HARITA and bridge and bridge.clearAll then pcall(bridge.clearAll) end
   son = {}
+end
+-- Bridge sinyali tutmuyor: TAZELE > 0 ise 0'dan buyuk sinyaller surekli tekrar gonderilir
+-- (0 olanlar sadece degisince; zaten kendiliginden soner). Surus sirasinda bunu ayri bir
+-- korutin (gonderici) her tick yapar; hesap beklenmez.
+local function gonderTur()
+  local isler = {}
+  for _, m in ipairs(M) do
+    local key = m.duvar .. "/" .. m.taraf
+    local v = ISTENEN[key] or 0
+    if son[key] ~= v or (TAZELE > 0 and v > 0) then
+      son[key] = v
+      isler[#isler + 1] = function() ham(m, v) end
+    end
+  end
+  paralel(isler)
+  return #isler
+end
+local function gonderici()
+  while true do
+    gonderTur()
+    os.sleep(0.05) -- her turda en az bir tick bekle
+  end
 end
 local function uygula(hedef01)
   local h = {}
   for i = 1, 6 do h[i] = clamp(hedef01[i], -1, 1) * CAP[i] end
   local u = dagit(M, h)
-  local zorla = TAZELE > 0 and os.clock() - sonTazeleme >= TAZELE
-  if zorla then sonTazeleme = os.clock() end
-  for j, m in ipairs(M) do yaz(m, math.floor(u[j] * 15 + 0.5), zorla) end
+  local yeni = {}
+  for j, m in ipairs(M) do yeni[m.duvar .. "/" .. m.taraf] = math.floor(u[j] * 15 + 0.5) end
+  ISTENEN = yeni
+  if not gondericiVar then gonderTur() end
+end
+
+if args[1] == "esle" then
+  local rl = relaylar()
+  if #rl == 0 then
+    print("Redstone Relay bulunamadi (wired modem + kablo ile bagli olmali).")
+    return
+  end
+  print(#rl .. " relay bulundu. Her yuze sirayla 2 sn sinyal verilecek.")
+  print("Hangi meme ufledigini yazin, ornek:  on alt")
+  print("  (thruster duvari + memenin tarafi; hicbiri: bos Enter)")
+  print("Duvar: on arka sol sag   Taraf: ust alt on arka sol sag")
+  print("Enter ile basla"); read()
+  local harita, bulunan = {}, 0
+  for _, r in ipairs(rl) do
+    for _, yuz in ipairs(redstone.getSides()) do
+      for _, r2 in ipairs(rl) do for _, y2 in ipairs(redstone.getSides()) do
+        pcall(peripheral.call, r2, "setAnalogOutput", y2, 0) end end
+      local ok = pcall(peripheral.call, r, "setAnalogOutput", yuz, 15)
+      if ok then
+        -- bridge varsa link agindan okumayi dene
+        local otomatik
+        os.sleep(0.5)
+        if bridge then
+          for _, m in ipairs(M) do
+            local ok2, v = pcall(bridge.getLinkSignal, THRUSTER[m.duvar], TARAF[m.taraf])
+            if ok2 and type(v) == "number" and v > 0 then otomatik = m.duvar .. "/" .. m.taraf end
+          end
+        end
+        while true do
+          write(("%s %-6s -> %s"):format(r, yuz, otomatik and ("[" .. otomatik:gsub("/", " ") .. "] ") or ""))
+          local c = read():lower()
+          if c == "" and otomatik then c = otomatik:gsub("/", " ") end
+          if c == "" then break end
+          local d, t = c:match("^(%S+)%s+(%S+)$")
+          local key = d and (d .. "/" .. t)
+          local var = false
+          for _, m in ipairs(M) do if key == m.duvar .. "/" .. m.taraf then var = true end end
+          if var then
+            if not harita[key] then bulunan = bulunan + 1 end
+            harita[key] = { r, yuz }; break
+          end
+          print("  anlasilmadi; ornek: sol ust")
+        end
+      end
+    end
+  end
+  for _, r2 in ipairs(rl) do for _, y2 in ipairs(redstone.getSides()) do
+    pcall(peripheral.call, r2, "setAnalogOutput", y2, 0) end end
+  cfg.harita = harita
+  cfgYaz(cfg)
+  print(""); print(bulunan .. " / " .. #M .. " link eslendi, kaydedildi.")
+  for _, m in ipairs(M) do
+    if not harita[m.duvar .. "/" .. m.taraf] then print("  eksik: " .. ADLAR[m.duvar] .. " " .. ADLAR[m.taraf]) end
+  end
+  return
 end
 
 local function sensorBul()
@@ -268,7 +384,7 @@ if args[1] == "test" then
   print("Her link 2 sn guc 8 ile calisir.")
   for _, m in ipairs(M) do
     print(("%-4s thruster, %-4s taraf"):format(ADLAR[m.duvar], ADLAR[m.taraf]))
-    for i = 1, 20 do yaz(m, 8, TAZELE > 0 and i % math.max(1, math.floor(TAZELE * 10)) == 0); os.sleep(0.1) end
+    for _ = 1, 20 do yaz(m, 8, TAZELE > 0); os.sleep(0.1) end
     yaz(m, 0); os.sleep(0.5)
   end
   hepsiniKapat()
@@ -277,6 +393,7 @@ if args[1] == "test" then
 end
 
 if args[1] == "sinyal" then
+  assert(bridge, "redstone_link_bridge yok")
   -- Bridge'in davranisini olc: sinyal kalici mi, ayni anda birden fazla cift calisiyor mu?
   local function bul(d, t) for _, x in ipairs(M) do if x.duvar == d and x.taraf == t then return x end end end
   local m1, m2 = bul("on", "alt"), bul("arka", "alt")
@@ -308,37 +425,39 @@ if args[1] == "sinyal" then
   bekle(5)
   hepsiniKapat(); os.sleep(2)
 
-  print(""); print("2) ON ve ARKA thruster ALT memeleri: ikisine de BIR KEZ")
+  print(""); print("2) ON thruster ALT memesi: her 0.1 sn TEKRAR")
+  local t0 = os.epoch("utc")
   bridge.sendLinkSignal(a1, b1, 15)
-  bridge.sendLinkSignal(a2, b2, 15)
-  bekle(5)
-  hepsiniKapat(); os.sleep(2)
-
-  print(""); print("3) ON thruster ALT memesi: her 0.1 sn TEKRAR")
+  print(("  bir gonderme %d ms surdu"):format(os.epoch("utc") - t0))
   local basla = os.clock()
   while os.clock() - basla < 5 do bridge.sendLinkSignal(a1, b1, 15); os.sleep(0.1) end
+  hepsiniKapat(); os.sleep(2)
+
+  print(""); print("3) ON ve ARKA ALT memeleri: ikisine AYNI ANDA, her 0.1 sn TEKRAR")
+  basla = os.clock()
+  while os.clock() - basla < 5 do
+    parallel.waitForAll(function() bridge.sendLinkSignal(a1, b1, 15) end,
+      function() bridge.sendLinkSignal(a2, b2, 15) end)
+    os.sleep(0.1)
+  end
   hepsiniKapat()
 
   print("")
   write("1'de 5 sn kesintisiz ufledi mi? (e/h) ")
   local c1 = read():lower() == "e"
-  write("2'de IKISI BIRDEN kesintisiz ufledi mi? (e/h) ")
+  write("2'de kesintisiz ufledi mi? (e/h) ")
   local c2 = read():lower() == "e"
-  write("3'te kesintisiz ufledi mi? (e/h) ")
+  write("3'te IKISI BIRDEN kesintisiz ufledi mi? (e/h) ")
   local c3 = read():lower() == "e"
-  if c1 then cfg.tazele = 0 elseif c3 then cfg.tazele = 0.1 end
-  cfg.coklu = c2
+  if c1 then cfg.tazele = 0 elseif c2 then cfg.tazele = 0.1 end
   cfgYaz(cfg)
   print("")
-  if not c2 then
-    print("Bridge ayni anda tek cift tasiyor gibi.")
-    print("Bu durumda her link icin ayri bridge gerekir.")
-    print("Ekrandaki sayilari bana yazin.")
-  elseif not c1 and not c3 then
-    print("Sinyal hic tutmuyor. Ekrandaki sayilari bana yazin.")
-  else
-    print("Tamam, kaydedildi. 'arac' ile surebilirsiniz.")
-  end
+  if c1 then print("Sinyal kalici: bir kez gondermek yetiyor. Kaydedildi.")
+  elseif c2 and c3 then print("Sinyal surekli tekrarlanacak. Kaydedildi, 'arac' ile surun.")
+  elseif c2 then
+    print("Tek cift tekrarla calisiyor ama iki cift birden calismiyor.")
+    print("Redstone Relay kullanin: arac esle (README).")
+  else print("Sinyal hic tutmuyor: Redstone Relay kullanin (arac esle).") end
   return
 end
 
@@ -509,11 +628,11 @@ local function satirlar(d, kaynak, up)
 end
 
 local function kontrol()
-  local onceki = ""
+  local onceki, sonDurum = "", 0
   while true do
     if uzak and os.clock() - uzakZaman > 0.8 then uzak = nil end -- kumanda koptu: tuslar birakilir
     local d, kaynak = uzak or yerel, uzak and "kumanda" or "klavye"
-    local up = adim(d, 0.1, kaynak)
+    local up = adim(d, 0.05, kaynak)
     local l = satirlar(d, kaynak, up)
     local imza = table.concat(l, "|")
     if imza ~= onceki then
@@ -525,8 +644,11 @@ local function kontrol()
       print("")
       for _, s in ipairs(l) do print(s) end
     end
-    if uzakId and rednet.isOpen() then rednet.send(uzakId, { satir = l }, PROTOKOL .. "_durum") end
-    os.sleep(0.1)
+    if uzakId and rednet.isOpen() and os.clock() - sonDurum > 0.3 then
+      sonDurum = os.clock()
+      rednet.send(uzakId, { satir = l }, PROTOKOL .. "_durum")
+    end
+    os.sleep(0.05)
   end
 end
 
@@ -552,7 +674,8 @@ local ok, err = pcall(function()
   if K.y then tut.acik = true; tut.hedef = K.y + BASLANGIC_YUKSEKLIK
   else print("Konum alinamadi: yukseklik tutma kapali."); os.sleep(2) end
 
-  local isler = { function() klavye(yerel) end, kontrol, konumDongusu }
+  gondericiVar = true
+  local isler = { function() klavye(yerel) end, kontrol, konumDongusu, gonderici }
   if gimbal then isler[#isler + 1] = egimDongusu end
   if rednet.isOpen() then isler[#isler + 1] = dinle end
   parallel.waitForAny(table.unpack(isler))
