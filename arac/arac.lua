@@ -703,10 +703,10 @@ local function hizDongusu()
   local ox, oz, ot
   while true do
     if HS.ileri then
-      local ok, v = pcall(HS.ileri[1].getVelocity); H.ileri = ok and type(v) == "number" and v * HS.ileri[2] or nil
+      local ok, v = pcall(HS.ileri[1].getVelocity); H.ileri = ok and type(v) == "number" and v * HS.ileri[2] * (cfg.hizIleri or 1) or nil
     end
     if HS.yan then
-      local ok, v = pcall(HS.yan[1].getVelocity); H.yan = ok and type(v) == "number" and v * HS.yan[2] or nil
+      local ok, v = pcall(HS.yan[1].getVelocity); H.yan = ok and type(v) == "number" and v * HS.yan[2] * (cfg.hizYan or 1) or nil
     end
     if not (H.ileri and H.yan) then H.ileri, H.yan = nil, nil end
     if Y.t and Y.t ~= ot then
@@ -777,6 +777,7 @@ local function adim(d, dt, kaynak)
       tut.hover = clamp(tut.hover + KI * tut.yk * hata * dt, 0, 1)
       up = tut.hover + tut.yk * (KP * hata - KD * (K.vy or 0))
       tut.hata = hata
+      if math.abs(hata) < 1 then tut.havada = true end -- hedef yukseklige ilk kez ulasti
     elseif yas < 3 then up = tut.hover           -- konum kisa sure gelmedi: oldugu gibi
     else up = tut.hover - 0.15 end              -- uzun sure yok: yavasca alcal
   else
@@ -831,7 +832,18 @@ local function adim(d, dt, kaynak)
   -- Konum tutma: W/A/S/D birakilinca once fren, yavaslayinca o noktayi kaydedip tut.
   local px, py = 0, 0
   local hareket = b.w or b.s or b.a or b.d
-  if hareket or not tut.pozAcik or not duz then tut.kilit, tut.birak = nil, nil
+  -- Hiz sensoru isareti: W/A/S/D basiliyken olculen hiz basilan yonun tersiyse cevir
+  local function isaretOgren(ad, istek, v)
+    if istek == 0 or not v or math.abs(v) < 1 then return end
+    local k = "kanit_" .. ad
+    tut[k] = clamp((tut[k] or 0) + (v * istek > 0 and dt or -dt), -1, 2)
+    if tut[k] <= -1 then cfg[ad] = -(cfg[ad] or 1); tut[k] = 0; tut.kilit = nil; cfgYaz(cfg) end
+  end
+  isaretOgren("hizIleri", ek("w", "s"), H.ileri)
+  isaretOgren("hizYan", ek("d", "a"), H.yan)
+  -- Konum tutma ancak gemi kalkip hedef yukseklige ulasinca baslar (yerdeyken kaldirmayi yemesin)
+  local havada = tut.havada or not tut.acik
+  if hareket or not tut.pozAcik or not duz or not havada then tut.kilit, tut.birak = nil, nil
   else
     local now2 = os.clock()
     tut.birak = tut.birak or now2
@@ -865,6 +877,18 @@ local function adim(d, dt, kaynak)
       end
       px = clamp(POZ_P * (ex or 0) - POZ_D * vx, -POZ_MAX, POZ_MAX)
       py = clamp(POZ_P * (ey or 0) - POZ_D * vy, -POZ_MAX, POZ_MAX)
+      -- isaret ters ise: fren uygulandigi halde hiz artar -> o ekseni cevir
+      if H.ileri then
+        for _, e in ipairs({ { "hizIleri", vx, px }, { "hizYan", vy, py } }) do
+          local ad, v, f = e[1], e[2], e[3]
+          local a = math.abs(v)
+          local k = "kacak_" .. ad
+          if a > 1.5 and a > (tut["once_" .. ad] or 0) and f * v < 0 then tut[k] = (tut[k] or 0) + dt
+          else tut[k] = math.max(0, (tut[k] or 0) - dt) end
+          tut["once_" .. ad] = a
+          if tut[k] > 0.7 then cfg[ad] = -(cfg[ad] or 1); tut[k] = 0; tut.kilit = nil; cfgYaz(cfg) end
+        end
+      end
     end
   end
   uygula({ ek("w", "s") * guc + fx + px, ek("d", "a") * guc + fy + py, fz, tx, ty, clamp(tz, -1, 1) })
@@ -893,8 +917,10 @@ local function satirlar(d, kaynak, up)
   l[#l + 1] = ("Salinim 3sn: egim %d derece, yukseklik %.1f blok"):format(math.floor(me + 0.5), hmax - hmin)
   l[#l + 1] = ("Denge %s x%.1f   Yukseklik x%.1f"):format(tut.denge and "ACIK" or "KAPALI", tut.dk, tut.yk)
   local kaynakP = H.ileri and "hiz sensoru" or (Y.t and Y.hdg and Y.kaynak) or nil
+  if H.ileri then l[#l + 1] = ("Hiz: ileri %+.1f  sag %+.1f blok/sn"):format(H.ileri, H.yan) end
   if not tut.pozAcik then l[#l + 1] = "Konum tutma KAPALI (P)"
   elseif not kaynakP then l[#l + 1] = "Konum tutma: hiz sensoru / CC: Sable yok"
+  elseif tut.acik and not tut.havada then l[#l + 1] = "Konum tutma: kalkis bekleniyor"
   elseif tut.kilit then l[#l + 1] = ("Konum tutuluyor (%s): sapma %.1f blok"):format(kaynakP, tut.sapma or 0)
   elseif tut.birak then l[#l + 1] = "Konum tutma: duruyor..."
   else l[#l + 1] = "Konum tutma hazir (" .. kaynakP .. ")" end
