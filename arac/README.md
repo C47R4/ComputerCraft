@@ -44,22 +44,32 @@ wget https://raw.githubusercontent.com/C47R4/ComputerCraft/main/arac/arac.lua ar
 
 ## Sürüş
 
-`arac`:
+`arac`: açılınca konumunu okur ve **başladığı yükseklikten 2 blok yukarı** çıkıp orada durur.
 
 | Tuş | İşlev |
 |---|---|
 | W / S | İleri / geri |
 | A / D | Sola / sağa kay |
 | Q / E | Sola / sağa dön |
-| Space / Shift | Yüksel / alçal (basılıyken) |
-| R / F | Sabit kaldırma +1 / −1 (0-15, tuşa basmadan da sürekli uygulanır; havada durmak için) |
-| 1-9 | Güç |
-| X | Hepsini durdur (sabit kaldırma da 0) |
+| Space / Ctrl | Basılıyken hedef yüksekliği yükselt / alçalt (2 blok/sn). Shift de alçaltır |
+| 1-9 | Güç (yatay hareket ve dönme) |
+| X | Acil dur: bütün thruster'lar kapanır, yükseklik tutma kapanır |
+| H | Yükseklik tutmayı aç: **şu anki** yükseklikte durur |
 | Backspace / Ctrl+T | Çıkış (tüm linkler 0'a çekilir) |
 
+- Link sinyali tazelenmezse söndüğü için 16 sinyalin hepsi her 0.1 sn'de yeniden gönderilir.
+- **Konum:** sırayla CC: Sable, Astrocompass, GPS denenir (ekranda hangisi kullanıldığı yazar).
+  Bridge'li bilgisayar gemide olmalı. Konum 1 sn gelmezse kaldırma olduğu gibi kalır, 3 sn
+  gelmezse gemi yavaşça alçalır.
+- Havada kalmak için gereken gücü uçarken öğrenir ve `/arac.cfg`'ye kaydeder.
+- Gemi salınıyorsa (aşağı-yukarı sallanıyorsa) dosyanın başındaki `KP` ve `KD`'yi küçültün;
+  hedefe çok yavaş gidiyorsa büyütün.
+- **Ctrl'ye dikkat:** CC'de Ctrl+**S** 1 sn basılı kalırsa bilgisayar kapanır, Ctrl+**R** yeniden
+  başlatır. Geri giderken alçalacaksanız Ctrl yerine **Shift** kullanın.
+
 Program basılı tuşlara göre 16 memenin gücünü hesaplar: istenen yöne iter, gemiyi
-yatırmaz (öne/yana devrilme olmaz). Örnek: yükselmek için 4 thruster'ın ALT memeleri, ileri
-gitmek için arka thruster'ın 4 memesi + yan thruster'ların ARKA memeleri çalışır.
+yatırmaz. Örnek: yükselmek için 4 thruster'ın ALT memeleri, ileri gitmek için arka
+thruster'ın 4 memesi + yan thruster'ların ARKA memeleri çalışır.
 
 ### Cep bilgisayarından
 
@@ -68,4 +78,4 @@ Bridge'li bilgisayara ve cep bilgisayarına kablosuz/ender modem takın; bridge'
 ```
 arac kumanda <bridge'li bilgisayarın ID'si>
 ```
-Tuşlar aynı. Kumandadan 0.8 sn mesaj gelmezse gemi kumandayı bırakır (sabit kaldırma dahil).
+Tuşlar aynı. Kumandadan 0.8 sn mesaj gelmezse gemi tuşları bırakılmış sayar ve olduğu yükseklikte durmaya devam eder.
