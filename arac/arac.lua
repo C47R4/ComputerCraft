@@ -51,7 +51,8 @@ local YON_P = 0.008             -- tus birakilinca yonu tutma: derece basina iti
 local POZ_P = 0.08              -- tus birakilinca konumu tutma: blok basina itis
 local POZ_D = 0.15              -- kayma hizi (blok/sn) basina fren
 local POZ_MAX = 0.6             -- konum tutmanin kullanabilecegi en fazla itis
-local YAN_TEST = 0.6            -- T testi: yana itis gucu (1.5 sn saga, 1.5 sn sola)
+local YAN_TEST = 1.0            -- T testi: yana itis gucu (2.5 sn saga, 2.5 sn sola)
+local YAN_SURE = 2.5
 local YAN_I = 0.05              -- yana kaymayi ogrenme hizi (yatikken kaldirmanin yana kacan kismi)
 local DONUS_K = 0.01            -- donme hizi hatasi (derece/sn) basina itis
 local CEVIRME = 30              -- bu dereceden fazla yatiksa "dogrulma" (integral durur)
@@ -926,9 +927,9 @@ local function adim(d, dt, kaynak)
     local T, t = tut.test, os.clock() - tut.test.t0
     tut.kilit = nil
     if not H.yan then tut.test = nil; tut.testSonuc = "Test yarida kaldi: yan sensor okunmuyor"
-    elseif t < 1.5 then py = YAN_TEST
-    elseif t < 3 then T.v1 = T.v1 or H.yan; T.i1 = T.i1 or H.ileri; py = -YAN_TEST
-    elseif t < 3.2 then T.v2 = T.v2 or H.yan; T.i2 = T.i2 or H.ileri; py = 0
+    elseif t < YAN_SURE then py = YAN_TEST; T.yon = "SAGA"
+    elseif t < 2 * YAN_SURE then T.v1 = T.v1 or H.yan; T.i1 = T.i1 or H.ileri; py = -YAN_TEST; T.yon = "SOLA"
+    elseif t < 2 * YAN_SURE + 0.2 then T.v2 = T.v2 or H.yan; T.i2 = T.i2 or H.ileri; py = 0
     else
       -- saga itiste hiz artmali, sola itiste azalmali: (d1 - d2) / 2 tepkiyi verir
       local ty_ = ((T.v1 - T.v0) - (T.v2 - T.v1)) / 2
@@ -1013,7 +1014,14 @@ local function satirlar(d, kaynak, up)
   local kaynakP = H.ileri and "hiz sensoru" or (Y.t and Y.hdg and Y.kaynak) or nil
   if H.ileri then l[#l + 1] = ("Hiz: ileri %+.1f  sag %+.1f blok/sn  yan duzeltme %+.2f"):format(H.ileri, H.yan, tut.iy or 0)
     .. (tut.yanSay and (" (isaret %d kez cevrildi)"):format(tut.yanSay) or "") end
-  if tut.test then l[#l + 1] = "TEST: gemi once SAGA sonra SOLA itiliyor (bak!)"
+  if tut.test then
+    l[#l + 1] = "TEST: simdi " .. (tut.test.yon or "") .. " itiliyor. Calismasi gereken memeler:"
+    local m = {}
+    for k, v in pairs(ISTENEN or {}) do
+      if v > 0 and (k:sub(1, 4) == "sol/" or k:sub(1, 4) == "sag/") then m[#m + 1] = k .. "=" .. v end
+    end
+    table.sort(m)
+    l[#l + 1] = "  " .. table.concat(m, " ")
   elseif tut.testSonuc then l[#l + 1] = tut.testSonuc end
   if tut.yanKapali then l[#l + 1] = "YAN DUZELTME KAPALI: sensor tutarsiz (T ile test et)" end
   if not tut.pozAcik then l[#l + 1] = "Konum tutma KAPALI (P)"
