@@ -85,7 +85,7 @@ CC:Tweaked'in **Redstone Relay** bloğu verdiği sinyali tutar; bridge'in sinyal
 |---|---|
 | W / S | İleri / geri |
 | A / D | Sola / sağa kay |
-| Q / E | Sola / sağa dön |
+| Q / E | Sola / sağa dön (gücü `DONUS_GUC` = 0.15 ile çarpılır) |
 | Space / Ctrl | Basılıyken hedef yüksekliği yükselt / alçalt (2 blok/sn). Shift de alçaltır |
 | 1-9 | Güç (yatay hareket ve dönme) |
 | X | Acil dur: bütün thruster'lar kapanır, yükseklik tutma kapanır |
@@ -98,10 +98,11 @@ CC:Tweaked'in **Redstone Relay** bloğu verdiği sinyali tutar; bridge'in sinyal
 - **Sallanma ayarı:** ekranda son 3 sn'deki en büyük eğim ve yükseklik oynaması yazar.
   Gemi öne/yana yatıp geri geliyorsa `-` ile denge kontrolünü yumuşatın; aşağı yukarı inip
   çıkıyorsa `[` ile yükseklik tutmayı yumuşatın. Ayar `/arac.cfg`'ye kaydedilir.
-- **Denge:** Gimbal sensörü varsa gemi yatınca yatan tarafın thruster'ları güçlenir. Gemi
-  60°'den fazla yatarsa bütün thruster'lar kapanır (ekranda DEVRILDI). H ile devam edilir.
-  Gemi denge kurarken sallanıyorsa (hızlı sağa-sola, öne-arkaya) `DENGE_P` ve `DENGE_D`'yi
-  yarıya indirin; yavaş düzeliyorsa ya da hep biraz yatık kalıyorsa `DENGE_P`'yi artırın.
+- **Denge:** Gimbal sensörü varsa gemi yatınca yatan tarafın thruster'ları güçlenir. Varsayılan
+  sertlik ×0.2 (`DENGE_KAT`); oyunda `-` / `=` ile değişir ve kaydedilir.
+- **Ters dönerse:** thruster'lar kapanmaz; gemi kendini çevirip düzeltir (ekranda `TERS: donuyor`).
+  Yükseklik tutma dünyaya göre "yukarı" iter, böylece yatıkken ve dönerken de yüksekliğini korur.
+  Durdurmak için X.
 - Sinyal varsayılan olarak sadece değişince gönderilir (dokümana göre kalıcı). `arac sinyal`
   başka bir şekil seçtiyse ona göre tekrar gönderilir.
 - **Konum:** sırayla irtifa sensörü, CC: Sable, Astrocompass, GPS denenir (ekranda hangisi kullanıldığı yazar).

@@ -42,7 +42,9 @@ local KI = 0.05                 -- havada kalma gucunu ogrenme hizi
 local DENGE_P = 0.04            -- derece basina (25 derecede tam guc)
 local DENGE_D = 0.02            -- derece/sn basina (yatma hizini frenler)
 local DENGE_I = 0.02            -- surekli yatiksa (agirlik dengesiz) yavasca duzeltir
-local DEVRILDI = 60             -- bu kadar dereceden fazla yatarsa thruster'lar kapanir
+local DENGE_KAT = 0.2           -- denge sertligi varsayilani (oyunda -/= ile degisir)
+local DONUS_GUC = 0.15          -- Q/E donus gucu carpani
+local CEVIRME = 30              -- bu dereceden fazla yatiksa "dogrulma" (integral durur)
 -----------------------------------------
 
 local args = { ... }
@@ -568,13 +570,22 @@ local function egimDongusu()
       g = { g[1] or g.x, g[2] or g.y, g[3] or g.z }
       local gl = math.sqrt(dot(g, g))
       if gl > 1e-6 then
-        local u = { -g[1] / gl, -g[2] / gl, -g[3] / gl }
-        local p = math.deg(math.asin(clamp(dot(F, u), -1, 1)))
-        local r = math.deg(math.asin(clamp(-dot(R, u), -1, 1)))
+        local u = { -g[1] / gl, -g[2] / gl, -g[3] / gl } -- govdede "dunya yukari"
+        -- gemi eksenlerinde: x ileri, y sag, z yukari
+        local ux, uy, uz = dot(F, u), dot(R, u), u[2]
+        local egim = math.deg(math.acos(clamp(uz, -1, 1))) -- 0 duz, 180 tam ters
+        local h = math.sqrt(ux * ux + uy * uy)
+        -- Yatma yonune gore burun/yatis; tam terste (yon belirsiz) yana dondur.
+        -- Kucuk acilarda eskisiyle ayni: p ~ burun yukari, r ~ sag taraf asagi.
+        local p, r
+        if h < 0.02 then p, r = 0, egim
+        else p, r = egim * ux / h, egim * -uy / h end
+        A.u, A.egim = { ux, uy, uz }, egim
         if A.t and t > A.t then
           local dt = t - A.t
-          A.pr = (A.pr or 0) * 0.5 + 0.5 * (p - A.pitch) / dt
-          A.rr = (A.rr or 0) * 0.5 + 0.5 * (r - A.roll) / dt
+          -- tam tersten gecerken yon aniden degisebilir: hizi sinirla
+          A.pr = (A.pr or 0) * 0.5 + 0.5 * clamp((p - A.pitch) / dt, -300, 300)
+          A.rr = (A.rr or 0) * 0.5 + 0.5 * clamp((r - A.roll) / dt, -300, 300)
         end
         A.pitch, A.roll, A.t = p, r, t
       end
@@ -588,8 +599,8 @@ pcall(modemAc)
 local yerel = yeniDurum()
 local uzak, uzakId, uzakZaman = nil, nil, 0
 local tut = { acik = false, durdu = false, hedef = nil, hover = cfg.hover or 0.3, olay = {},
-  ip = 0, ir = 0, devrik = false, denge = true,
-  dk = cfg.dk or 1, yk = cfg.yk or 1, -- canli ayar katsayilari
+  ip = 0, ir = 0, denge = true,
+  dk = cfg.dk or DENGE_KAT, yk = cfg.yk or 1, -- canli ayar katsayilari
   gecmis = {} } -- son 3 sn: { t, pitch, roll, yukseklik hatasi }
 
 local function adim(d, dt, kaynak)
@@ -599,7 +610,7 @@ local function adim(d, dt, kaynak)
     tut.olay[kaynak] = d.olay
     if d.son == "x" then tut.acik = false; tut.durdu = true; hepsiniKapat()
     elseif d.son == "h" then
-      tut.durdu, tut.devrik = false, false
+      tut.durdu = false
       tut.ip, tut.ir = 0, 0
       if K.y then tut.acik = true; tut.hedef = K.y end
     elseif d.son == "g" then tut.denge = not tut.denge; tut.ip, tut.ir = 0, 0
@@ -616,13 +627,11 @@ local function adim(d, dt, kaynak)
   local tx, ty = 0, 0
   local egimVar = gimbal and A.t and os.clock() - A.t < 1
   if egimVar and tut.denge then
-    if math.abs(A.pitch) > DEVRILDI or math.abs(A.roll) > DEVRILDI then
-      tut.devrik, tut.durdu, tut.acik = true, true, false
-      hepsiniKapat(); return 0
-    end
     local k = tut.dk
-    tut.ir = clamp(tut.ir + DENGE_I * k * A.roll * dt, -0.3, 0.3)
-    tut.ip = clamp(tut.ip + DENGE_I * k * A.pitch * dt, -0.3, 0.3)
+    if (A.egim or 0) < CEVIRME then
+      tut.ir = clamp(tut.ir + DENGE_I * k * A.roll * dt, -0.3, 0.3)
+      tut.ip = clamp(tut.ip + DENGE_I * k * A.pitch * dt, -0.3, 0.3)
+    end
     tx = k * (DENGE_P * A.roll + DENGE_D * (A.rr or 0)) + tut.ir
     ty = k * (DENGE_P * A.pitch + DENGE_D * (A.pr or 0)) + tut.ip
   end
@@ -651,7 +660,15 @@ local function adim(d, dt, kaynak)
 
   local guc = (d.guc or 9) / 9
   local function ek(p, n) return (b[p] and 1 or 0) - (b[n] and 1 or 0) end
-  uygula({ ek("w", "s") * guc, ek("d", "a") * guc, up, tx, ty, ek("e", "q") * guc })
+  -- Kaldirma kuvveti gemiye gore degil dunyaya gore "yukari": yatik/ters gemide de
+  -- yuksekligini korur. (Duz gemide eskisiyle ayni.)
+  local fx, fy, fz = 0, 0, up
+  if egimVar and A.u then
+    local kuvvet = up * CAP[3]
+    fx, fy, fz = kuvvet * A.u[1] / CAP[1], kuvvet * A.u[2] / CAP[2], kuvvet * A.u[3] / CAP[3]
+  end
+  uygula({ ek("w", "s") * guc + fx, ek("d", "a") * guc + fy, fz, tx, ty,
+    ek("e", "q") * guc * DONUS_GUC })
   return up
 end
 
@@ -659,13 +676,13 @@ local function satirlar(d, kaynak, up)
   local l = {}
   l[#l + 1] = "Guc: " .. d.guc .. "/9   Kontrol: " .. kaynak
   l[#l + 1] = ("Yukseklik: %s  (%s)"):format(K.y and ("%.1f"):format(K.y) or "?", K.kaynak)
-  if tut.devrik then l[#l + 1] = "DEVRILDI: thruster'lar kapali (H ile devam)"
-  elseif tut.durdu then l[#l + 1] = "ACIL DURDU: thruster'lar kapali (H ile devam)"
+  if tut.durdu then l[#l + 1] = "ACIL DURDU: thruster'lar kapali (H ile devam)"
   elseif tut.acik then
     l[#l + 1] = ("Hedef: %.1f   Kaldirma: %d%%"):format(tut.hedef, math.floor(up * 100 + 0.5))
   else l[#l + 1] = "Yukseklik tutma KAPALI (H ile ac)" end
   if gimbal then
-    l[#l + 1] = A.t and ("Burun %+.0f  Yatis %+.0f derece"):format(A.pitch, A.roll) or "Gimbal okunamiyor"
+    l[#l + 1] = A.t and ("Egim %d  Burun %+.0f  Yatis %+.0f"):format(math.floor(A.egim + 0.5), A.pitch, A.roll)
+      .. ((A.egim or 0) > 90 and "  TERS: donuyor" or "") or "Gimbal okunamiyor"
   else l[#l + 1] = "Denge kontrolu yok (gimbal sensoru?)" end
   -- son 3 sn'deki salinim: en buyuk egim ve yukseklik hatasi araligi
   local me, hmin, hmax = 0, 0, 0
