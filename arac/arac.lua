@@ -56,8 +56,10 @@ local MODLAR = {
 local HIZ_K = 0.25              -- ileri hiz hatasi (blok/sn) basina itis
 local DONUS_I = 0.01            -- donerken hedef hiza ulasamazsa itisi artirma hizi
 local DONUS_FREN = 1.6          -- istenenden hizli donerken fren carpani
-local DASH_SURE = 0.5           -- Space/Ctrl iki kez: bu kadar sn tam guc
-local DASH_UCUS = 2.0           -- yukari dash: bu kadar sn kontrol birakilir (sadece yukari itis)
+local DASH_SURE = 0.5           -- Ctrl iki kez: bu kadar sn kaldirma kesilir
+local DASH_UCUS = 2.0           -- Space iki kez: yukari iten memeler bu kadar sn tam guc
+local DASH_ESIK = 0.3           -- memenin itisinin en az bu kadari dunyaya gore yukari ise yakilir
+local ROLL_DONUS = 30           -- Q/E birakilinca duzelme hizi (derece/sn)
 local DASH_CIFT = 0.35          -- iki basis arasi en fazla bu kadar sn
 local ROLL_HIZI = 20            -- Q/E basiliyken hedef yatis (roll) degisimi (derece/sn)
 local ROLL_MAX = 45             -- hedef yatis en fazla bu kadar olabilir (derece)
@@ -178,7 +180,7 @@ local TUS = {
 
 local YARDIM = {
   "W/S ileri-geri  A/D sola-saga don  1/2/3 hiz modu",
-  "Q/E yatis (roll)  R yatisi sifirla  F serbest yatis",
+  "Q/E yatis (roll; birakinca duzelir)",
   "Space/Ctrl iki kez: yukari/asagi dash",
   "T yan hiz sensoru testi",
   "Space / Ctrl(Shift) yuksel-alcal",
@@ -205,7 +207,6 @@ local function klavye(d)
       elseif a == keys.p then d.olay = d.olay + 1; d.son = "p"
       elseif a == keys.r then d.olay = d.olay + 1; d.son = "r"
       elseif a == keys.t then d.olay = d.olay + 1; d.son = "t"
-      elseif a == keys.f then d.olay = d.olay + 1; d.son = "f"
       elseif TUS[a] then
         local t_ = TUS[a]
         -- Space / Ctrl iki kez hizlica: dash (basili tutmanin tekrarlari sayilmaz)
@@ -380,6 +381,14 @@ local function uygula(hedef01)
   local u = dagit(M, h)
   local yeni = {}
   for j, m in ipairs(M) do yeni[m.duvar .. "/" .. m.taraf] = math.floor(u[j] * 15 + 0.5) end
+  ISTENEN = yeni
+  if not gondericiVar then gonderTur() end
+end
+
+-- Dagitici olmadan dogrudan yaz: { ["on/alt"] = 15, ... } (yazilmayanlar 0)
+local function dogrudanYaz(t)
+  local yeni = {}
+  for _, m in ipairs(M) do local k = m.duvar .. "/" .. m.taraf; yeni[k] = t[k] or 0 end
   ISTENEN = yeni
   if not gondericiVar then gonderTur() end
 end
@@ -775,7 +784,6 @@ local tut = { acik = false, durdu = false, hedef = nil, hover = cfg.hover or 0.3
   pozAcik = cfg.poz ~= false, yonInt = 0,
   yanG = cfg.yanG or 1, -- yatikken yana kacan kaldirmanin karsilanma katsayisi (ogrenilir)
   rollHedef = 0, -- Q/E ile ayarlanan hedef yatis (derece, sag taraf asagi +)
-  serbest = cfg.serbest == true, -- serbest yatis: yatikken yana duzeltme yok
   donusHedef = 0, -- ivmesi sinirlanmis hedef donme hizi (derece/sn)
   gecmis = {} } -- son 3 sn: { t, pitch, roll, yukseklik hatasi }
 
@@ -791,7 +799,6 @@ local function adim(d, dt, kaynak)
       if K.y then tut.acik = true; tut.hedef = K.y end
     elseif d.son == "g" then tut.denge = not tut.denge; tut.ip, tut.ir = 0, 0
     elseif d.son == "r" then tut.rollSifirla = true
-    elseif d.son == "f" then tut.serbest = not tut.serbest; cfg.serbest = tut.serbest
     elseif d.son == "dash+" or d.son == "dash-" then
       tut.dash = { yon = d.son == "dash+" and 1 or -1, t0 = os.clock() }
     elseif d.son == "t" then
@@ -812,15 +819,21 @@ local function adim(d, dt, kaynak)
   if tut.dash and tut.dash.yon > 0 then
     local t = os.clock() - tut.dash.t0
     if t < DASH_UCUS then
-      local up = t < DASH_SURE and 1 or tut.hover
-      local fx, fy, fz = 0, 0, up
-      if gimbal and A.t and os.clock() - A.t < 1 and A.u then
-        local kuvvet = up * CAP[3]
-        fx, fy, fz = kuvvet * A.u[1] / CAP[1], kuvvet * A.u[2] / CAP[2], kuvvet * A.u[3] / CAP[3]
+      -- Her tick: gemi o an nasil durursa dursun, dunyaya gore yukari iten memeleri sec
+      -- ve tam guc ver; digerleri kapali. Denge/donus/konum duzeltmesi yok.
+      local u = (gimbal and A.t and os.clock() - A.t < 1 and A.u) or { 0, 0, 1 }
+      local yak, adlar = {}, {}
+      for _, m in ipairs(M) do
+        if m.etki[1] * u[1] + m.etki[2] * u[2] + m.etki[3] * u[3] > DASH_ESIK then
+          local k = m.duvar .. "/" .. m.taraf
+          yak[k] = 15; adlar[#adlar + 1] = k
+        end
       end
+      table.sort(adlar)
+      tut.dash.memeler = table.concat(adlar, " ")
       tut.kilit, tut.birak, tut.yonHedef, tut.donusHedef, tut.dI = nil, nil, nil, 0, 0
-      uygula({ fx, fy, fz, 0, 0, 0 })
-      return up
+      dogrudanYaz(yak)
+      return 1
     end
     -- kontrol geri: durabilecegi yukseklige hedef koy
     if K.y then tut.hedef = math.max(K.y + (K.vy or 0) * 0.5, (tut.taban or -1e9) + 1) end
@@ -833,9 +846,10 @@ local function adim(d, dt, kaynak)
   -- Q/E: hedef yatisi degistir (birakilinca o degerde kalir)
   local tus0 = d.tus or {}
   local qeRoll = (tus0.e and 1 or 0) - (tus0.q and 1 or 0)
-  if qeRoll ~= 0 then tut.rollSifirla = false end
-  if tut.rollSifirla then -- R: yavasca duz konuma don
-    local adimR = ROLL_HIZI * dt
+  -- Q/E birakilinca kendiliginden duzel (R de ayni)
+  tut.rollSifirla = qeRoll == 0
+  if tut.rollSifirla then
+    local adimR = ROLL_DONUS * dt
     tut.rollHedef = math.abs(tut.rollHedef) <= adimR and 0 or tut.rollHedef - adimR * (tut.rollHedef > 0 and 1 or -1)
     if tut.rollHedef == 0 then tut.rollSifirla = false end
   end
@@ -895,7 +909,7 @@ local function adim(d, dt, kaynak)
   local guc = MOD.guc
   local function ek(p, n) return (b[p] and 1 or 0) - (b[n] and 1 or 0) end
   -- serbest yatis: yatikken yana duzeltme yok, gemi yattigi tarafa kayar
-  local serbestAktif = tut.serbest and math.abs(tut.rollHedef) > 0.5
+  local serbestAktif = math.abs(tut.rollHedef) > 0.5 -- yatis her zaman serbest
   -- Kaldirma kuvveti gemiye gore degil dunyaya gore "yukari": yatik/ters gemide de
   -- yuksekligini korur. (Duz gemide eskisiyle ayni.)
   local fx, fy, fz = 0, 0, up
@@ -1127,8 +1141,8 @@ local function satirlar(d, kaynak, up)
   local l = {}
   local MOD = MODLAR[d.mod or 2] or MODLAR[2]
   l[#l + 1] = "Mod: " .. MOD.ad .. "   Kontrol: " .. kaynak
-    .. (tut.serbest and "   SERBEST YATIS" or "")
     .. (tut.dash and (tut.dash.yon > 0 and "   DASH YUKARI" or "   DASH ASAGI") or "")
+  if tut.dash and tut.dash.memeler then l[#l + 1] = "Dash memeleri: " .. tut.dash.memeler end
   l[#l + 1] = ("Yukseklik: %s  (%s)"):format(K.y and ("%.1f"):format(K.y) or "?", K.kaynak)
   if tut.durdu then l[#l + 1] = "ACIL DURDU: thruster'lar kapali (H ile devam)"
   elseif tut.acik then
