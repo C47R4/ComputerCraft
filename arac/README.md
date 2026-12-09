@@ -90,7 +90,8 @@ CC:Tweaked'in **Redstone Relay** bloğu verdiği sinyali tutar; bridge'in sinyal
 | R | Yatışı yavaşça sıfıra (düz) getir |
 | T | Yan hız sensörü testi: gemi 1.5 sn sağa, 1.5 sn sola itilir; sensörün yönü ölçülüp kaydedilir |
 | Space / Ctrl | Basılıyken hedef yüksekliği yükselt / alçalt (moda göre 1/2/4 blok/sn). Shift de alçaltır |
-| Space ×2 / Ctrl ×2 | Dash: hızlıca iki kez basınca 0.5 sn tam güç yukarı fırlar / kaldırmayı kesip aşağı düşer; sonra durduğu yükseklikte kalır. Başlangıç yüksekliğinin altına inmez |
+| Space ×2 | Yukarı dash: kontrol 2 sn (`DASH_UCUS`) bırakılır; ilk 0.5 sn (`DASH_SURE`) tam güç yukarı, sonra sadece havada tutan itiş (denge/dönüş/konum düzeltmesi yok). Sonra durduğu yükseklikte kalır |
+| Ctrl ×2 | Aşağı dash: 0.5 sn kaldırmayı kesip düşer, sonra durduğu yükseklikte kalır. Başlangıç yüksekliğinin altına inmez |
 | 1 / 2 / 3 | Hız modu: YAVAŞ (4 blok/sn, 20°/sn dönüş), NORMAL (12 blok/sn, 45°/sn), HIZLI (40 blok/sn, 75°/sn). Dönme hızı yavaşça artar ve azalır; gemi frenleyemeyeceği kadar hızlı dönmez. Ayarlar `MODLAR` tablosunda |
 | F | Serbest yatış aç/kapa: açıkken gemi yatıksa yana düzeltme yapılmaz, gemi yattığı tarafa kayar (yükseklik korunur). R ile düzelince yana düzeltme geri gelir |
 | X | Acil dur: bütün thruster'lar kapanır, yükseklik tutma kapanır |
@@ -98,7 +99,7 @@ CC:Tweaked'in **Redstone Relay** bloğu verdiği sinyali tutar; bridge'in sinyal
 | - / = | Denge kontrolünü yumuşat / sertleştir (×0.7 / ×1.4) |
 | [ / ] | Yükseklik tutmayı yumuşat / sertleştir |
 | H | Yükseklik tutmayı aç: **şu anki** yükseklikte durur |
-| P | Konum tutmayı aç/kapa (ayar `/arac.cfg`'ye kaydedilir) |
+| P | Konum tutmayı ve yan kayma düzeltmesini aç/kapa (ayar `/arac.cfg`'ye kaydedilir) |
 | Backspace / Ctrl+T | Çıkış (tüm linkler 0'a çekilir) |
 
 - **Sallanma ayarı:** ekranda son 3 sn'deki en büyük eğim ve yükseklik oynaması yazar.

@@ -49,12 +49,15 @@ local DONUS_FF = DONUS_GUC / 45 -- istenen donme hizi (derece/sn) basina on itis
 -- en hizli degisimi (derece/sn^2; dusuk = gemi frenleyebilecegi hizdan fazla donemez),
 -- yukselme: Space/Ctrl ile hedef yukseklik degisimi (blok/sn)
 local MODLAR = {
-  { ad = "YAVAS",  ileri = 4,  guc = 0.35, donus = 20, donusIvme = 30, yukselme = 1 },
-  { ad = "NORMAL", ileri = 12, guc = 0.7,  donus = 45, donusIvme = 50, yukselme = 2 },
-  { ad = "HIZLI",  ileri = 40, guc = 1.0,  donus = 75, donusIvme = 70, yukselme = 4 },
+  { ad = "YAVAS",  ileri = 4,  guc = 0.35, donus = 25, donusIvme = 35, yukselme = 1 },
+  { ad = "NORMAL", ileri = 12, guc = 0.7,  donus = 55, donusIvme = 60, yukselme = 2 },
+  { ad = "HIZLI",  ileri = 40, guc = 1.0,  donus = 90, donusIvme = 90, yukselme = 4 },
 }
 local HIZ_K = 0.25              -- ileri hiz hatasi (blok/sn) basina itis
+local DONUS_I = 0.01            -- donerken hedef hiza ulasamazsa itisi artirma hizi
+local DONUS_FREN = 1.6          -- istenenden hizli donerken fren carpani
 local DASH_SURE = 0.5           -- Space/Ctrl iki kez: bu kadar sn tam guc
+local DASH_UCUS = 2.0           -- yukari dash: bu kadar sn kontrol birakilir (sadece yukari itis)
 local DASH_CIFT = 0.35          -- iki basis arasi en fazla bu kadar sn
 local ROLL_HIZI = 20            -- Q/E basiliyken hedef yatis (roll) degisimi (derece/sn)
 local ROLL_MAX = 45             -- hedef yatis en fazla bu kadar olabilir (derece)
@@ -740,10 +743,14 @@ local function hizDongusu()
     local si, sy = HS.ileri, HS.yan
     if cfg.hizTakas then si, sy = sy, si end
     if si then
-      local ok, v = pcall(si[1].getVelocity); H.ileri = ok and type(v) == "number" and v * si[2] * (cfg.hizIleri or 1) or nil
+      local ok, v = pcall(si[1].getVelocity)
+      v = ok and type(v) == "number" and v * si[2] * (cfg.hizIleri or 1) or nil
+      H.ileri = v and (H.ileri and H.ileri * 0.5 + v * 0.5 or v) or nil -- olcum titresimini yumusat
     end
     if sy then
-      local ok, v = pcall(sy[1].getVelocity); H.yan = ok and type(v) == "number" and v * sy[2] * (cfg.hizYan or 1) or nil
+      local ok, v = pcall(sy[1].getVelocity)
+      v = ok and type(v) == "number" and v * sy[2] * (cfg.hizYan or 1) or nil
+      H.yan = v and (H.yan and H.yan * 0.5 + v * 0.5 or v) or nil
     end
     if not (H.ileri and H.yan) then H.ileri, H.yan = nil, nil end
     if Y.t and Y.t ~= ot then
@@ -799,6 +806,26 @@ local function adim(d, dt, kaynak)
     cfg.dk, cfg.yk = tut.dk, tut.yk
   end
   if tut.durdu then return 0 end
+
+  -- Yukari dash: kontrol birakilir; once tam guc, sonra sadece havada tutan itis
+  -- (dunyaya gore yukari). DASH_UCUS sn sonra kontrol geri gelir.
+  if tut.dash and tut.dash.yon > 0 then
+    local t = os.clock() - tut.dash.t0
+    if t < DASH_UCUS then
+      local up = t < DASH_SURE and 1 or tut.hover
+      local fx, fy, fz = 0, 0, up
+      if gimbal and A.t and os.clock() - A.t < 1 and A.u then
+        local kuvvet = up * CAP[3]
+        fx, fy, fz = kuvvet * A.u[1] / CAP[1], kuvvet * A.u[2] / CAP[2], kuvvet * A.u[3] / CAP[3]
+      end
+      tut.kilit, tut.birak, tut.yonHedef, tut.donusHedef, tut.dI = nil, nil, nil, 0, 0
+      uygula({ fx, fy, fz, 0, 0, 0 })
+      return up
+    end
+    -- kontrol geri: durabilecegi yukseklige hedef koy
+    if K.y then tut.hedef = math.max(K.y + (K.vy or 0) * 0.5, (tut.taban or -1e9) + 1) end
+    tut.dash = nil
+  end
 
   -- denge
   local tx, ty = 0, 0
@@ -895,7 +922,11 @@ local function adim(d, dt, kaynak)
     local hedefHiz = tut.donusHedef
     -- istenenden hizli donuyorsa (fren) daha sert: topac gibi donmeye devam etmesin
     local hataD = hedefHiz - A.donus
-    tz = DONUS_FF * hedefHiz + DONUS_K * hataD * (hataD * A.donus < 0 and 2.5 or 1)
+    -- donerken hedef hiza ulasamiyorsa itisi yavasca artir; birakinca sifirla
+    if qe ~= 0 and math.abs(hedefHiz) > 5 then
+      tut.dI = clamp((tut.dI or 0) + DONUS_I * hataD * dt, -0.6, 0.6)
+    else tut.dI = 0 end
+    tz = DONUS_FF * hedefHiz + tut.dI + DONUS_K * hataD * (hataD * A.donus < 0 and DONUS_FREN or 1)
     -- Q/E birakilip donme durunca o yonu kaydet ve tut
     tut.yonInt = tut.yonInt + A.donus * dt
     if qe ~= 0 or not tut.pozAcik or math.abs(tut.donusHedef) > 1 then tut.yonHedef = nil
@@ -1018,7 +1049,7 @@ local function adim(d, dt, kaynak)
         tut.testSonuc = "Test: hic tepki yok, gemi yana gitmedi mi? " .. sayi
       end
     end
-  elseif H.yan and duz and havada and not tut.yanKapali and not serbestAktif then
+  elseif H.yan and duz and havada and not tut.yanKapali and not serbestAktif and tut.pozAcik then
     if not tut.kilit then py = clamp(-POZ_D * H.yan, -POZ_MAX, POZ_MAX) end
     -- Yatikken kaldirmanin yana kacan kismi egimle buyur: sabit ek itis yerine karsilama
     -- katsayisini (yanG) ogren; boylece bir acida ogrenilen her acida ise yarar.
@@ -1084,7 +1115,11 @@ local function adim(d, dt, kaynak)
     local hedefV = ek("w", "s") * MOD.ileri * (ek("w", "s") < 0 and 0.6 or 1)
     ileri = clamp(HIZ_K * (hedefV - H.ileri), -1, 1)
   end
-  uygula({ ileri + fx + px, yanToplam, fz, tx, ty, clamp(tz, -1, 1) })
+  -- konum/yan duzeltme komutlari ani sicramasin (sallanmayi azaltir): tick basina en fazla 0.08
+  tut.pxS = (tut.pxS or 0) + clamp(px - (tut.pxS or 0), -0.08, 0.08)
+  local pyD = yanToplam - fy
+  tut.pyS = (tut.pyS or 0) + clamp(pyD - (tut.pyS or 0), -0.08, 0.08)
+  uygula({ ileri + fx + tut.pxS, fy + tut.pyS, fz, tx, ty, clamp(tz, -1, 1) })
   return up
 end
 
