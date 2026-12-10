@@ -1518,12 +1518,18 @@ local function connText()
   return "ARIYOR", colors.orange
 end
 
-local function drawHeader(title, right, rightCol)
+-- mid (istege bagli): sag yazinin hemen soluna konan kisa yazi (orn. saat)
+local function drawHeader(title, right, rightCol, mid)
   fillLine(1, colors.gray)
   local x = 1
   if App.screen ~= "home" then x = btn(1, 1, "<", colors.lightGray, colors.black, back) + 1 end
   if not right and App.screen ~= "storage" then right, rightCol = connText() end
-  text(x, 1, fit(title, W - x - (right and #right + 1 or 0)), colors.yellow, colors.gray)
+  local rx = W - (right and #right + 1 or 0)   -- baslik bu sutundan once bitmeli
+  if mid then
+    rx = rx - #mid - 1
+    text(rx + 1, 1, mid, colors.white, colors.gray)
+  end
+  text(x, 1, fit(title, rx - x), colors.yellow, colors.gray)
   if right then text(W - #right + 1, 1, right, rightCol, colors.gray) end
 end
 
@@ -1731,6 +1737,15 @@ local function drawHome()
   end
   big("4 DRONE", dsub, colors.orange, D.open, dcol)
   big("Q CIKIS", "", colors.lightGray, function() App.running = false end)
+  -- oyun ici saat (ana dongu 0.5 sn'de bir yeniden cizdigi icin canli akar)
+  if y < H then
+    local t = os.time("ingame")
+    local night = t >= 19 or t < 5   -- yaklasik canavar dogma saatleri
+    local clock = "SAAT " .. textutils.formatTime(t, true) .. " GUN " .. os.day("ingame")
+    text(2, y, fit(clock, W - 9), colors.white)
+    local tag = night and "GECE" or "GUNDUZ"
+    text(W - #tag, y, tag, night and colors.orange or colors.yellow)
+  end
   text(1, H, fit("Madencilere komut gitmez.", W), colors.gray)
 end
 
@@ -1770,7 +1785,7 @@ local function draw()
   end
   if App.screen == "map" then
     local st, sc = syncText()
-    drawHeader("HARITA  K^", st, sc)
+    drawHeader("HARITA  K^", st, sc, textutils.formatTime(os.time("ingame"), true))
     drawMapScreen()
     return
   end
