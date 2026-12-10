@@ -18,7 +18,9 @@
 --
 -- Dokunmatik (gelismis pocket) ya da klavyeyle kullanilir:
 --   Backspace geri | Tab sekme | yukari/asagi sec | Enter ac
---   haritada: oklar kaydir, +/- kat, z olcek, b beni ortala, h hedef sec, y yol tarifi
+--   haritada: oklar kaydir, +/- kat, z olcek, b beni ortala, h hedef sec, y yol tarifi, k yeni konum
+--   KONUMLAR: isim + renk + koordinatla kayitli noktalar (/waypoints.db). HEDEF sayfasindan ya da
+--   haritada dokunulan hucrenin "+KONUM" dugmesinden eklenir; hedef secilip yol tarifi alinir.
 -- Kontrolcude hivemind'in bu ozelligi bilen surumu (lib/viewsrv.lua, surum 2) calismali.
 
 local VIEW_PROTO = "hivemind_view"
@@ -424,7 +426,7 @@ end
 
 ---------------------------------------------------------------- uygulama durumu
 local App = {
-  screen = "home",     -- home | hive | map | target | nav | storage | drone | dronemore | dronefind
+  screen = "home",     -- home | hive | map | target | nav | wpedit | storage | drone | dronemore | dronefind
   tab = "ekip",        -- ekip | liste | uyari (madenci takip)
   stack = {},          -- madenci takip ayrinti sayfalari: {kind="team",name} {kind="turtle",id} {kind="alert",key}
   scroll = {},
@@ -438,7 +440,7 @@ local App = {
 -- Harita
 local M = {
   center = "me",       -- me | target
-  target = nil,        -- { kind = "turtle", id } | { kind = "pos", pos, label }
+  target = nil,        -- { kind = "turtle", id } | { kind = "pos", pos, label } | { kind = "wp", id } | { kind = "drone" }
   panX = 0, panZ = 0, dy = 0, s = 1,
   me = nil,            -- GPS konumu
   meAt = 0,            -- son GPS konumunun zamani
@@ -462,6 +464,9 @@ local function back()
     App.screen = App.targetRet or "map"
   elseif App.screen == "dronemore" then
     App.screen = "drone"
+  elseif App.screen == "wpedit" then
+    App.screen = App.wpEdit and App.wpEdit.ret or "map"
+    App.wpEdit = nil
   elseif App.screen == "map" then
     App.screen = App.mapRet or "home"
     App.mapRet = "home"
@@ -476,6 +481,89 @@ local function pageKey()
   return App.screen .. ":" .. App.tab
 end
 
+---------------------------------------------------------------- kayitli konumlar (waypoint)
+-- /waypoints.db: { {id=, name=, color=colors.X, x=, y=, z=}, ... } (textutils.serialize).
+-- Kok dizinde ve sade bicimde durur: ileride arac/drone otopilotu da bu listeden hedef secebilsin.
+local WP_FILE = "/waypoints.db"
+local WP_NAME_MAX = 16
+local WP_COLORS = {
+  colors.red, colors.orange, colors.yellow, colors.lime, colors.green, colors.cyan,
+  colors.lightBlue, colors.blue, colors.purple, colors.magenta, colors.pink, colors.white,
+}
+local WP = { list = {}, nextId = 1 }
+
+function WP.load()
+  if not fs.exists(WP_FILE) then return end
+  local f = fs.open(WP_FILE, "r")
+  if not f then return end
+  local d = textutils.unserialize(f.readAll() or "")
+  f.close()
+  if type(d) ~= "table" then return end
+  WP.list, WP.nextId = {}, 1
+  for _, w in ipairs(d) do
+    if type(w) == "table" and tonumber(w.x) and tonumber(w.y) and tonumber(w.z) then
+      w.id = tonumber(w.id) or 0
+      WP.list[#WP.list + 1] = w
+    end
+  end
+  for _, w in ipairs(WP.list) do WP.nextId = math.max(WP.nextId, w.id + 1) end
+  for _, w in ipairs(WP.list) do
+    if w.id < 1 then w.id = WP.nextId; WP.nextId = WP.nextId + 1 end
+    w.name = tostring(w.name or ("Konum " .. w.id))
+    w.color = tonumber(w.color) or colors.white
+  end
+end
+
+function WP.save()
+  local ok = pcall(function()
+    local f = fs.open(WP_FILE, "w")
+    if not f then error("acilamadi") end
+    f.write(textutils.serialize(WP.list))
+    f.close()
+  end)
+  return ok
+end
+
+function WP.get(id)
+  for _, w in ipairs(WP.list) do if w.id == id then return w end end
+end
+
+function WP.pos(w) return w and { x = w.x, y = w.y, z = w.z } end
+
+-- Ekle (id yoksa) ya da guncelle; donus: kaydedilen konum, kaydetme basarili mi
+function WP.put(w)
+  local old = w.id and WP.get(w.id)
+  if old then
+    old.name, old.color, old.x, old.y, old.z = w.name, w.color, w.x, w.y, w.z
+    return old, WP.save()
+  end
+  w.id = WP.nextId
+  WP.nextId = WP.nextId + 1
+  WP.list[#WP.list + 1] = w
+  return w, WP.save()
+end
+
+function WP.remove(id)
+  for i, w in ipairs(WP.list) do
+    if w.id == id then table.remove(WP.list, i); return WP.save() end
+  end
+  return true
+end
+
+-- Yeni / duzenle formu. w: duzenlenecek konum (yoksa yeni), pos: yeni konum icin baslangic koordinati
+local function openWpEdit(w, pos)
+  local e = { ret = App.screen, focus = 1 }
+  if w then
+    e.id, e.name, e.color = w.id, w.name, w.color
+    pos = w
+  else
+    e.name, e.color = "", WP_COLORS[#WP.list % #WP_COLORS + 1]
+  end
+  e.v = { pos and tostring(pos.x) or "", pos and tostring(pos.y) or "", pos and tostring(pos.z) or "" }
+  App.wpEdit = e
+  App.screen, App.cursor = "wpedit", nil
+end
+
 ---------------------------------------------------------------- hedef / konum
 local function targetPos()
   local t = M.target
@@ -486,6 +574,7 @@ local function targetPos()
     return m and m.pos
   end
   if t.kind == "drone" then return App.dronePos and App.dronePos() end
+  if t.kind == "wp" then return WP.pos(WP.get(t.id)) end
   return t.pos
 end
 
@@ -494,6 +583,7 @@ local function targetLabel()
   if not t then return "-" end
   if t.kind == "turtle" then return "#" .. t.id end
   if t.kind == "drone" then return "DRONE" end
+  if t.kind == "wp" then local w = WP.get(t.id); return w and w.name or "silinmis konum" end
   return t.label or key(t.pos)
 end
 
@@ -991,6 +1081,15 @@ local function drawMapScreen()
       end
     end
   end
+  -- kayitli konumlar: isminin bas harfi, kendi renginde (ayni katta zemin, yakin katta yazi rengi)
+  for _, wp in ipairs(WP.list) do
+    local dy = wp.y - v.y
+    if dy == 0 then
+      put(wp, (wp.name:sub(1, 1):upper() .. "?"):sub(1, 1), DARK[wp.color] and colors.white or colors.black, 6, wp.color)
+    elseif math.abs(dy) <= 3 then
+      put(wp, (wp.name:sub(1, 1):lower() .. "?"):sub(1, 1), wp.color, 4)
+    end
+  end
   -- drone (havada oldugu icin her katta gosterilir; baglanti yoksa son bilinen yeri gri)
   local dp = App.dronePos and App.dronePos()
   if dp then put(dp, "D", colors.black, 15, App.droneLive() and colors.orange or colors.lightGray) end
@@ -1025,8 +1124,15 @@ local function drawMapScreen()
   fillLine(iy, colors.black)
   local info, col = nil, colors.lightGray
   local cl = M.cell
+  local infoW = W
   if cl and now() - cl.at < 6 then
     info, col = ("%d,%d,%d %s"):format(cl.x, cl.y, cl.z, cl.name and short(cl.name) or "bilinmiyor"), colors.white
+    -- dokunulan hucreyi konum olarak kaydet
+    infoW = W - 6
+    btn(W - 5, iy, "+KONUM", colors.lime, colors.black, function()
+      M.cell = nil
+      openWpEdit(nil, { x = cl.x, y = cl.y, z = cl.z })
+    end)
   elseif M.target then
     local rt = route(M.me, tp)
     local lab = targetLabel()
@@ -1041,7 +1147,7 @@ local function drawMapScreen()
   else
     info, col = "GPS yok - merkez " .. v.cx .. "," .. v.y .. "," .. v.cz, colors.orange
   end
-  text(1, iy, fit(info, W), col)
+  text(1, iy, fit(info, infoW), col)
 
   -- dugmeler
   local by = H
@@ -1096,6 +1202,19 @@ local function mapTap(sx, sy)
     if M.target and M.target.kind == "drone" then App.openDrone() else M.target, M.cell = { kind = "drone" }, nil end
     return
   end
+  -- kayitli konum (ayni kata en yakini); secili olana tekrar dokunmak duzenlemeyi acar
+  local wbest, wdy
+  for _, wp in ipairs(WP.list) do
+    if wp.x >= bx and wp.x < bx + v.s and wp.z >= bz and wp.z < bz + v.s and math.abs(wp.y - v.y) <= 3 then
+      local d = math.abs(wp.y - v.y)
+      if not wdy or d < wdy then wbest, wdy = wp, d end
+    end
+  end
+  if wbest then
+    if M.target and M.target.kind == "wp" and M.target.id == wbest.id then openWpEdit(wbest)
+    else M.target, M.cell = { kind = "wp", id = wbest.id }, nil end
+    return
+  end
   if s then
     for _, o in ipairs(s.outposts) do
       local p = o.pos
@@ -1125,6 +1244,21 @@ local function pageTarget()
       if not M.me then M.center = "target" end
       back()
     end
+  end
+  header("KONUMLARIM")
+  button("+ YENI KONUM EKLE", colors.lime, function() openWpEdit() end)
+  local cur = M.target and M.target.kind == "wp" and WP.get(M.target.id)
+  if cur then button("DUZENLE: " .. cur.name, colors.lightGray, function() openWpEdit(cur) end) end
+  local wl = {}
+  for _, wp in ipairs(WP.list) do wl[#wl + 1] = { w = wp, r = route(M.me, wp) } end
+  table.sort(wl, function(a, b)
+    if a.r and b.r then return a.r.dist + math.abs(a.r.dy) < b.r.dist + math.abs(b.r.dy) end
+    return a.w.name:lower() < b.w.name:lower()
+  end)
+  for _, e in ipairs(wl) do
+    local wp = e.w
+    R({ T(" ", nil, wp.color), T(" " .. padr(wp.name, 9) .. " ", colors.white),
+      T(fit(e.r and routeShort(e.r) or key(wp), W - 12), colors.lightGray) }, choose({ kind = "wp", id = wp.id }))
   end
   local dp = App.dronePos and App.dronePos()
   if dp then
@@ -1190,6 +1324,7 @@ local function drawNav()
     sub = m.online and (AGENT_TR[m.state] or tostring(m.state)) or ("KAYIP " .. dur(m.seenAgo or 0))
     text(1, 3, " " .. fit(sub, W - 1), m.online and colors.lightGray or colors.red)
   end
+  if M.target.kind == "wp" and tp then text(1, 3, " " .. fit(key(tp), W - 1), colors.lightGray) end
   text(1, 2, " Hedef: " .. fit(lab, W - 8), colors.yellow)
   local rt = route(M.me, tp)
   local cx, cy = math.floor(W / 2) + 1, 9
@@ -1249,7 +1384,156 @@ local function drawNav()
   local x = btn(1, H, " HARITA ", colors.lightGray, colors.black, function()
     if App.navRet == "map" then back() else openMap() end
   end) + 1
-  btn(x, H, " HEDEF ", colors.lightGray, colors.black, openTarget)
+  x = btn(x, H, " HEDEF ", colors.lightGray, colors.black, openTarget) + 1
+  local cur = M.target.kind == "wp" and WP.get(M.target.id)
+  if cur then btn(x, H, " DUZENLE ", colors.lightGray, colors.black, function() openWpEdit(cur) end) end
+end
+
+---------------------------------------------------------------- konum formu (yeni / duzenle)
+-- Alanlar: 1 isim, 2 X, 3 Y, 4 Z. Klavye: yaz, Backspace sil, Enter/Tab/asagi sonraki alan,
+-- yukari onceki; son alanda Enter kaydeder. Koordinatta "-" isareti cevirir.
+local WP_AXIS = { "x", "y", "z" }
+
+local function wpField(i)
+  local e = App.wpEdit
+  if i == 1 then return e.name end
+  return e.v[i - 1]
+end
+
+local function wpSetField(i, val)
+  local e = App.wpEdit
+  if i == 1 then e.name = val else e.v[i - 1] = val end
+end
+
+local function wpType(c)
+  local e = App.wpEdit
+  local i = e.focus
+  local v = wpField(i)
+  if i == 1 then
+    if #v < WP_NAME_MAX and c:match("^[%w%p ]$") then wpSetField(i, v .. c) end
+  elseif c == "-" then
+    wpSetField(i, v:sub(1, 1) == "-" and v:sub(2) or ("-" .. v))
+  elseif c:match("^%d$") and #v < 9 then
+    wpSetField(i, v .. c)
+  end
+  e.err = nil
+end
+
+local function wpMine()
+  local e = App.wpEdit
+  if not M.me or now() - M.meAt > 10 then e.err = "GPS yok, konumun bilinmiyor"; return end
+  e.v = { tostring(M.me.x), tostring(M.me.y), tostring(M.me.z) }
+  e.focus, e.err = 3, nil   -- cogunlukla yukseklik degistirilir (orn. 2 blok ust)
+end
+
+local function wpNudge(axis, d)
+  local e = App.wpEdit
+  local n = tonumber(e.v[axis]) or (M.me and M.me[WP_AXIS[axis]]) or 0
+  e.v[axis], e.focus, e.err = tostring(math.floor(n) + d), axis + 1, nil
+end
+
+local function wpSave()
+  local e = App.wpEdit
+  local name = e.name:gsub("^%s+", ""):gsub("%s+$", "")
+  if name == "" then e.err, e.focus = "Bir isim yaz", 1; return end
+  local c = {}
+  for i, a in ipairs(WP_AXIS) do
+    if not e.v[i]:match("^%-?%d+$") then
+      e.err = a:upper() .. (e.v[i] == "" and " bos (POZISYONUM'a bas ya da yaz)" or " bir tam sayi olmali")
+      e.focus = i + 1
+      return
+    end
+    c[a] = tonumber(e.v[i])
+  end
+  local w, ok = WP.put({ id = e.id, name = name, color = e.color, x = c.x, y = c.y, z = c.z })
+  if not ok then e.err = "Kaydedilemedi (disk dolu?)"; return end
+  local isNew = not e.id
+  back()
+  if isNew then
+    -- yeni konum hemen hedef olur (yol tarifi icin); hedef sayfasindan gelindiyse onu da kapat
+    M.target = { kind = "wp", id = w.id }
+    if App.screen == "target" then back() end
+  end
+end
+
+local function wpDelete()
+  local e = App.wpEdit
+  if not e.id then return end
+  if not e.delAt or now() - e.delAt > 2 then e.delAt, e.err = now(), "Silmek icin SIL'e tekrar bas"; return end
+  if not WP.remove(e.id) then e.err = "Silinemedi (disk?)"; return end
+  if M.target and M.target.kind == "wp" and M.target.id == e.id then
+    M.target = nil
+    if M.center == "target" then M.center = "me" end
+  end
+  local ret = e.ret
+  back()
+  if ret == "nav" then back() end   -- silinen hedefin yol tarifinde kalma
+end
+
+local function wpKey(k)
+  local e = App.wpEdit
+  if k == keys.backspace then
+    local v = wpField(e.focus)
+    wpSetField(e.focus, v:sub(1, -2))
+    e.err = nil
+  elseif k == keys.enter or k == keys.numPadEnter then
+    if e.focus == 4 then wpSave() else e.focus = e.focus + 1 end
+  elseif k == keys.tab or k == keys.down then
+    e.focus = e.focus % 4 + 1
+  elseif k == keys.up then
+    e.focus = (e.focus + 2) % 4 + 1
+  end
+end
+
+local function drawWpEdit()
+  local e = App.wpEdit
+  local cur
+  local function field(i, x, y, w)
+    local focused = e.focus == i
+    local v = wpField(i)
+    local shown = #v >= w and v:sub(#v - w + 2) or v
+    text(x, y, padr(shown, w), colors.black, focused and colors.white or colors.lightGray)
+    buttons[#buttons + 1] = { x1 = x, x2 = x + w - 1, y = y, fn = function() e.focus = i end }
+    if focused then cur = { x = x + #shown, y = y } end
+  end
+  text(2, 3, "ISIM", colors.lightGray)
+  field(1, 2, 4, W - 2)
+
+  text(2, 6, "RENK", colors.lightGray)
+  for i, c in ipairs(WP_COLORS) do
+    local x, y = 2 + (i - 1) % 6 * 4, 7 + math.floor((i - 1) / 6)
+    local sel = c == e.color
+    text(x, y, sel and "[  ]" or "    ", DARK[c] and colors.white or colors.black, c)
+    buttons[#buttons + 1] = { x1 = x, x2 = x + 3, y = y, fn = function() e.color = c end }
+  end
+
+  text(2, 10, "KORDINAT", colors.lightGray)
+  for i, a in ipairs(WP_AXIS) do
+    local y = 10 + i
+    text(2, y, a:upper(), colors.white)
+    field(i + 1, 4, y, 12)
+    btn(17, y, " - ", colors.gray, colors.white, function() wpNudge(i, -1) end)
+    btn(21, y, " + ", colors.gray, colors.white, function() wpNudge(i, 1) end)
+  end
+
+  btn(2, 15, padr(" POZISYONUM", W - 2), colors.cyan, colors.black, wpMine)
+  local gpsOk = M.me and now() - M.meAt <= 10
+  text(2, 16, fit(gpsOk and ("sen: " .. key(M.me)) or "GPS yok", W - 2), gpsOk and colors.gray or colors.orange)
+  if e.err then text(2, 17, fit(e.err, W - 2), colors.red) end
+
+  fillLine(H, colors.gray)
+  local x = btn(1, H, " KAYDET ", colors.lime, colors.black, wpSave) + 1
+  x = btn(x, H, " IPTAL ", colors.lightGray, colors.black, back) + 1
+  if e.id then
+    local armed = e.delAt and now() - e.delAt <= 2
+    btn(W - 4, H, " SIL ", armed and colors.red or colors.lightGray, armed and colors.white or colors.black, wpDelete)
+  end
+
+  if cur and cur.x <= W then
+    term.setCursorPos(cur.x, cur.y)
+    term.setTextColor(colors.black)
+    term.setCursorBlink(true)
+  end
 end
 
 ---------------------------------------------------------------- depo
@@ -1800,6 +2084,11 @@ local function draw()
     drawNav()
     return
   end
+  if App.screen == "wpedit" then
+    drawHeader(App.wpEdit.id and "KONUM DUZENLE" or "YENI KONUM")
+    drawWpEdit()
+    return
+  end
   -- madenci takip
   local p = top()
   local title = "MADENCILER"
@@ -1835,7 +2124,7 @@ local function draw()
 end
 
 ---------------------------------------------------------------- ag olaylari / periyodik isler
-local function onMapScreen() return App.screen == "map" or App.screen == "nav" end
+local function onMapScreen() return App.screen == "map" or App.screen == "nav" or App.screen == "wpedit" end
 
 local function pumpSync(t)
   if not connected() then return end
@@ -1933,6 +2222,7 @@ end
 
 ---------------------------------------------------------------- girdi
 local function onKey(k)
+  if App.screen == "wpedit" then wpKey(k); return end
   if k == keys.backspace then back(); return end
   if App.screen == "hive" and k == keys.tab then
     local order = { "ekip", "liste", "uyari" }
@@ -1962,6 +2252,7 @@ end
 
 local function onChar(c)
   if droneScreen(App.screen) then return end
+  if App.screen == "wpedit" then wpType(c); return end
   if App.screen == "home" then
     if c == "1" then openMap()
     elseif c == "2" then App.screen, App.stack = "hive", {}
@@ -1987,6 +2278,7 @@ local function onChar(c)
     elseif c == "z" then M.s = (M.s == 1 and 2) or (M.s == 2 and 4) or 1
     elseif c == "b" then M.center, M.panX, M.panZ, M.dy = "me", 0, 0, 0
     elseif c == "h" then openTarget()
+    elseif c == "k" then openWpEdit()
     elseif c == "y" then openNav() end
   end
 end
@@ -2057,6 +2349,9 @@ local function handle(ev)
     Net.modem = openModems()
   elseif e == "char" then
     onChar(ev[2])
+  elseif e == "paste" then
+    if App.screen ~= "wpedit" then return false end
+    for c in tostring(ev[2]):gmatch(".") do wpType(c) end
   elseif e == "term_resize" then
     W, H = term.getSize()
   end
@@ -2115,6 +2410,7 @@ end
 Net.modem = openModems()
 PM.load()
 D.load()
+WP.load()
 
 parallel.waitForAny(mainLoop, gpsLoop)
 
