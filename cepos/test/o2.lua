@@ -1,3 +1,4 @@
+-- kontrolcu baglantisi, kritik uyari bildirimi, madenci ekipleri
 peripheral={getNames=function() return {"back"} end, getType=function() return "modem" end}
 SENT={}
 rednet={open=function() end, isOpen=function() return false end, send=function(id,m,p) SENT[#SENT+1]={id,m,p} end, broadcast=function(m,p) SENT[#SENT+1]={"*",m,p} end}

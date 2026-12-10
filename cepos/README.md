@@ -137,4 +137,4 @@ lua5.4 hivemind/tools/sim.lua hivemind /tmp/hmsim 1500
 ```
 
 `cepos/test/` altında hızlı senaryo testleri (node + fengari), sözdizimi denetimi ve `lua5.4` yoksa
-simi Python'daki lupa ile çalıştıran betik var (ayrıntılar: repo kökündeki `CLAUDE.md`). Yükleyici bu klasörü indirmez.
+simi Python'daki lupa ile çalıştıran betik var (ayrıntılar: `cepos/test/README.md`). Yükleyici bu klasörü indirmez.
