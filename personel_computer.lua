@@ -1731,6 +1731,15 @@ local function drawHome()
   end
   big("4 DRONE", dsub, colors.orange, D.open, dcol)
   big("Q CIKIS", "", colors.lightGray, function() App.running = false end)
+  -- oyun ici saat (ana dongu 0.5 sn'de bir yeniden cizdigi icin canli akar)
+  if y < H then
+    local t = os.time("ingame")
+    local night = t >= 19 or t < 5   -- yaklasik canavar dogma saatleri
+    local clock = "SAAT " .. textutils.formatTime(t, true) .. " GUN " .. os.day("ingame")
+    text(2, y, fit(clock, W - 9), colors.white)
+    local tag = night and "GECE" or "GUNDUZ"
+    text(W - #tag, y, tag, night and colors.orange or colors.yellow)
+  end
   text(1, H, fit("Madencilere komut gitmez.", W), colors.gray)
 end
 
