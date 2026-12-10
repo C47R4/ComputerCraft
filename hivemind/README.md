@@ -486,11 +486,12 @@ return { invCheckEvery = 20, minerRefuelAt = 2000 }
 
 ## Cep bilgisayarı: harita ve madenci takip
 
-Yanında taşıdığın **pocket computer** için uygulama (`personel_computer.lua`). Ana ekranda:
-**1 HARITA**, **2 MADENCI TAKIP**, **3 DEPO DURUMU** (eski `storage_server.lua` doluluğu),
-**4 DRONE** (kargo dronu kumandası, bkz. `drone/README.md`), **Q CIKIS**.
+Yanında taşıdığın **pocket computer** için işletim sistemi: **CepOS** (`cepos/`, ayrıntılar ve servis
+API'si için `cepos/README.md`). Ana ekranda: **1 HARITA**, **2 PUSULA** (yol tarifi), **3 KONUMLAR**,
+**4 MADENCI TAKIP**, **5 DEPO DURUMU** (eski `storage_server.lua` doluluğu), **6 DRONE** (kargo dronu
+kumandası, bkz. `drone/README.md`), **7 SISTEM**.
 
-Uygulama **kontrolcü olmadan da çalışır**: kontrolcü bir dakika bulunamazsa "kontrolcu yok" yazar ve
+Sistem **kontrolcü olmadan da çalışır**: kontrolcü bir dakika bulunamazsa "kontrolcu yok" yazar ve
 15 sn'de bir arar; harita (diskteki kopya), depo ve drone bölümleri normal kullanılır. Modem yoksa da
 açılır (takılınca kendiliğinden bağlanır).
 
@@ -502,7 +503,7 @@ turtle'lara hiçbir mesaj göndermez ve kontrolcüye komut veremez. Kontrolcü t
 ```
 wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hivemind/install.lua pocket
 ```
-Kontrolcü de bu özelliği bilen sürümle güncellenmeli (`install.lua controller` yeniden çalıştırılır).
+Bu komut CepOS'u kurar (`cepos/install.lua`). Kontrolcü de bu özelliği bilen sürümle güncellenmeli (`install.lua controller` yeniden çalıştırılır).
 Kontrolcü kendiliğinden bulunur; ayrı bir ayar gerekmez.
 
 ### Harita uygulaması
@@ -516,15 +517,15 @@ Kontrolcü kendiliğinden bulunur; ayrı bir ayar gerekmez.
 - **Hedef:** bir turtle'a dokun ya da `HEDEF` ile listeden seç (turtle'lar sana yakınlığa göre, karakollar, uyarı noktaları).
   Hedefe giden noktalı çizgi çizilir; hedef ekran dışındaysa kenarda sarı ok çıkar. Bilgi satırı:
   `> #12 45 blok KD, 8 asagi`. Hedef turtle'a tekrar dokunmak ayrıntısını açar.
-- **Yol tarifi** (`YOL` ya da bilgi satırına dokun): pusula, yatay mesafe, doğu/batı + kuzey/güney ayrımı ve kaç blok
+- **Yol tarifi / PUSULA** (`YOL` ya da bilgi satırına dokun): pusula, yatay mesafe, doğu/batı + kuzey/güney ayrımı ve kaç blok
   yukarı/aşağı. Biraz yürüyünce ok **yürüdüğün yöne göre** döner (`ILERI`, `SAG`, `GERI`...; "Yonun: SAG ON").
   Durunca 30 sn son yürüdüğün yön kullanılır, sonra pusula kuzeye döner.
-- **Konumlarım (waypoint):** `HEDEF` sayfasında `+ YENI KONUM EKLE` (haritada `k`). İsim, renk ve X/Y/Z yazılır;
+- **Konumlarım (waypoint):** `KONUMLAR` uygulaması, `HEDEF` sayfasındaki `+ YENI KONUM EKLE` ya da haritada `k`. İsim, renk ve X/Y/Z yazılır;
   `POZISYONUM` kutuları senin koordinatınla doldurur, sonra istediğini değiştirebilirsin (`-`/`+` ile ya da yazarak,
   örn. Y'yi 2 artırıp 2 blok üstünü kaydetmek). Kaydedilen konum hemen hedef olur, yol tarifi alınır. Haritada kendi
   renginde baş harfiyle görünür (başka kattaysa küçük harf). Seçili konuma tekrar dokunmak ya da yol tarifindeki
   `DUZENLE` formu açar; `SIL` iki kez basınca siler. Haritada bir hücreye dokununca çıkan `+KONUM` o noktayı kaydeder.
-  Konumlar pocket'ta `/waypoints.db` dosyasında durur (ileride araç/drone otopilotu da buradan okuyabilsin diye).
+  Konumlar pocket'ta `/waypoints.db` dosyasında durur ve `waypoints` servisi üzerinden her programa açıktır.
 - Hücreye dokun: blok adı ve koordinatı. Sürükle: kaydır. `-`/`+` kat, `x1/x2/x4` uzaklaştır (her hücre 2x2/4x4 blok,
   en önemli blok gösterilir), `BEN` seni ortala. Başka kattaki turtle'lar gri harfle görünür.
 
@@ -541,7 +542,7 @@ Turtle ayrıntısı: konum/yön, **sana uzaklığı**, yakıt, kömür, boş slo
 art arda hatalar, kıpırdamadığı süre, toplam iş ve uyarıları. `HARITADA GOSTER` haritayı o turtle'a ortalar,
 `YOL TARIFI` doğrudan pusulayı açar (kayıp bir turtle'ı bulmaya giderken).
 
-Klavye (normal pocket için de): `Backspace` geri, `Tab`/`1-4` sekme, yukarı/aşağı seç, `Enter` aç;
+Klavye (normal pocket için de): ana ekranda `1-7` uygulama aç, `Backspace` geri, `Tab`/`1-4` sekme, yukarı/aşağı seç, `Enter` aç;
 haritada oklar kaydır, `+`/`-` kat, `z` ölçek, `b` beni ortala, `h` hedef seç, `y` yol tarifi, `k` yeni konum.
 Konum formunda: yaz, `Backspace` sil, `Enter`/`Tab`/aşağı sonraki kutu, yukarı önceki; Z kutusunda `Enter` kaydeder.
 
@@ -588,7 +589,7 @@ Turuncu `K` karakol (dock), `Y`/`B` yakıt/boşaltma noktası; kırmızı `X` uy
 | `station.lua` | Karakol sunucusu: noktalar + yakıt/genel depo taşıma |
 | `lib/panel.lua` | Monitör arayüzü |
 | `lib/viewsrv.lua` | Cep bilgisayarı için salt okunur durum ve harita eşitleme sunucusu (`hivemind_view` protokolü) |
-| `../personel_computer.lua` | Cep bilgisayarı uygulaması: harita (yerel kopya, yol tarifi) + madenci takip + depo durumu |
+| `../cepos/` | Cep bilgisayarı işletim sistemi (CepOS): harita (yerel kopya), pusula, konumlar, madenci takip, depo, drone |
 | `lib/score.lua` | Sefer istatistikleri, sefer raporu ve puanlar (skor tablosu) |
 | `lib/watch.lua` | Gözcü: kayıp / takılı turtle ve diğer sorunlar için uyarılar |
 | `lib/render3d.lua` | 3B ASCII görüntüleyici (voxel raycaster) |
