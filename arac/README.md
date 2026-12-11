@@ -85,9 +85,9 @@ CC:Tweaked'in **Redstone Relay** bloğu verdiği sinyali tutar; bridge'in sinyal
 | Tuş | İşlev |
 |---|---|
 | W / S | İleri / geri. Hız sensörü varsa modun hızına kadar hızlanır |
-| A / D | Sola / sağa dön. Gimbal varsa hedef hız `DONUS_HIZI` (45°/sn × güç) tutulur; A/D basılı değilken istenmeyen dönme frenlenir. Gimbal yoksa güç `DONUS_GUC` = 0.22 ile çarpılır. Dönme yönü otomatik öğrenilip `/arac.cfg`'ye kaydedilir. |
+| A / D | Sola / sağa dön. Gimbal varsa moda göre hedef dönme hızı tutulur (bkz. 1/2/3); A/D basılı değilken istenmeyen dönme frenlenir. Gimbal yoksa güç `DONUS_GUC` = 0.22 ile çarpılır. Dönme yönü otomatik öğrenilip `/arac.cfg`'ye kaydedilir. |
 | Q / E | Yatış (roll): basılı tuttukça gemi o tarafa yatar (`ROLL_HIZI` 20°/sn, en fazla ±`ROLL_MAX` 45°) ve yattığı tarafa kayar; yana düzeltme yapılmaz. Bırakınca `ROLL_DONUS` (30°/sn) hızla kendini düzeltir. E sağ, Q sol tarafı indirir |
-| T | Yan hız sensörü testi: gemi 1.5 sn sağa, 1.5 sn sola itilir; sensörün yönü ölçülüp kaydedilir |
+| T | Yan hız sensörü testi: gemi 2.5 sn sağa, 2.5 sn sola itilir; sensörün yönü ölçülüp kaydedilir |
 | Space / Ctrl | Basılıyken hedef yüksekliği yükselt / alçalt (moda göre 1/2/4 blok/sn). Shift de alçaltır |
 | Space ×2 | Yukarı dash: 2 sn (`DASH_UCUS`) boyunca her an, o anda dünyaya göre yukarı iten memeler tam güç çalışır (diğerleri kapalı, denge/dönüş düzeltmesi yok). Ekranda hangi memelerin yandığı yazar. Sonra durduğu yükseklikte kalır |
 | Ctrl ×2 | Aşağı dash: 0.5 sn kaldırmayı kesip düşer, sonra durduğu yükseklikte kalır. Başlangıç yüksekliğinin altına inmez |
@@ -122,6 +122,43 @@ CC:Tweaked'in **Redstone Relay** bloğu verdiği sinyali tutar; bridge'in sinyal
 Program basılı tuşlara göre 16 memenin gücünü hesaplar: istenen yöne iter, gemiyi
 yatırmaz. Örnek: yükselmek için 4 thruster'ın ALT memeleri, ileri gitmek için arka
 thruster'ın 4 memesi + yan thruster'ların ARKA memeleri çalışır.
+
+### Kontrol paneli ile (Create Redstone Link)
+
+Kontrol paneli modu her tuşa basıldığında bir Redstone Link frekansına sinyal yollar. Gemideki
+bilgisayar bu frekansları **bridge** üzerinden okur (`getLinkSignal`) ve ona göre thruster'ları sürer.
+Ayrı bir alıcı link koymaya gerek yok; panel ile bridge'in aynı yüklü dünyada olması yeter.
+
+Paneldeki tuşlara şu frekansları verin (1. slot hep **Pusula**):
+
+| Komut | Klavyedeki karşılığı | 2. slot | Davranış |
+|---|---|---|---|
+| İleri | W | Ok | basılı tuttukça |
+| Geri | S | Kemik | basılı tuttukça |
+| Sola dön | A | Kırmızı boya | basılı tuttukça |
+| Sağa dön | D | Mavi boya | basılı tuttukça |
+| Sola yat | Q | Kırmızı yün | basılı tuttukça (bırakınca düzelir) |
+| Sağa yat | E | Mavi yün | basılı tuttukça (bırakınca düzelir) |
+| Yüksel | Space | Tüy | basılı tuttukça hedef yükseklik artar |
+| Alçal | Shift | Taş | basılı tuttukça hedef yükseklik azalır |
+| Acil dur | X | TNT | basıldığı an bir kez |
+| Burada tut | H | Örs | basıldığı an bir kez |
+| Denge aç/kapa | G | Balçık topu | basıldığı an bir kez |
+
+Başka frekanslar kullanacaksanız:
+```
+arac panel
+```
+Her komut için iki eşyayı yazın (örn. `compass arrow`; Enter: aynen kalsın, `-`: kullanma). Program
+thruster frekanslarıyla çakışma varsa uyarır, `/arac.cfg`'ye kaydeder, sonra canlı ekranda her
+komutun o anki sinyalini gösterir: panelde tuşlara basıp doğru satırın dolduğunu görün.
+Sadece canlı ekran için: `arac panel test`.
+
+- Sinyal gücü hareketin gücü olur (15 = tam). Panel hep 15 veriyorsa klavyedeki 1-9 güç ayarı geçerli.
+  İstemezseniz dosyanın başında `PANEL_ANALOG = false`.
+- Panel, klavye ile birlikte çalışır; cep kumandası bağlıyken kumanda önceliklidir (acil dur/burada tut
+  panelden yine çalışır).
+- Thruster frekanslarıyla **aynı çift** kullanılmamalı (bridge kendi sinyalini panel sinyali sanar).
 
 ### Cep bilgisayarından
 

@@ -10,6 +10,8 @@
 --   arac test       : 16 link'i sirayla calistir (yerlesim kontrolu)
 --   arac ayar       : itis yonunu ogren (gemi yukselmeli; yukselmezse ters cevirir)
 --   arac kumanda ID : cep bilgisayarindan sur (ID = gemideki bilgisayarin ID'si)
+--   arac panel      : kontrol paneli (Create Redstone Link) frekanslarini ayarla ve dene
+--   arac panel test : panel sinyallerini canli goster
 
 ---------------- FREKANSLAR ----------------
 -- 1. slot: hangi duvardaki thruster ; 2. slot: thruster'in hangi tarafindaki link
@@ -28,6 +30,34 @@ local TARAF = {
   sol  = "minecraft:red_dye",
   sag  = "minecraft:blue_dye",
 }
+-- Kontrol paneli: her tus bir Redstone Link frekansina sinyal yollar, bilgisayar bunu
+-- bridge ile okur. Varsayilan frekanslar (panelde bunlari kurun ya da "arac panel" ile
+-- degistirin). Thruster frekanslariyla AYNI cift olmamali.
+local PANEL_SIRA = { "ileri", "geri", "sol", "sag", "donSol", "donSag", "yuksel", "alcal", "dur", "tut", "denge" }
+local PANEL_VARSAYILAN = {
+  ileri  = { "minecraft:compass", "minecraft:arrow" },
+  geri   = { "minecraft:compass", "minecraft:bone" },
+  sol    = { "minecraft:compass", "minecraft:red_dye" },
+  sag    = { "minecraft:compass", "minecraft:blue_dye" },
+  donSol = { "minecraft:compass", "minecraft:red_wool" },
+  donSag = { "minecraft:compass", "minecraft:blue_wool" },
+  yuksel = { "minecraft:compass", "minecraft:feather" },
+  alcal  = { "minecraft:compass", "minecraft:stone" },
+  dur    = { "minecraft:compass", "minecraft:tnt" },
+  tut    = { "minecraft:compass", "minecraft:anvil" },
+  denge  = { "minecraft:compass", "minecraft:slime_ball" },
+}
+local PANEL_AD = {
+  ileri = "Ileri (W)", geri = "Geri (S)", sol = "Sola don (A)", sag = "Saga don (D)",
+  donSol = "Sola yat (Q)", donSag = "Saga yat (E)", yuksel = "Yuksel (Space)", alcal = "Alcal (Shift)",
+  dur = "Acil dur (X)", tut = "Burada tut (H)", denge = "Denge ac/kapa (G)",
+}
+-- surekli basili tutulanlar -> surus tusu; digerleri basildigi an bir kez (olay)
+local PANEL_TUS = { ileri = "w", geri = "s", sol = "a", sag = "d", donSol = "q", donSag = "e",
+  yuksel = "space", alcal = "ctrl" }
+local PANEL_OLAY = { dur = "x", tut = "h", denge = "g" }
+local PANEL_ANALOG = true -- panel sinyal gucu (1-15) hareketin gucu olsun; false: her sinyal tam guc
+
 local PROTOKOL = "arac"
 local CFG = "/arac.cfg"
 
@@ -187,7 +217,7 @@ local YARDIM = {
   "X acil dur  H burada tut",
   "P konum tutma ac/kapa",
   "G denge ac/kapa  -/= denge  [/] yukseklik",
-  "Backspace cikis",
+  "Backspace cikis   (kontrol paneli: arac panel)",
 }
 
 -- Sadece tuslari dinler, d'yi gunceller. Ayri korutinde calisir: baska isler
@@ -391,6 +421,100 @@ local function dogrudanYaz(t)
   for _, m in ipairs(M) do local k = m.duvar .. "/" .. m.taraf; yeni[k] = t[k] or 0 end
   ISTENEN = yeni
   if not gondericiVar then gonderTur() end
+end
+
+---------------- KONTROL PANELI ----------------
+local function panelFrek()
+  local p = {}
+  for _, a in ipairs(PANEL_SIRA) do
+    local c = cfg.panel and cfg.panel[a]
+    if c == nil then c = PANEL_VARSAYILAN[a] end
+    if c then p[a] = c end -- false: kullanilmiyor
+  end
+  return p
+end
+local PANEL = bridge and panelFrek() or {}
+
+-- Panelin butun frekanslarini ayni anda oku (her okuma bir tick bekler): { ileri = 0..15, ... }
+local function panelOku()
+  local sonuc, isler = {}, {}
+  for a, f in pairs(PANEL) do
+    isler[#isler + 1] = function()
+      local ok, v = pcall(bridge.getLinkSignal, f[1], f[2])
+      sonuc[a] = (ok and type(v) == "number") and v or 0
+    end
+  end
+  paralel(isler)
+  return sonuc
+end
+
+local function kisa(id) return (id:gsub("^minecraft:", "")) end
+
+local function panelCanli()
+  term.clear(); term.setCursorPos(1, 1)
+  print("Panelde tuslara basin; Enter ile cikis."); print("")
+  local function goster()
+    local _, y0 = term.getCursorPos()
+    while true do
+      local v = panelOku()
+      term.setCursorPos(1, y0)
+      for _, a in ipairs(PANEL_SIRA) do
+        term.clearLine()
+        if PANEL[a] then
+          local g = v[a] or 0
+          print(("%-17s %2d %s"):format(PANEL_AD[a], g, ("#"):rep(g)))
+        else print(("%-17s  - (yok)"):format(PANEL_AD[a])) end
+      end
+      os.sleep(0.1)
+    end
+  end
+  local function bekle() repeat local _, k = os.pullEvent("key") until k == keys.enter or k == keys.backspace end
+  parallel.waitForAny(goster, bekle)
+end
+
+if args[1] == "panel" then
+  assert(bridge, "Panel sinyallerini okumak icin redstone_link_bridge gerekli")
+  if args[2] ~= "test" then
+    print("Her komut icin panelin yolladigi Redstone Link")
+    print("frekansini yazin: 1. ve 2. slot esyasi, ornek:")
+    print("  compass arrow")
+    print("Enter: oldugu gibi   -: kullanma")
+    print("")
+    local yeni = {}
+    for _, a in ipairs(PANEL_SIRA) do
+      local f = PANEL[a]
+      while true do
+        write(("%s [%s]: "):format(PANEL_AD[a], f and (kisa(f[1]) .. " " .. kisa(f[2])) or "-"))
+        local c = read():lower()
+        if c == "" then yeni[a] = f or false; break end
+        if c == "-" then yeni[a] = false; break end
+        local x, y = c:match("^(%S+)%s+(%S+)$")
+        if x then
+          if not x:find(":") then x = "minecraft:" .. x end
+          if not y:find(":") then y = "minecraft:" .. y end
+          local ok, err = pcall(bridge.getLinkSignal, x, y)
+          if ok then yeni[a] = { x, y }; break end
+          print("  " .. tostring(err))
+        else print("  iki esya yazin, ornek: compass arrow") end
+      end
+    end
+    -- thruster frekanslariyla cakisma kontrolu
+    for a, f in pairs(yeni) do
+      if f then
+        for _, m in ipairs(M) do
+          if f[1] == THRUSTER[m.duvar] and f[2] == TARAF[m.taraf] then
+            print("UYARI: " .. PANEL_AD[a] .. " frekansi " .. ADLAR[m.duvar] .. " " .. ADLAR[m.taraf] .. " thruster linkiyle ayni!")
+          end
+        end
+      end
+    end
+    cfg.panel = yeni; cfgYaz(cfg)
+    PANEL = panelFrek()
+    print("Kaydedildi."); print("")
+  end
+  hepsiniKapat()
+  panelCanli()
+  return
 end
 
 if args[1] == "esle" then
@@ -787,8 +911,14 @@ local tut = { acik = false, durdu = false, hedef = nil, hover = cfg.hover or 0.3
   donusHedef = 0, -- ivmesi sinirlanmis hedef donme hizi (derece/sn)
   gecmis = {} } -- son 3 sn: { t, pitch, roll, yukseklik hatasi }
 
-local function adim(d, dt, kaynak)
-  -- X / H olaylari (kaynak basina sayac; ilk goruste sadece kaydedilir)
+-- tus degeri: true (klavye) ya da 0-1 (panel sinyal gucu)
+local function deger(v)
+  if v == true then return 1 elseif type(v) == "number" then return v end
+  return 0
+end
+
+-- X / H / G / ayar olaylari (kaynak basina sayac; ilk goruste sadece kaydedilir)
+local function olaylar(d, kaynak)
   if tut.olay[kaynak] == nil then tut.olay[kaynak] = d.olay or 0 end
   if d.olay and d.olay ~= tut.olay[kaynak] then
     tut.olay[kaynak] = d.olay
@@ -812,6 +942,9 @@ local function adim(d, dt, kaynak)
     end
     cfg.dk, cfg.yk = tut.dk, tut.yk
   end
+end
+
+local function adim(d, dt)
   if tut.durdu then return 0 end
 
   -- Yukari dash: kontrol birakilir; once tam guc, sonra sadece havada tutan itis
@@ -845,7 +978,7 @@ local function adim(d, dt, kaynak)
   local egimVar = gimbal and A.t and os.clock() - A.t < 1
   -- Q/E: hedef yatisi degistir (birakilinca o degerde kalir)
   local tus0 = d.tus or {}
-  local qeRoll = (tus0.e and 1 or 0) - (tus0.q and 1 or 0)
+  local qeRoll = deger(tus0.e) - deger(tus0.q)
   -- Q/E birakilinca kendiliginden duzel (R de ayni)
   tut.rollSifirla = qeRoll == 0
   if tut.rollSifirla then
@@ -870,7 +1003,7 @@ local function adim(d, dt, kaynak)
   -- yukseklik
   local b = d.tus or {}
   local MOD = MODLAR[d.mod or 2] or MODLAR[2]
-  local yon = (b.space and 1 or 0) - (b.ctrl and 1 or 0)
+  local yon = deger(b.space) - deger(b.ctrl)
   local up
   -- asagi dash yere (baslangic yuksekligine) 4 bloktan fazla yaklasinca erken biter
   local yereYakin = tut.dash and tut.dash.yon < 0 and K.y and tut.taban and K.y < tut.taban + 4
@@ -907,7 +1040,7 @@ local function adim(d, dt, kaynak)
   while #tut.gecmis > 0 and now - tut.gecmis[1][1] > 3 do table.remove(tut.gecmis, 1) end
 
   local guc = MOD.guc
-  local function ek(p, n) return (b[p] and 1 or 0) - (b[n] and 1 or 0) end
+  local function ek(p, n) return deger(b[p]) - deger(b[n]) end
   -- serbest yatis: yatikken yana duzeltme yok, gemi yattigi tarafa kayar
   local serbestAktif = math.abs(tut.rollHedef) > 0.5 -- yatis her zaman serbest
   -- Kaldirma kuvveti gemiye gore degil dunyaya gore "yukari": yatik/ters gemide de
@@ -1137,6 +1270,28 @@ local function adim(d, dt, kaynak)
   return up
 end
 
+-- Panel: basili frekanslar surus tusu olur (guc = sinyal/15), dur/tut/denge basildigi an
+-- bir kez uygulanir. Klavye ile ayni durumu (yerel) kullanir, tuslari ayri tutar.
+local panel = { tus = {}, var = false, zaman = 0 }
+local function panelDongusu()
+  local onceki = {}
+  while true do
+    local v = panelOku()
+    local t, var = {}, false
+    for a, g in pairs(v) do
+      if g > 0 then var = true end
+      if PANEL_TUS[a] and g > 0 then t[PANEL_TUS[a]] = PANEL_ANALOG and g / 15 or 1 end
+      if PANEL_OLAY[a] and g > 0 and (onceki[a] or 0) == 0 then
+        yerel.olay = yerel.olay + 1; yerel.son = PANEL_OLAY[a]
+        if a == "dur" then yerel.tus = {} end
+      end
+    end
+    onceki = v
+    panel.tus, panel.var, panel.zaman = t, var, os.clock()
+    os.sleep(0.05)
+  end
+end
+
 local function satirlar(d, kaynak, up)
   local l = {}
   local MOD = MODLAR[d.mod or 2] or MODLAR[2]
@@ -1189,8 +1344,18 @@ local function kontrol()
   local onceki, sonDurum, sonCiz = "", 0, 0
   while true do
     if uzak and os.clock() - uzakZaman > 0.8 then uzak = nil end -- kumanda koptu: tuslar birakilir
+    olaylar(yerel, "yerel")
+    if uzak then olaylar(uzak, "kumanda") end
+    if os.clock() - panel.zaman > 0.5 then panel.tus, panel.var = {}, false end -- okuma takildi
     local d, kaynak = uzak or yerel, uzak and "kumanda" or "klavye"
-    local up = adim(d, 0.05, kaynak)
+    if not uzak and next(panel.tus) then
+      -- klavye + panel: ayni tus ikisinde de basiliysa buyugu
+      local b = {}
+      for k, v in pairs(yerel.tus) do b[k] = deger(v) end
+      for k, v in pairs(panel.tus) do b[k] = math.max(b[k] or 0, v) end
+      d, kaynak = { tus = b, mod = yerel.mod }, "panel"
+    end
+    local up = adim(d, 0.05)
     local l = satirlar(d, kaynak, up)
     local imza = table.concat(l, "|")
     if imza ~= onceki and os.clock() - sonCiz >= 0.25 then
@@ -1239,6 +1404,7 @@ local ok, err = pcall(function()
   if gimbal then isler[#isler + 1] = egimDongusu end
   if F then isler[#isler + 1] = yatayDongusu; isler[#isler + 1] = hizDongusu end
   if rednet.isOpen() then isler[#isler + 1] = dinle end
+  if bridge and next(PANEL) then isler[#isler + 1] = panelDongusu end
   parallel.waitForAny(table.unpack(isler))
 end)
 hepsiniKapat()

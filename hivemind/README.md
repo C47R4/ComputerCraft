@@ -519,6 +519,12 @@ Kontrolcü kendiliğinden bulunur; ayrı bir ayar gerekmez.
 - **Yol tarifi** (`YOL` ya da bilgi satırına dokun): pusula, yatay mesafe, doğu/batı + kuzey/güney ayrımı ve kaç blok
   yukarı/aşağı. Biraz yürüyünce ok **yürüdüğün yöne göre** döner (`ILERI`, `SAG`, `GERI`...; "Yonun: SAG ON").
   Durunca 30 sn son yürüdüğün yön kullanılır, sonra pusula kuzeye döner.
+- **Konumlarım (waypoint):** `HEDEF` sayfasında `+ YENI KONUM EKLE` (haritada `k`). İsim, renk ve X/Y/Z yazılır;
+  `POZISYONUM` kutuları senin koordinatınla doldurur, sonra istediğini değiştirebilirsin (`-`/`+` ile ya da yazarak,
+  örn. Y'yi 2 artırıp 2 blok üstünü kaydetmek). Kaydedilen konum hemen hedef olur, yol tarifi alınır. Haritada kendi
+  renginde baş harfiyle görünür (başka kattaysa küçük harf). Seçili konuma tekrar dokunmak ya da yol tarifindeki
+  `DUZENLE` formu açar; `SIL` iki kez basınca siler. Haritada bir hücreye dokununca çıkan `+KONUM` o noktayı kaydeder.
+  Konumlar pocket'ta `/waypoints.db` dosyasında durur (ileride araç/drone otopilotu da buradan okuyabilsin diye).
 - Hücreye dokun: blok adı ve koordinatı. Sürükle: kaydır. `-`/`+` kat, `x1/x2/x4` uzaklaştır (her hücre 2x2/4x4 blok,
   en önemli blok gösterilir), `BEN` seni ortala. Başka kattaki turtle'lar gri harfle görünür.
 
@@ -536,7 +542,8 @@ art arda hatalar, kıpırdamadığı süre, toplam iş ve uyarıları. `HARITADA
 `YOL TARIFI` doğrudan pusulayı açar (kayıp bir turtle'ı bulmaya giderken).
 
 Klavye (normal pocket için de): `Backspace` geri, `Tab`/`1-4` sekme, yukarı/aşağı seç, `Enter` aç;
-haritada oklar kaydır, `+`/`-` kat, `z` ölçek, `b` beni ortala, `h` hedef seç, `y` yol tarifi.
+haritada oklar kaydır, `+`/`-` kat, `z` ölçek, `b` beni ortala, `h` hedef seç, `y` yol tarifi, `k` yeni konum.
+Konum formunda: yaz, `Backspace` sil, `Enter`/`Tab`/aşağı sonraki kutu, yukarı önceki; Z kutusunda `Enter` kaydeder.
 
 ## Kontrolcü diski
 
