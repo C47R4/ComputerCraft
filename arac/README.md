@@ -117,6 +117,43 @@ Program basılı tuşlara göre 16 memenin gücünü hesaplar: istenen yöne ite
 yatırmaz. Örnek: yükselmek için 4 thruster'ın ALT memeleri, ileri gitmek için arka
 thruster'ın 4 memesi + yan thruster'ların ARKA memeleri çalışır.
 
+### Kontrol paneli ile (Create Redstone Link)
+
+Kontrol paneli modu her tuşa basıldığında bir Redstone Link frekansına sinyal yollar. Gemideki
+bilgisayar bu frekansları **bridge** üzerinden okur (`getLinkSignal`) ve ona göre thruster'ları sürer.
+Ayrı bir alıcı link koymaya gerek yok; panel ile bridge'in aynı yüklü dünyada olması yeter.
+
+Paneldeki tuşlara şu frekansları verin (1. slot hep **Pusula**):
+
+| Komut | Klavyedeki karşılığı | 2. slot | Davranış |
+|---|---|---|---|
+| İleri | W | Ok | basılı tuttukça |
+| Geri | S | Kemik | basılı tuttukça |
+| Sola kay | A | Kırmızı boya | basılı tuttukça |
+| Sağa kay | D | Mavi boya | basılı tuttukça |
+| Sola dön | Q | Kırmızı yün | basılı tuttukça |
+| Sağa dön | E | Mavi yün | basılı tuttukça |
+| Yüksel | Space | Tüy | basılı tuttukça hedef yükseklik artar |
+| Alçal | Shift | Taş | basılı tuttukça hedef yükseklik azalır |
+| Acil dur | X | TNT | basıldığı an bir kez |
+| Burada tut | H | Örs | basıldığı an bir kez |
+| Denge aç/kapa | G | Balçık topu | basıldığı an bir kez |
+
+Başka frekanslar kullanacaksanız:
+```
+arac panel
+```
+Her komut için iki eşyayı yazın (örn. `compass arrow`; Enter: aynen kalsın, `-`: kullanma). Program
+thruster frekanslarıyla çakışma varsa uyarır, `/arac.cfg`'ye kaydeder, sonra canlı ekranda her
+komutun o anki sinyalini gösterir: panelde tuşlara basıp doğru satırın dolduğunu görün.
+Sadece canlı ekran için: `arac panel test`.
+
+- Sinyal gücü hareketin gücü olur (15 = tam). Panel hep 15 veriyorsa klavyedeki 1-9 güç ayarı geçerli.
+  İstemezseniz dosyanın başında `PANEL_ANALOG = false`.
+- Panel, klavye ile birlikte çalışır; cep kumandası bağlıyken kumanda önceliklidir (acil dur/burada tut
+  panelden yine çalışır).
+- Thruster frekanslarıyla **aynı çift** kullanılmamalı (bridge kendi sinyalini panel sinyali sanar).
+
 ### Cep bilgisayarından
 
 Bridge'li bilgisayara ve cep bilgisayarına kablosuz/ender modem takın; bridge'li bilgisayarda
