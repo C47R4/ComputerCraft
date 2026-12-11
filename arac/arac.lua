@@ -908,7 +908,7 @@ local tut = { acik = false, durdu = false, hedef = nil, hover = cfg.hover or 0.3
   -- gemi duzgun ucarken kaydedilir, sonraki acilista bununla baslar
   ip = cfg.trimP or 0, ir = cfg.trimR or 0, denge = true,
   dk = cfg.dk or DENGE_KAT, yk = cfg.yk or 1, -- canli ayar katsayilari
-  pozAcik = cfg.poz ~= false, yonInt = 0,
+  pozAcik = cfg.poz ~= false, yonInt = 0, iy = 0,
   yanG = cfg.yanG or 1, -- yatikken yana kacan kaldirmanin karsilanma katsayisi (ogrenilir)
   rollHedef = 0, -- Q/E ile ayarlanan hedef yatis (derece, sag taraf asagi +)
   donusHedef = 0, -- ivmesi sinirlanmis hedef donme hizi (derece/sn)
@@ -1219,7 +1219,7 @@ local function adim(d, dt)
     else
       tut.iy = clamp((tut.iy or 0) - YAN_I * H.yan * dt, -0.3, 0.3)
     end
-    py = py + tut.iy + fy * (tut.yanG - 1)
+    py = py + (tut.iy or 0) + fy * (tut.yanG - 1)
     -- Yan sensor isareti: 0.5 sn'lik pencerelerde itisteki degisim ile olculen ivmedeki
     -- degisim ayni yonde olmali (sabit bozucu kuvvet farkta yok olur). Ters yondeyse isaret
     -- terstir: cevirip /arac.cfg'ye kaydet. 3 kez cevirip yine tutmazsa yan duzeltmeyi kapat.
