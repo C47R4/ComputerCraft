@@ -10,6 +10,7 @@
 --   arac test       : 16 link'i sirayla calistir (yerlesim kontrolu)
 --   arac ayar       : itis yonunu ogren (gemi yukselmeli; yukselmezse ters cevirir)
 --   arac kumanda ID : cep bilgisayarindan sur (ID = gemideki bilgisayarin ID'si)
+--   arac sifirla    : ogrenilen agirlik merkezi duzeltmesini sil
 --   arac panel      : kontrol paneli (Create Redstone Link) frekanslarini ayarla ve dene
 --   arac panel test : panel sinyallerini canli goster
 
@@ -72,6 +73,7 @@ local DENGE_P = 0.04            -- derece basina (25 derecede tam guc)
 local DENGE_D = 0.02            -- derece/sn basina (yatma hizini frenler)
 local DENGE_I = 0.02            -- surekli yatiksa (agirlik dengesiz) yavasca duzeltir
 local DENGE_I_MAX = 0.8         -- agirlik merkezi duzeltmesinin siniri (donme gucunun orani)
+local DENGE_I_HIZ = 8           -- yatma hizi bundan azken (derece/sn) duzeltme ogrenilir
 local DENGE_KAT = 0.2           -- denge sertligi varsayilani (oyunda -/= ile degisir)
 local DONUS_GUC = 0.22          -- A/D donus gucu carpani (donme hizi olculemezse)
 local DONUS_FF = DONUS_GUC / 45 -- istenen donme hizi (derece/sn) basina on itis
@@ -471,6 +473,13 @@ local function panelCanli()
   end
   local function bekle() repeat local _, k = os.pullEvent("key") until k == keys.enter or k == keys.backspace end
   parallel.waitForAny(goster, bekle)
+end
+
+if args[1] == "sifirla" then
+  cfg.trimP, cfg.trimR = nil, nil
+  cfgYaz(cfg)
+  print("Ogrenilen agirlik duzeltmesi silindi.")
+  return
 end
 
 if args[1] == "panel" then
@@ -996,16 +1005,21 @@ local function adim(d, dt)
   if egimVar and tut.denge then
     local k = tut.dk
     if fazlaEgim < CEVIRME then
-      -- ogrenme hizi denge sertligine (k) cok bagli degil: yumusak dengede de agirlik
-      -- merkezi kaymasini birkac saniyede karsilasin
-      local ki = DENGE_I * math.max(k, 0.5)
-      tut.ir = clamp(tut.ir + ki * rollHata * dt, -DENGE_I_MAX, DENGE_I_MAX)
-      tut.ip = clamp(tut.ip + ki * A.pitch * dt, -DENGE_I_MAX, DENGE_I_MAX)
-      -- havada, duz ve sakin ucarken ogrenilen duzeltmeyi "iyi" say (cikista kaydedilir)
-      if tut.havada and tut.rollHedef == 0 and A.egim < 6
-        and math.abs(A.pr or 0) < 10 and math.abs(A.rr or 0) < 10 then
-        tut.iyiTrim = { tut.ip, tut.ir }
+      -- Agirlik merkezi duzeltmesi sadece gemi SABIT yatikken ogrenilir (yatma hizi dusuk):
+      -- sallanirken ogrenirse duzeltme salinimi buyutur (besik gibi sallanma).
+      local ki = DENGE_I * k
+      if math.abs(A.rr or 0) < DENGE_I_HIZ then
+        tut.ir = clamp(tut.ir + ki * rollHata * dt, -DENGE_I_MAX, DENGE_I_MAX)
       end
+      if math.abs(A.pr or 0) < DENGE_I_HIZ then
+        tut.ip = clamp(tut.ip + ki * A.pitch * dt, -DENGE_I_MAX, DENGE_I_MAX)
+      end
+      -- 2 sn kesintisiz duz ve sakin ucarken ogrenilen duzeltme "iyi" (cikista kaydedilir)
+      if tut.havada and tut.rollHedef == 0 and A.egim < 5
+        and math.abs(A.pr or 0) < 5 and math.abs(A.rr or 0) < 5 then
+        tut.sakin = (tut.sakin or 0) + dt
+        if tut.sakin > 2 then tut.iyiTrim = { tut.ip, tut.ir } end
+      else tut.sakin = 0 end
     end
     tx = k * (DENGE_P * rollHata + DENGE_D * (A.rr or 0)) + tut.ir
     ty = k * (DENGE_P * A.pitch + DENGE_D * (A.pr or 0)) + tut.ip

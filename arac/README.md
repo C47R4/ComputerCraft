@@ -129,7 +129,9 @@ Gemi kalkarken hep aynı tarafa yatıyor ya da takla atıyorsa ağırlık merkez
 gereken sabit düzeltmeyi uçarken öğrenir (ekranda `Agirlik duzeltme: burun … yatis …`). Gemi düz ve sakin
 uçtuğu anki değeri çıkışta `/arac.cfg`'ye kaydeder; sonraki açılışta gemi bu düzeltmeyle kalkar.
 
-- İlk uçuşta gemi biraz yatabilir: `=` ile dengeyi sertleştirin (x0.4-x0.6), birkaç saniye bekleyin.
+- Düzeltme sadece gemi sabit yatıkken öğrenilir; sallanırken öğrenmez. 2 sn düz ve sakin uçtuğu anki
+  değer kaydedilir. Kaydedilen değer bozuksa: `arac sifirla`.
+- Gemi beşik gibi sağa sola sallanıyorsa `-` ile dengeyi yumuşatın; yatıp geri gelmiyorsa `=` ile sertleştirin.
 - Ekranda `SINIRDA!` yazıyorsa ağırlık o kadar kayık ki thruster'lar düzeltemiyor: ağır blokları
   ortaya alın ya da thruster'ları ağır tarafa yaklaştırın.
 - `Kaldirma` sürekli %100'e yakınsa gemi bu thruster'lar için fazla ağır; dengeye güç kalmaz.
