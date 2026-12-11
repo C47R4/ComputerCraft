@@ -71,6 +71,7 @@ local KI = 0.05                 -- havada kalma gucunu ogrenme hizi
 local DENGE_P = 0.04            -- derece basina (25 derecede tam guc)
 local DENGE_D = 0.02            -- derece/sn basina (yatma hizini frenler)
 local DENGE_I = 0.02            -- surekli yatiksa (agirlik dengesiz) yavasca duzeltir
+local DENGE_I_MAX = 0.8         -- agirlik merkezi duzeltmesinin siniri (donme gucunun orani)
 local DENGE_KAT = 0.2           -- denge sertligi varsayilani (oyunda -/= ile degisir)
 local DONUS_GUC = 0.22          -- A/D donus gucu carpani (donme hizi olculemezse)
 local DONUS_FF = DONUS_GUC / 45 -- istenen donme hizi (derece/sn) basina on itis
@@ -903,7 +904,9 @@ pcall(modemAc)
 local yerel = yeniDurum()
 local uzak, uzakId, uzakZaman = nil, nil, 0
 local tut = { acik = false, durdu = false, hedef = nil, hover = cfg.hover or 0.3, olay = {},
-  ip = 0, ir = 0, denge = true,
+  -- ip/ir: agirlik merkezi ortada degilse gereken sabit duzeltme; ucarken ogrenilir,
+  -- gemi duzgun ucarken kaydedilir, sonraki acilista bununla baslar
+  ip = cfg.trimP or 0, ir = cfg.trimR or 0, denge = true,
   dk = cfg.dk or DENGE_KAT, yk = cfg.yk or 1, -- canli ayar katsayilari
   pozAcik = cfg.poz ~= false, yonInt = 0,
   yanG = cfg.yanG or 1, -- yatikken yana kacan kaldirmanin karsilanma katsayisi (ogrenilir)
@@ -925,9 +928,9 @@ local function olaylar(d, kaynak)
     if d.son == "x" then tut.acik = false; tut.durdu = true; hepsiniKapat()
     elseif d.son == "h" then
       tut.durdu = false
-      tut.ip, tut.ir = 0, 0
+      tut.ip, tut.ir = cfg.trimP or 0, cfg.trimR or 0
       if K.y then tut.acik = true; tut.hedef = K.y end
-    elseif d.son == "g" then tut.denge = not tut.denge; tut.ip, tut.ir = 0, 0
+    elseif d.son == "g" then tut.denge = not tut.denge; tut.ip, tut.ir = cfg.trimP or 0, cfg.trimR or 0
     elseif d.son == "r" then tut.rollSifirla = true
     elseif d.son == "dash+" or d.son == "dash-" then
       tut.dash = { yon = d.son == "dash+" and 1 or -1, t0 = os.clock() }
@@ -993,8 +996,16 @@ local function adim(d, dt)
   if egimVar and tut.denge then
     local k = tut.dk
     if fazlaEgim < CEVIRME then
-      tut.ir = clamp(tut.ir + DENGE_I * k * rollHata * dt, -0.3, 0.3)
-      tut.ip = clamp(tut.ip + DENGE_I * k * A.pitch * dt, -0.3, 0.3)
+      -- ogrenme hizi denge sertligine (k) cok bagli degil: yumusak dengede de agirlik
+      -- merkezi kaymasini birkac saniyede karsilasin
+      local ki = DENGE_I * math.max(k, 0.5)
+      tut.ir = clamp(tut.ir + ki * rollHata * dt, -DENGE_I_MAX, DENGE_I_MAX)
+      tut.ip = clamp(tut.ip + ki * A.pitch * dt, -DENGE_I_MAX, DENGE_I_MAX)
+      -- havada, duz ve sakin ucarken ogrenilen duzeltmeyi "iyi" say (cikista kaydedilir)
+      if tut.havada and tut.rollHedef == 0 and A.egim < 6
+        and math.abs(A.pr or 0) < 10 and math.abs(A.rr or 0) < 10 then
+        tut.iyiTrim = { tut.ip, tut.ir }
+      end
     end
     tx = k * (DENGE_P * rollHata + DENGE_D * (A.rr or 0)) + tut.ir
     ty = k * (DENGE_P * A.pitch + DENGE_D * (A.pr or 0)) + tut.ip
@@ -1318,6 +1329,11 @@ local function satirlar(d, kaynak, up)
   end
   l[#l + 1] = ("Salinim 3sn: egim %d derece, yukseklik %.1f blok"):format(math.floor(me + 0.5), hmax - hmin)
   l[#l + 1] = ("Denge %s x%.1f   Yukseklik x%.1f"):format(tut.denge and "ACIK" or "KAPALI", tut.dk, tut.yk)
+  if gimbal then
+    local sinir = math.max(math.abs(tut.ip), math.abs(tut.ir)) > DENGE_I_MAX * 0.95
+    l[#l + 1] = ("Agirlik duzeltme: burun %+.2f yatis %+.2f"):format(tut.ip, tut.ir)
+      .. (sinir and "  SINIRDA!" or "")
+  end
   local kaynakP = H.ileri and "hiz sensoru" or (Y.t and Y.hdg and Y.kaynak) or nil
   if H.ileri then l[#l + 1] = ("Hiz: ileri %+.1f  sag %+.1f blok/sn  yan duzeltme x%.2f %+.2f"):format(H.ileri, H.yan, tut.yanG, tut.iy or 0)
     .. (tut.yanSay and (" (isaret %d kez cevrildi)"):format(tut.yanSay) or "") end
@@ -1408,7 +1424,9 @@ local ok, err = pcall(function()
   parallel.waitForAny(table.unpack(isler))
 end)
 hepsiniKapat()
-cfg.hover = tut.hover; cfg.yanG = tut.yanG; cfgYaz(cfg)
+cfg.hover = tut.hover; cfg.yanG = tut.yanG
+if tut.iyiTrim then cfg.trimP, cfg.trimR = tut.iyiTrim[1], tut.iyiTrim[2] end
+cfgYaz(cfg)
 term.clear(); term.setCursorPos(1, 1)
 print("Thruster'lar durduruldu.")
 if not ok then printError(err) end
