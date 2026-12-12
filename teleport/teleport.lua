@@ -24,9 +24,7 @@ local cfg = {
   btnW = nil,        -- dugme genisligi; nil ise sutunlara gore hesaplanir
   btnH = 3,          -- dugme yuksekligi
   redstone = nil,    -- ornek "back": koyduktan sonra bu yandan kisa sinyal verir
-  wait = 15,
-  last = nil,        -- en son isinlanilan contraption'in anahtari
-  lastLabel = nil,   -- ve o anki ismi         -- dispenser bosalana kadar en fazla bu kadar saniye bekle
+  wait = 15,         -- dispenser bosalana kadar en fazla bu kadar saniye bekle
   names = {},        -- [anahtar] = isim
 }
 
@@ -74,8 +72,11 @@ local LATIN = setmetatable({
   ["\231"] = "c", ["\246"] = "o", ["\252"] = "u",
 }, { __index = function() return "?" end })
 
-local items = {}        -- { slot, key, label }
-local detailCache = {}  -- [slot.."|"..name.."|"..nbt] = displayName
+-- Barrelda bir kez gorulen her contraption hatirlanir (yalniz bellekte; bilgisayar
+-- yeniden baslayinca liste sifirlanir). Barrelda olmayan listede kalir ama basilamaz.
+local items = {}        -- { key, label, present, slot }
+local byKey = {}        -- [key] = items'taki kayit
+local detailCache = {}  -- [slot.."|"..key] = displayName
 
 -- Ayni turden contraption'lari ayirmak icin nbt ozeti kullanilir; yoksa slot numarasi.
 local function itemKey(it, slot)
@@ -83,39 +84,47 @@ local function itemKey(it, slot)
   return it.name .. "|slot" .. slot
 end
 
+local function cleanLabel(s)
+  return (s:gsub("[\128-\255]", LATIN):gsub("[^%w%p ]", "?"))
+end
+
 local function scan()
   local ok, list = pcall(barrel.list)
   if not ok or type(list) ~= "table" then return false end
-  local out, seen = {}, {}
+  local seen, dup = {}, {}
   local slots = {}
   for slot in pairs(list) do slots[#slots + 1] = slot end
   table.sort(slots)
+  for _, e in ipairs(items) do e.present, e.slot = false, nil end
   for _, slot in ipairs(slots) do
     local it = list[slot]
     local key = itemKey(it, slot)
+    dup[key] = (dup[key] or 0) + 1
+    if dup[key] > 1 then key = key .. "#" .. dup[key] end
     local ck = slot .. "|" .. key
     local dn = detailCache[ck]
     if dn == nil then
       local okd, d = pcall(barrel.getItemDetail, slot)
       dn = (okd and d and d.displayName) or it.name
       detailCache[ck] = dn
-      seen[ck] = true
-    else
-      seen[ck] = true
     end
-    local label = cfg.names[key]
-    if not label and not DEFAULT_NAMES[dn] then label = dn end
-    out[#out + 1] = { slot = slot, key = key, label = label }
+    seen[ck] = true
+    local e = byKey[key]
+    if not e then
+      e = { key = key }
+      items[#items + 1] = e
+      byKey[key] = e
+    end
+    e.present, e.slot, e.dn = true, slot, dn
   end
   for ck in pairs(detailCache) do
     if not seen[ck] then detailCache[ck] = nil end
   end
-  -- isimsizlere sira numarasi ver
-  for i, e in ipairs(out) do
-    if not e.label then e.label = "Kontrapsiyon " .. i end
-    e.label = e.label:gsub("[\128-\255]", LATIN):gsub("[^%w%p ]", "?")
+  for i, e in ipairs(items) do
+    local label = cfg.names[e.key]
+    if not label and e.dn and not DEFAULT_NAMES[e.dn] then label = e.dn end
+    e.label = cleanLabel(label or ("Kontrapsiyon " .. i))
   end
-  items = out
   return true
 end
 
@@ -131,10 +140,22 @@ end
 local page = 1
 local status, statusCol = "", colors.lightGray
 local busy = nil        -- { label, t0 }
-local flash = nil       -- secilen satirin slotu
+local lastKey = nil     -- en son isinlanilan (yalniz bellekte)
+local flash = nil       -- secilen contraption'in anahtari
 local buttons = {}      -- { x1, y1, x2, y2, action }
 
-local function setStatus(s, c) status, statusCol = s, c or colors.lightGray end
+local statusUntil = nil -- gecici uyarinin bitis zamani
+local function setStatus(s, c, temp)
+  status, statusCol = s, c or colors.lightGray
+  statusUntil = temp and (os.clock() + 3) or nil
+end
+
+-- Gecici uyari bitince: son isinlanilan yer ya da "Hazir"
+local function restoreStatus()
+  if not statusUntil or os.clock() < statusUntil or busy then return end
+  local e = lastKey and byKey[lastKey]
+  if e then setStatus("Son: " .. e.label, colors.yellow) else setStatus("Hazir") end
+end
 
 -- Kahve/gri tonlar: monitorun paletini degistirir (sadece bu monitorde).
 local PALETTE = {
@@ -228,9 +249,10 @@ local function draw()
     local y1 = top + math.floor(k / cols) * (bh + gy)
     local x2, y2 = x1 + bw - 1, y1 + bh - 1
     local bg, fg = colors.brown, colors.white
-    if cfg.last == e.key then fg = colors.yellow end
+    if lastKey == e.key then fg = colors.yellow end
     if busy then bg, fg = colors.gray, colors.lightGray end
-    if flash == e.slot then bg, fg = colors.orange, colors.black end
+    if not e.present then bg, fg = colors.gray, colors.lightGray end
+    if flash == e.key then bg, fg = colors.orange, colors.black end
     fill(x1, y1, x2, y2, bg)
     center(y1 + math.floor((bh - 1) / 2), fitText(e.label, bw - 2), fg, bg, x1 + 1, x2 - 1)
     buttons[#buttons + 1] = { x1, y1, x2, y2, { "go", i } }
@@ -260,7 +282,7 @@ end
 
 local function send(e)
   if not dispenserEmpty() then
-    setStatus("Dispenser dolu, bekle", colors.orange)
+    setStatus("Dispenser dolu, bekle", colors.orange, true)
     return
   end
   local ok, n = pcall(barrel.pushItems, dispName, e.slot, 1)
@@ -278,9 +300,8 @@ local function send(e)
     redstone.setOutput(cfg.redstone, false)
   end
   busy = { label = e.label, t0 = os.clock() }
-  cfg.last, cfg.lastLabel = e.key, e.label
-  saveCfg()
-  flash = e.slot
+  lastKey = e.key
+  flash = e.key
   setStatus("Isinlaniyor: " .. e.label, colors.orange)
 end
 
@@ -314,6 +335,7 @@ local function monitorLoop()
     if ev == "timer" and a == timer then
       scan()
       updateBusy()
+      restoreStatus()
       draw()
       timer = os.startTimer(busy and 0.5 or 2)
     elseif ev == "timer" and a == anim then
@@ -328,7 +350,8 @@ local function monitorLoop()
             page = page + act[2]
           elseif act[1] == "go" and not busy then
             local e = items[act[2]]
-            if e then send(e) end
+            if e and e.present then send(e)
+            elseif e then setStatus("Barrelda degil: " .. e.label, colors.orange, true) end
           elseif busy then
             setStatus("Bekle: " .. busy.label, colors.orange)
           end
@@ -380,7 +403,7 @@ end
 
 pickScale()
 setPalette(true)
-if cfg.lastLabel then setStatus("Son: " .. cfg.lastLabel, colors.yellow) else setStatus("Hazir") end
+setStatus("Hazir")
 parallel.waitForAny(monitorLoop, termLoop)
 setPalette(false)
 mon.setBackgroundColor(colors.black)

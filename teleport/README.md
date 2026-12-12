@@ -6,9 +6,12 @@ dokununca o contraption dispenser'a konur. Dispenser onu atar, birkaç saniye so
 barrel'a geri getirir. Program bu sırada düğmeleri gri yapar ve dispenser boşalana kadar
 yeni seçim almaz.
 
-En son ışınlanılan yer düğmede sarı yazıyla `> Ev <` diye görünür, altta da `Son: Ev` yazar. Bu bilgi
-`/teleport.cfg`'ye kaydedilir, bilgisayar yeniden açılınca da durur. Renkler kahve/gri tonlardadır
-(program yalnız kendi monitörünün paletini değiştirir).
+Barrel'da bir kez görülen her contraption hatırlanır. Barrel'dan çıkınca (ışınlanmada ya da elle
+alınınca) listede gri olarak kalır ve basılamaz; barrel'a geri konunca yeniden basılabilir. Bu liste
+yalnız bellektedir: bilgisayar yeniden başlayınca silinir ve o an barrel'da olanlarla yeniden başlar.
+
+En son ışınlanılan yerin tuşu sarı yazılır, altta da `Son: Ev` yazar. Bu da yeniden başlayınca silinir.
+Renkler kahve/gri tonlardadır (program yalnız kendi monitörünün paletini değiştirir).
 
 ## Kurulum
 
@@ -47,8 +50,11 @@ En sağlam yol contraption'ları örste isimlendirmek. Bilgisayar klavyesinden d
 | `sil 2` | Verilen adı siler |
 | `cik` | Programı kapatır |
 
-Not: Bilgisayarda verilen isim eşyanın NBT özetine bağlanır. Mod bu özeti vermezse isim barrel'daki
-slota bağlanır; contraption geri dönünce başka slota düşerse isim kayabilir. Bu yüzden örs önerilir.
+Bilgisayarda verilen isimler `/teleport.cfg`'ye kaydedilir ve yeniden başlayınca silinmez.
+
+Not: Contraption'lar eşyanın NBT özetiyle ayırt edilir. CC bu özeti vermezse barrel'daki slota göre
+ayırt edilir; contraption geri dönünce başka slota düşerse yeni bir tuş gibi görünür, eskisi gri kalır.
+Bu durumda bilgisayarı yeniden başlatmak listeyi temizler.
 Monitöre yazılan metinde Türkçe karakter olamaz (CC fontunda yok). Ö, Ü, Ç harfleri O, U, C olarak
 yazılır. Ş, Ğ, ı ise CC'den zaten `?` olarak gelir; örste bu harfleri kullanma.
 
