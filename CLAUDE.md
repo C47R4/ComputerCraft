@@ -38,6 +38,7 @@ onu git söyler. Kodda zaten yazan API listelerini de buraya kopyalama.
 | `hivemind/` | Kontrolcü + turtle sürüsüyle maden sistemi, monitör paneli, karakol sunucusu, simülatör (`tools/sim.lua`) |
 | `cepos/` | Pocket computer işletim sistemi CepOS (servisler + uygulamalar). `cepos/test/` oyun dışı testler |
 | `drone/` | Tilt-rotor kargo drone (`drone.lua`), pervane pod'ları, eski kumanda (`remote.lua`) |
+| `teleport/` | Monitörden contraption seçip dispenser'a koyan ışınlanma/asansör kontrolcüsü |
 | `arac/arac.lua` | 16 Redstone Link'li thruster gemisi. Cepten `arac kumanda <id>` ile sürülür |
 | `mods/ccredstonelinkbridge/` | Bridge modunun kişisel Java çatalı (kalıcı sinyal, `setSignals`, watchdog) |
 | `storage_server.lua` | `storage_data_ping` sorgusuna doluluk yüzdeleriyle cevap verir |
@@ -53,6 +54,7 @@ onu git söyler. Kodda zaten yazan API listelerini de buraya kopyalama.
 | `kargo_drone_pod` | drone → pod | `drone/pod.lua` |
 | `storage_data_ping` | cep → depo sunucusu | Broadcast; cevap `{ {name, value}, ... }` |
 | `arac`, `arac_durum` | cep ↔ gemi | `arac/arac.lua` |
+| `teleport` | cep ↔ ışınlanma bilgisayarı | `teleport/teleport.lua`'nın başında |
 
 ## Test
 
