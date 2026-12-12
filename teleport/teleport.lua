@@ -1,0 +1,342 @@
+-- Isinlanma / asansor kontrolcusu
+-- Barreldaki minecart contraption'lari monitorde listeler. Dokunulani dispensera koyar.
+-- Dispenser contraption'i atar, birkac saniye sonra hopper onu barrela geri dondurur.
+--
+-- Baglanti: barrel ve dispenser kablolu modemle (wired modem + kablo) bilgisayara bagli olmali.
+-- Monitor yanda ya da ayni agda olabilir.
+--
+-- Bilgisayar klavyesinden komutlar:
+--   ad <no> <isim>   o siradaki contraption'a isim ver (kaydedilir)
+--   sil <no>         verilen ismi sil
+--   liste            numaralari yazdir
+--   cik              programi kapat
+
+local CFG_FILE = "/teleport.cfg"
+local DEFAULT_NAMES = { ["Minecart Contraption"] = true, ["Minecart"] = true }
+
+local cfg = {
+  barrel = nil,      -- peripheral adi; nil ise kendisi bulur
+  dispenser = nil,
+  monitor = nil,
+  title = "ISINLANMA", -- monitordeki baslik (ornek "ASANSOR")
+  scale = nil,       -- monitor yazi boyutu; nil ise otomatik
+  redstone = nil,    -- ornek "back": koyduktan sonra bu yandan kisa sinyal verir
+  wait = 15,         -- dispenser bosalana kadar en fazla bu kadar saniye bekle
+  names = {},        -- [anahtar] = isim
+}
+
+local function loadCfg()
+  if not fs.exists(CFG_FILE) then return end
+  local f = fs.open(CFG_FILE, "r")
+  local t = textutils.unserialize(f.readAll() or "")
+  f.close()
+  if type(t) == "table" then
+    for k, v in pairs(t) do cfg[k] = v end
+    if type(cfg.names) ~= "table" then cfg.names = {} end
+  end
+end
+
+local function saveCfg()
+  local f = fs.open(CFG_FILE, "w")
+  f.write(textutils.serialize(cfg))
+  f.close()
+end
+
+local function findByType(name, ...)
+  if name and peripheral.isPresent(name) then return peripheral.wrap(name), name end
+  for _, t in ipairs({ ... }) do
+    local p = peripheral.find(t)
+    if p then return p, peripheral.getName(p) end
+  end
+end
+
+loadCfg()
+
+local barrel, barrelName = findByType(cfg.barrel, "minecraft:barrel")
+local disp, dispName = findByType(cfg.dispenser, "minecraft:dispenser")
+local mon, monName = findByType(cfg.monitor, "monitor")
+if not barrel then error("Barrel bulunamadi. Kablolu modemle bagla.", 0) end
+if not disp then error("Dispenser bulunamadi. Kablolu modemle bagla.", 0) end
+if not mon then error("Monitor bulunamadi.", 0) end
+
+-- ---------------------------------------------------------------------------
+-- Barrel icerigi
+
+local items = {}        -- { slot, key, label }
+local detailCache = {}  -- [slot.."|"..name.."|"..nbt] = displayName
+
+-- Ayni turden contraption'lari ayirmak icin nbt ozeti kullanilir; yoksa slot numarasi.
+local function itemKey(it, slot)
+  if it.nbt then return it.name .. "|" .. it.nbt end
+  return it.name .. "|slot" .. slot
+end
+
+local function scan()
+  local ok, list = pcall(barrel.list)
+  if not ok or type(list) ~= "table" then return false end
+  local out, seen = {}, {}
+  local slots = {}
+  for slot in pairs(list) do slots[#slots + 1] = slot end
+  table.sort(slots)
+  for _, slot in ipairs(slots) do
+    local it = list[slot]
+    local key = itemKey(it, slot)
+    local ck = slot .. "|" .. key
+    local dn = detailCache[ck]
+    if dn == nil then
+      local okd, d = pcall(barrel.getItemDetail, slot)
+      dn = (okd and d and d.displayName) or it.name
+      detailCache[ck] = dn
+      seen[ck] = true
+    else
+      seen[ck] = true
+    end
+    local label = cfg.names[key]
+    if not label and not DEFAULT_NAMES[dn] then label = dn end
+    out[#out + 1] = { slot = slot, key = key, label = label }
+  end
+  for ck in pairs(detailCache) do
+    if not seen[ck] then detailCache[ck] = nil end
+  end
+  -- isimsizlere sira numarasi ver
+  for i, e in ipairs(out) do
+    if not e.label then e.label = "Kontrapsiyon " .. i end
+    e.label = e.label:gsub("[^%w%p ]", "?")
+  end
+  items = out
+  return true
+end
+
+local function dispenserEmpty()
+  local ok, list = pcall(disp.list)
+  if not ok or type(list) ~= "table" then return false end
+  return next(list) == nil
+end
+
+-- ---------------------------------------------------------------------------
+-- Monitor
+
+local page = 1
+local status, statusCol = "", colors.lightGray
+local busy = nil        -- { label, t0 }
+local flash = nil       -- secilen satirin slotu
+local buttons = {}      -- { x1, y1, x2, y2, action }
+
+local function setStatus(s, c) status, statusCol = s, c or colors.lightGray end
+
+local function pickScale()
+  if cfg.scale then mon.setTextScale(cfg.scale) return end
+  mon.setTextScale(1)
+  local w, h = mon.getSize()
+  if w < 20 or h < 8 then mon.setTextScale(0.5) end
+end
+
+local function center(y, text, fg, bg, x1, x2)
+  local w = select(1, mon.getSize())
+  x1, x2 = x1 or 1, x2 or w
+  if #text > x2 - x1 + 1 then text = text:sub(1, x2 - x1 + 1) end
+  mon.setCursorPos(x1 + math.floor((x2 - x1 + 1 - #text) / 2), y)
+  if bg then mon.setBackgroundColor(bg) end
+  if fg then mon.setTextColor(fg) end
+  mon.write(text)
+end
+
+local function fill(x1, y1, x2, y2, bg)
+  mon.setBackgroundColor(bg)
+  local line = string.rep(" ", x2 - x1 + 1)
+  for y = y1, y2 do
+    mon.setCursorPos(x1, y)
+    mon.write(line)
+  end
+end
+
+local function draw()
+  local w, h = mon.getSize()
+  buttons = {}
+  mon.setBackgroundColor(colors.black)
+  mon.clear()
+
+  -- baslik
+  fill(1, 1, w, 1, colors.gray)
+  center(1, cfg.title or "ISINLANMA", colors.yellow, colors.gray)
+
+  -- alt bilgi satiri
+  fill(1, h, w, h, colors.black)
+  center(h, status, statusCol, colors.black)
+
+  local top, bottom = 3, h - 2
+  local area = bottom - top + 1
+  -- hepsini tek sayfaya sigdiran en buyuk dugme boyunu sec
+  local rowH, gap, perPage
+  for _, l in ipairs({ { 3, 1 }, { 1, 1 }, { 1, 0 } }) do
+    rowH, gap = l[1], l[2]
+    perPage = math.max(1, math.floor((area + gap) / (rowH + gap)))
+    if perPage >= #items then break end
+  end
+  if perPage < #items then
+    -- sayfa oklarina yer ac
+    bottom = h - 3
+    area = bottom - top + 1
+    perPage = math.max(1, math.floor((area + gap) / (rowH + gap)))
+  end
+  local pages = math.max(1, math.ceil(#items / perPage))
+  if page > pages then page = pages end
+  if page < 1 then page = 1 end
+
+  if #items == 0 then
+    center(math.floor(h / 2), "Barrel bos", colors.lightGray, colors.black)
+  end
+
+  local first = (page - 1) * perPage + 1
+  for i = first, math.min(#items, first + perPage - 1) do
+    local e = items[i]
+    local y1 = top + (i - first) * (rowH + gap)
+    local y2 = y1 + rowH - 1
+    local bg = (gap == 0 and i % 2 == 0) and colors.cyan or colors.blue
+    if busy then bg = colors.gray end
+    if flash == e.slot then bg = colors.lime end
+    fill(2, y1, w - 1, y2, bg)
+    center(y1 + math.floor(rowH / 2), e.label, colors.white, bg, 2, w - 1)
+    buttons[#buttons + 1] = { 2, y1, w - 1, y2, { "go", i } }
+  end
+
+  -- sayfa oklari
+  if pages > 1 then
+    local y = h - 2
+    fill(1, y, w, y, colors.black)
+    if page > 1 then
+      mon.setCursorPos(2, y); mon.setBackgroundColor(colors.gray); mon.setTextColor(colors.white)
+      mon.write(" < ")
+      buttons[#buttons + 1] = { 1, y, 5, y, { "page", -1 } }
+    end
+    center(y, page .. "/" .. pages, colors.lightGray, colors.black)
+    if page < pages then
+      mon.setCursorPos(w - 3, y); mon.setBackgroundColor(colors.gray); mon.setTextColor(colors.white)
+      mon.write(" > ")
+      buttons[#buttons + 1] = { w - 4, y, w, y, { "page", 1 } }
+    end
+  end
+  mon.setBackgroundColor(colors.black)
+end
+
+-- ---------------------------------------------------------------------------
+-- Gonderme
+
+local function send(e)
+  if not dispenserEmpty() then
+    setStatus("Dispenser dolu, bekle", colors.orange)
+    return
+  end
+  local ok, n = pcall(barrel.pushItems, dispName, e.slot, 1)
+  if not ok or not n or n < 1 then
+    local ok2, n2 = pcall(disp.pullItems, barrelName, e.slot, 1)
+    if ok2 and n2 and n2 > 0 then ok, n = true, n2
+    else
+      setStatus("Aktarilamadi! Kablolu modem?", colors.red)
+      return
+    end
+  end
+  if cfg.redstone then
+    redstone.setOutput(cfg.redstone, true)
+    sleep(0.2)
+    redstone.setOutput(cfg.redstone, false)
+  end
+  busy = { label = e.label, t0 = os.clock() }
+  flash = e.slot
+  setStatus("Isinlaniyor: " .. e.label, colors.lime)
+end
+
+local function updateBusy()
+  if not busy then return end
+  local gone = dispenserEmpty()
+  if gone and os.clock() - busy.t0 > 1 then
+    setStatus("Hazir", colors.lightGray)
+    busy, flash = nil, nil
+  elseif os.clock() - busy.t0 > (cfg.wait or 15) then
+    setStatus("Dispenser bosalmadi!", colors.orange)
+    busy, flash = nil, nil
+  end
+end
+
+-- ---------------------------------------------------------------------------
+-- Dongu
+
+local function printList()
+  print("Barreldaki contraption'lar:")
+  for i, e in ipairs(items) do
+    print(("%2d) %s"):format(i, e.label))
+  end
+end
+
+local function monitorLoop()
+  local timer = os.startTimer(0)
+  while true do
+    local ev, a, b, c = os.pullEvent()
+    if ev == "timer" and a == timer then
+      scan()
+      updateBusy()
+      draw()
+      timer = os.startTimer(busy and 0.5 or 2)
+    elseif ev == "monitor_touch" and a == monName then
+      for _, bt in ipairs(buttons) do
+        if b >= bt[1] and b <= bt[3] and c >= bt[2] and c <= bt[4] then
+          local act = bt[5]
+          if act[1] == "page" then
+            page = page + act[2]
+          elseif act[1] == "go" and not busy then
+            local e = items[act[2]]
+            if e then send(e) end
+          elseif busy then
+            setStatus("Bekle: " .. busy.label, colors.orange)
+          end
+          break
+        end
+      end
+      draw()
+    elseif ev == "monitor_resize" or ev == "peripheral" or ev == "peripheral_detach" then
+      pickScale()
+      draw()
+    end
+  end
+end
+
+local function termLoop()
+  term.clear()
+  term.setCursorPos(1, 1)
+  print("Isinlanma secici calisiyor.")
+  print("Barrel: " .. barrelName .. "  Dispenser: " .. dispName)
+  print("Komutlar: ad <no> <isim> | sil <no> | liste | cik")
+  scan()
+  printList()
+  while true do
+    write("> ")
+    local line = read()
+    local cmd, rest = line:match("^%s*(%S+)%s*(.-)%s*$")
+    if cmd == "cik" then return
+    elseif cmd == "liste" then scan(); printList()
+    elseif cmd == "ad" then
+      local no, name = rest:match("^(%d+)%s+(.+)$")
+      local e = no and items[tonumber(no)]
+      if e then
+        cfg.names[e.key] = name
+        saveCfg(); scan(); draw()
+        print("Kaydedildi: " .. no .. " = " .. name)
+      else print("Kullanim: ad <no> <isim>") end
+    elseif cmd == "sil" then
+      local e = items[tonumber(rest) or -1]
+      if e then
+        cfg.names[e.key] = nil
+        saveCfg(); scan(); draw()
+        print("Silindi.")
+      else print("Kullanim: sil <no>") end
+    elseif cmd then
+      print("Bilinmeyen komut")
+    end
+  end
+end
+
+pickScale()
+setStatus("Hazir")
+parallel.waitForAny(monitorLoop, termLoop)
+mon.setBackgroundColor(colors.black)
+mon.clear()
