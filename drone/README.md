@@ -80,24 +80,24 @@ Hız motoru ana gövdedeyse pod gerekmez; kurulum onu doğrudan bulur.
    - `3` dediğiniz motoru vinç olarak seçebilirsiniz.
    - Kumanda cep bilgisayarı ID'lerini sorar (boş bırakırsanız herkes kumanda edebilir).
 4. `drone` ile başlatın (yeniden açılışta kendiliğinden başlar). Cep bilgisayarında uygulama
-   kendiliğinden açılır: **4 DRONE**.
+   kendiliğinden açılır: **6 DRONE**.
 5. Swivel bearing olmayan kanatların açısı hesapla takip edilir ve zamanla biraz kayabilir.
    Kanatlar eğik kalırsa drone yerdeyken `drone sifirla` çalıştırın: her köşede ok tuşlarıyla
    kanadı dikleştirip Enter'a basın.
 
 ## Cep bilgisayarı (telefon) kumandası
 
-Drone, madencilerle gelen cep bilgisayarı uygulamasıyla (`personel_computer.lua`) kumanda edilir.
-Uygulama **madenci sistemi (hivemind) olmadan da çalışır**; kontrolcü bulunamazsa madenci takip
-bölümü "kontrolcu yok" der, harita / depo / drone bölümleri normal çalışır.
+Drone, cep bilgisayarı işletim sistemi **CepOS**'un (`cepos/`) DRONE uygulamasıyla kumanda edilir.
+CepOS **madenci sistemi (hivemind) olmadan da çalışır**; kontrolcü bulunamazsa madenci takip
+"kontrolcu yok" der, harita / konumlar / depo / drone normal çalışır.
 
 ```
 wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/drone/install.lua remote
 ```
-(`hivemind/install.lua pocket` aynı uygulamayı kurar.) Gelişmiş pocket + **ender modem** önerilir;
+(CepOS'u kurar; `hivemind/install.lua pocket` ve `cepos/install.lua` de aynısını yapar.) Gelişmiş pocket + **ender modem** önerilir;
 "yanıma çağır" için GPS kulesi gerekir.
 
-- Ana ekranda **4 DRONE**. İlk açılışta drone aranır, listeden seçilir (seçim `/remote.cfg`'de
+- Ana ekranda **6 DRONE**. İlk açılışta drone aranır, listeden seçilir (seçim `/remote.cfg`'de
   saklanır, eski `remote.lua` ile aynı dosya).
 - Panel sadedir:
   - Üstte drone'un **sana uzaklığı** büyük yazılır ("64 BLOK UZAKTA / kuzeydoğu, 17 yukarıda");
@@ -112,7 +112,7 @@ wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/drone/instal
     dronun yerini ev yapma, uçuş kaydı, drone değiştirme. `Backspace` ana panele döner.
 - Klavye kısayolları düğmelerin üstünde yazar ve **sadece o an ekranda görünen düğmeler** için
   çalışır (ana panelde W/A/S/D çalışmaz; DIGER panelinde çalışır).
-- Drone ekranından çıkınca drone 1 sn içinde tuşları bırakılmış sayar (yolculuk, takip ve irtifa
+- DRONE uygulamasından çıkınca (ya da üstüne başka uygulama açılınca) drone 1 sn içinde tuşları bırakılmış sayar (yolculuk, takip ve irtifa
   tutma devam eder).
 - Haritada drone turuncu **D** ile görünür (bağlantı yoksa son bilinen yeri gri). D'ye dokunmak
   onu hedef yapar, tekrar dokunmak drone ekranını açar; `HEDEF` listesinde de **DRONE** var.

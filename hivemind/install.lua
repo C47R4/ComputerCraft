@@ -1,6 +1,7 @@
 -- Hivemind kurulum betigi
 -- Kullanim:
 --   wget run https://raw.githubusercontent.com/C47R4/ComputerCraft/main/hivemind/install.lua [controller|station|miner|loader|pocket] [dal]
+-- pocket: cep bilgisayarina CepOS kurar (cepos/install.lua).
 -- Arguman verilmezse turtle'da "miner" (chunky upgrade varsa otomatik loader), bilgisayarda "controller" kurar.
 -- Ikinci arguman (istege bagli): dosyalarin indirilecegi GitHub dali (varsayilan main).
 local BRANCH = ({ ... })[2] or "main"
@@ -15,17 +16,14 @@ local stationFiles = { "lib/outpost.lua", "station.lua" }
 local role = ({ ... })[1]
 if not role then role = (turtle and "miner") or (pocket and "pocket") or "controller" end
 
--- Cep bilgisayari: tek dosyalik uygulama (madenci takip + depo durumu)
+-- Cep bilgisayari: CepOS isletim sistemi (harita, pusula, konumlar, madenci takip, depo, drone)
 if role == "pocket" then
-  local res, err = http.get(ROOT .. "personel_computer.lua")
+  local res, err = http.get(ROOT .. "cepos/install.lua")
   if not res then error("Indirilemedi: " .. tostring(err), 0) end
   local body = res.readAll()
   res.close()
-  local f = fs.open("/pocket_app.lua", "w"); f.write(body); f.close()
-  f = fs.open("/startup.lua", "w"); f.write('shell.run("/pocket_app.lua")\n'); f.close()
-  print("Cep uygulamasi kuruldu. Yeniden baslatiliyor...")
-  os.sleep(1)
-  os.reboot()
+  local fn = assert(load(body, "@cepos/install.lua", "t", _ENV))
+  fn(BRANCH)   -- indirir, kurar ve yeniden baslatir
   return
 end
 if role ~= "controller" and role ~= "miner" and role ~= "loader" and role ~= "station" then

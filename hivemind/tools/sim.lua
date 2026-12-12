@@ -187,7 +187,9 @@ local function makeComputer(opts)
   end
   cos.epoch = function() return math.floor(NOW * 1000) end
   cos.clock = function() return NOW end
-  cos.time = function() return 0 end
+  -- oyun ici saat: 1 gun = 1200 sn (20 dk), sim 06:00'da baslar
+  cos.time = function() return (6 + NOW / 50) % 24 end
+  cos.day = function() return 1 + math.floor((NOW + 300) / 1200) end
   cos.date = function() return string.format("%07.2f", NOW) end
   cos.getComputerID = function() return c.id end
   cos.getComputerLabel = function() return c.label end
@@ -242,7 +244,11 @@ local function makeComputer(opts)
   end
   env.fs = fsapi
 
-  env.textutils = { serialize = serialize, unserialize = unserialize, formatTime = function() return "" end }
+  env.textutils = { serialize = serialize, unserialize = unserialize, formatTime = function(t, h24)
+    local h, m = math.floor(t), math.floor((t % 1) * 60)
+    if h24 then return string.format("%d:%02d", h, m) end
+    return string.format("%d:%02d %s", (h + 11) % 12 + 1, m, h < 12 and "AM" or "PM")
+  end }
 
   -- peripherals
   -- Monitor: ekrani bir tamponda tutar (SIM_MON=GxY ile boyut; ekran goruntusu: dumpScreen)
@@ -577,7 +583,15 @@ local function makeComputer(opts)
   end
   env.dofile = function(p) local f = assert(loadfile(rp(p), "t", env)); return f() end
 
-  local mainF = assert(loadfile(SRC .. "/" .. opts.program, "t", env))
+  local mainF
+  if opts.cepos then
+    -- CepOS: isletim sistemi dosyalari bilgisayarin kendi diskine kopyalanir, boot.lua acilir
+    os.execute("mkdir -p '" .. c.files .. "' && rm -rf '" .. c.files .. "/cepos' && cp -r '" .. opts.cepos .. "' '" .. c.files .. "/cepos'")
+    env.shell = { getRunningProgram = function() return "cepos/boot.lua" end }
+    mainF = assert(loadfile(c.files .. "/cepos/boot.lua", "t", env))
+  else
+    mainF = assert(loadfile(SRC .. "/" .. opts.program, "t", env))
+  end
   c.co = coroutine.create(function() return mainF() end)
   c.filter = nil
   table.insert(c.events, { n = 0 })
@@ -686,10 +700,11 @@ local station = makeComputer({ program = "station.lua", label = "karakol", wired
 local pocket
 -- {zaman, etiket}: etiket ekranda aranir ("#n" = n. eslesme, "@x,y" = koordinat, "drag:x,y>x2,y2")
 POCKET_TOUCHES, POCKET_SCREENS = {}, {}
+local CEPOS_DIR = SRC .. "/../cepos"   -- cep bilgisayari isletim sistemi
 local function pseq(t0, list, which) for i, l in ipairs(list) do POCKET_TOUCHES[#POCKET_TOUCHES + 1] = { t0 + i * 0.6, l, which } end end
 local function pshot(t, tag, which) POCKET_SCREENS[#POCKET_SCREENS + 1] = { t, tag, which } end
+-- CepOS senaryosu: harita, hedef, pusula, konum ekleme, madenci takip, depo, sistem
 pshot(3, "01_home_ariyor")
--- harita uygulamasi: sen (GPS) ortada, hedef sec, yol tarifi
 pseq(25, { "1 HARITA" })
 pshot(32, "02_harita_ben")
 pseq(33, { "HEDEF" })
@@ -697,38 +712,49 @@ pshot(35, "03_hedef_sec")
 pseq(36, { "#4 " })
 pshot(38, "04_harita_hedef")
 pseq(39, { "YOL" })
-pshot(41, "05_yol_tarifi")
+pshot(41, "05_pusula")
 -- 42-46 arasi pocket doguya yurur (POCKET_EVENTS): ok yurume yonune gore doner
-pshot(48, "06_yol_yururken")
+pshot(48, "06_pusula_yururken")
 pseq(49, { " HARITA ", "x1" })
 pshot(52, "07_harita_x2")
 pseq(53, { "x2", "drag:13,10>18,10" })
 pshot(56, "08_harita_kaydir")
 pseq(57, { "@6,10" })
 pshot(58.5, "09_harita_hucre")
+pseq(59, { "+KONUM", "type:Kamp" })
+pshot(61, "10_konum_formu")
+pseq(61.2, { " KAYDET " })
+pshot(63, "11_harita_konum_hedef")
+pseq(64, { "<", "3 KONUMLAR" })
+pshot(66, "12_konumlar")
+pseq(67, { "Kamp" })
+pshot(69, "13_konum_ayrinti")
+pseq(70, { "<", "<" })
 -- madenci takipten haritaya
-pseq(300, { "<", "2 MADENCI", "alpha" })
-pshot(303, "10_ekip_alpha")
+pseq(300, { "4 MADENCI", "alpha" })
+pshot(303, "14_ekip_alpha")
 pseq(304, { "HARITADA GOSTER" })
-pshot(307, "11_harita_ekipten")
+pshot(307, "15_harita_ekipten")
 pseq(308, { "@14,10" })
-pshot(310, "12_turtle_haritadan")
+pshot(310, "16_turtle_haritadan")
 pseq(311, { "<" })
-pshot(313, "13_geri_harita")
+pshot(313, "17_geri_madenci")
 -- kayip turtle (#12, 1000-1180 arasi sinyal yok) -> yol tarifi -> harita
-pseq(1070, { "<", "<", "<", "2 MADENCI", " LISTE ", "#12 " })
-pshot(1075, "14_turtle_kayip")
+pseq(1070, { "<", "4 MADENCI", " LISTE ", "#12 " })
+pshot(1075, "18_turtle_kayip")
 pseq(1075.5, { "YOL TARIFI" })
-pshot(1077, "15_yol_kayip")
+pshot(1077, "19_pusula_kayip")
 pseq(1077.5, { " HARITA " })
-pshot(1079, "16_harita_kayip")
-pseq(1420, { "<", "<", "<", "<", "3 DEPO" })
-pshot(1427, "18_depo")
-pseq(1428, { "<" })
-pshot(1430, "19_home")
+pshot(1079, "20_harita_kayip")
+pseq(1420, { "<", "<", "<", "<", "5 DEPO" })
+pshot(1424, "21_depo")
+pseq(1425, { "<", "7 SISTEM" })
+pshot(1428, "22_sistem")
+pseq(1428.5, { "<" })
+pshot(1430, "23_home")
 -- cevrimdisi: ikinci pocket ilkinin diskiyle acilir, kontrolcu susmusken harita diskten gelmeli
 pseq(1441, { "1 HARITA" }, 2)
-pshot(1446, "20_cevrimdisi_harita", 2)
+pshot(1446, "24_cevrimdisi_harita", 2)
 local pocket2
 POCKET_EVENTS = {
   { 42, function() pocket.pos = { x = 20, y = 60, z = 3 } end },
@@ -736,7 +762,7 @@ POCKET_EVENTS = {
   { 45, function() pocket.pos = { x = 24, y = 60, z = 2 } end },
   { 1440, function()
     computers[1].frozen = true
-    pocket2 = makeComputer({ program = "../personel_computer.lua", label = "cep2", pocket = true, verbose = true, pos = { x = 18, y = 60, z = 3 } })
+    pocket2 = makeComputer({ cepos = CEPOS_DIR, label = "cep2", pocket = true, verbose = true, pos = { x = 18, y = 60, z = 3 } })
     os.execute("cp -r " .. pocket.files .. "/pmap " .. pocket2.files .. "/")
     print(string.format("[%7.2f] OLAY: kontrolcu donduruldu, pocket2 acildi (ayni disk)", NOW))
   end },
@@ -752,7 +778,7 @@ for i = 0, 3 do
   tlist[#tlist + 1] = makeComputer({ program = "agent.lua", turtle = true, kind = "loader", pos = { x = i * 2 + 1, y = 61, z = 3 }, dir = 2, fuel = 2000 })
 end
 
-pocket = makeComputer({ program = "../personel_computer.lua", label = "cep", pocket = true, verbose = true, pos = { x = 18, y = 60, z = 3 } })
+pocket = makeComputer({ cepos = CEPOS_DIR, label = "cep", pocket = true, verbose = true, pos = { x = 18, y = 60, z = 3 } })
 
 ------------------------------------------------------------ kernel
 local function runComputer(c)
@@ -842,6 +868,12 @@ local function pocketTouch(label, pocket)
     click(x2, y2, "mouse_drag")
     click(x2, y2, "mouse_up")
     print(string.format("[%7.2f] POCKET DRAG %s", NOW, label))
+    return
+  end
+  local typed = label:match("^type:(.*)$")
+  if typed then
+    for ch in typed:gmatch(".") do table.insert(pocket.events, { "char", ch, n = 2 }) end
+    print(string.format("[%7.2f] POCKET TYPE %s", NOW, typed))
     return
   end
   local px, py = label:match("^@(%d+),(%d+)$")
