@@ -21,7 +21,9 @@ local cfg = {
   title = "ISINLANMA", -- monitordeki baslik (ornek "ASANSOR")
   scale = nil,       -- monitor yazi boyutu; nil ise otomatik
   redstone = nil,    -- ornek "back": koyduktan sonra bu yandan kisa sinyal verir
-  wait = 15,         -- dispenser bosalana kadar en fazla bu kadar saniye bekle
+  wait = 15,
+  last = nil,        -- en son isinlanilan contraption'in anahtari
+  lastLabel = nil,   -- ve o anki ismi         -- dispenser bosalana kadar en fazla bu kadar saniye bekle
   names = {},        -- [anahtar] = isim
 }
 
@@ -62,6 +64,13 @@ if not mon then error("Monitor bulunamadi.", 0) end
 -- ---------------------------------------------------------------------------
 -- Barrel icerigi
 
+-- CC, Latin-1 harfleri tek bayt verir (O umlaut = 214). Monitore ASCII karsiligini yaz.
+-- s, g, i (noktasiz) gibi harfler CC'den zaten "?" olarak gelir.
+local LATIN = setmetatable({
+  ["\199"] = "C", ["\214"] = "O", ["\220"] = "U",
+  ["\231"] = "c", ["\246"] = "o", ["\252"] = "u",
+}, { __index = function() return "?" end })
+
 local items = {}        -- { slot, key, label }
 local detailCache = {}  -- [slot.."|"..name.."|"..nbt] = displayName
 
@@ -101,7 +110,7 @@ local function scan()
   -- isimsizlere sira numarasi ver
   for i, e in ipairs(out) do
     if not e.label then e.label = "Kontrapsiyon " .. i end
-    e.label = e.label:gsub("[^%w%p ]", "?")
+    e.label = e.label:gsub("[\128-\255]", LATIN):gsub("[^%w%p ]", "?")
   end
   items = out
   return true
@@ -123,6 +132,25 @@ local flash = nil       -- secilen satirin slotu
 local buttons = {}      -- { x1, y1, x2, y2, action }
 
 local function setStatus(s, c) status, statusCol = s, c or colors.lightGray end
+
+-- Kahve/gri tonlar: monitorun paletini degistirir (sadece bu monitorde).
+local PALETTE = {
+  [colors.black] = 0x1C1814,     -- arka plan
+  [colors.gray] = 0x3A332C,      -- baslik, pasif dugme
+  [colors.brown] = 0x6E5238,     -- dugme
+  [colors.cyan] = 0x5C4632,      -- dugme (ikinci ton)
+  [colors.lightGray] = 0xA89C8C, -- soluk yazi
+  [colors.white] = 0xEDE4D6,     -- yazi
+  [colors.yellow] = 0xF2C94C,    -- son isinlanilan yer
+  [colors.orange] = 0xD9822B,    -- secilen / uyari
+}
+
+local function setPalette(on)
+  for c, v in pairs(PALETTE) do
+    if on then mon.setPaletteColour(c, v)
+    else mon.setPaletteColour(c, term.nativePaletteColour(c)) end
+  end
+end
 
 local function pickScale()
   if cfg.scale then mon.setTextScale(cfg.scale) return end
@@ -188,15 +216,24 @@ local function draw()
   end
 
   local first = (page - 1) * perPage + 1
+  local shown = math.min(#items, first + perPage - 1) - first + 1
+  local used = shown * rowH + math.max(0, shown - 1) * gap
+  if pages == 1 then top = top + math.floor((area - used) / 2) end
   for i = first, math.min(#items, first + perPage - 1) do
     local e = items[i]
     local y1 = top + (i - first) * (rowH + gap)
     local y2 = y1 + rowH - 1
-    local bg = (gap == 0 and i % 2 == 0) and colors.cyan or colors.blue
-    if busy then bg = colors.gray end
-    if flash == e.slot then bg = colors.lime end
+    local bg = (gap == 0 and i % 2 == 0) and colors.cyan or colors.brown
+    local fg = colors.white
+    if busy then bg, fg = colors.gray, colors.lightGray end
+    if flash == e.slot then bg, fg = colors.orange, colors.black end
+    local text = e.label
+    if cfg.last == e.key and flash ~= e.slot then
+      fg = colors.yellow
+      if #text + 4 <= w - 2 then text = "> " .. text .. " <" end
+    end
     fill(2, y1, w - 1, y2, bg)
-    center(y1 + math.floor(rowH / 2), e.label, colors.white, bg, 2, w - 1)
+    center(y1 + math.floor(rowH / 2), text, fg, bg, 2, w - 1)
     buttons[#buttons + 1] = { 2, y1, w - 1, y2, { "go", i } }
   end
 
@@ -242,15 +279,17 @@ local function send(e)
     redstone.setOutput(cfg.redstone, false)
   end
   busy = { label = e.label, t0 = os.clock() }
+  cfg.last, cfg.lastLabel = e.key, e.label
+  saveCfg()
   flash = e.slot
-  setStatus("Isinlaniyor: " .. e.label, colors.lime)
+  setStatus("Isinlaniyor: " .. e.label, colors.orange)
 end
 
 local function updateBusy()
   if not busy then return end
   local gone = dispenserEmpty()
   if gone and os.clock() - busy.t0 > 1 then
-    setStatus("Hazir", colors.lightGray)
+    setStatus("Son: " .. busy.label, colors.yellow)
     busy, flash = nil, nil
   elseif os.clock() - busy.t0 > (cfg.wait or 15) then
     setStatus("Dispenser bosalmadi!", colors.orange)
@@ -336,7 +375,9 @@ local function termLoop()
 end
 
 pickScale()
-setStatus("Hazir")
+setPalette(true)
+if cfg.lastLabel then setStatus("Son: " .. cfg.lastLabel, colors.yellow) else setStatus("Hazir") end
 parallel.waitForAny(monitorLoop, termLoop)
+setPalette(false)
 mon.setBackgroundColor(colors.black)
 mon.clear()

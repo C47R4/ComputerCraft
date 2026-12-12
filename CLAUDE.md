@@ -53,8 +53,7 @@ onu git söyler. Kodda zaten yazan API listelerini de buraya kopyalama.
 | `kargo_drone` | cep ↔ drone | `cepos/services/drone.lua`'nın başında |
 | `kargo_drone_pod` | drone → pod | `drone/pod.lua` |
 | `storage_data_ping` | cep → depo sunucusu | Broadcast; cevap `{ {name, value}, ... }` |
-| `arac`, `arac_durum` | cep ↔ gemi | `teleport/` | Monitörden contraption seçip dispenser'a koyan ışınlanma/asansör kontrolcüsü |
-| `arac/arac.lua` |
+| `arac`, `arac_durum` | cep ↔ gemi | `arac/arac.lua` |
 
 ## Test
 

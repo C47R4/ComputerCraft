@@ -5,6 +5,10 @@ dokununca o contraption dispenser'a konur. Dispenser onu atar, birkaç saniye so
 barrel'a geri getirir. Program bu sırada düğmeleri gri yapar ve dispenser boşalana kadar
 yeni seçim almaz.
 
+En son ışınlanılan yer düğmede sarı yazıyla `> Ev <` diye görünür, altta da `Son: Ev` yazar. Bu bilgi
+`/teleport.cfg`'ye kaydedilir, bilgisayar yeniden açılınca da durur. Renkler kahve/gri tonlardadır
+(program yalnız kendi monitörünün paletini değiştirir).
+
 ## Kurulum
 
 Bilgisayarda:
@@ -44,7 +48,8 @@ En sağlam yol contraption'ları örste isimlendirmek. Bilgisayar klavyesinden d
 
 Not: Bilgisayarda verilen isim eşyanın NBT özetine bağlanır. Mod bu özeti vermezse isim barrel'daki
 slota bağlanır; contraption geri dönünce başka slota düşerse isim kayabilir. Bu yüzden örs önerilir.
-Monitöre yazılan metinde Türkçe karakter olamaz (CC fontunda yok).
+Monitöre yazılan metinde Türkçe karakter olamaz (CC fontunda yok). Ö, Ü, Ç harfleri O, U, C olarak
+yazılır. Ş, Ğ, ı ise CC'den zaten `?` olarak gelir; örste bu harfleri kullanma.
 
 ## Ayarlar (`/teleport.cfg`)
 
