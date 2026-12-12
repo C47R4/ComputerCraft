@@ -1,5 +1,5 @@
 -- Ana ekran: uygulamalar (her birinin altinda servislerden gelen kisa ozet) ve saat.
--- Klavye: 1-9 uygulamayi acar.
+-- Klavye: 1-9 uygulamayi acar. Alt satir: gun ve gece/gunduz.
 local A = { name = "CEP OS", hidden = true }
 
 function A.new()
@@ -17,7 +17,7 @@ function A.new()
     list = {}
     local y = 2
     for i, def in ipairs(OS.appOrder) do
-      if y + 1 > H - 3 then break end
+      if y + 1 > H - 1 then break end
       list[#list + 1] = def
       local bg = def.color or colors.lightGray
       local sub, subCol = "", colors.gray
@@ -36,9 +36,8 @@ function A.new()
     local C = OS.svc.clock
     local night = C.night()
     local tag = night and "GECE" or "GUNDUZ"
-    UI.text(2, H - 2, U.fit("GUN " .. C.day(), W - #tag - 3), colors.lightGray)
-    UI.text(W - #tag, H - 2, tag, night and colors.orange or colors.yellow)
-    UI.text(1, H, U.fit(" Kisayol: 1-" .. #list, W), colors.gray)
+    UI.text(2, H, U.fit("GUN " .. C.day() .. "  (tus 1-" .. #list .. ")", W - #tag - 3), colors.lightGray)
+    UI.text(W - #tag, H, tag, night and colors.orange or colors.yellow)
   end
 
   function self.event(ev)

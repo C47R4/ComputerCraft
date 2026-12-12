@@ -31,7 +31,7 @@ Başka bir daldan kurmak için dal adını sona ekleyin (örn. `... install.lua 
 ## Uygulamalar
 
 Ana ekranda her uygulamanın altında, servislerden gelen kısa bir özet yazar (örn. "2/3 turtle, 1 uyarı").
-`1`-`7` tuşları uygulamaları açar. Her ekranın üst çubuğunda geri düğmesi (`<`), başlık, uygulamanın
+`1`-`8` tuşları uygulamaları açar. En alt satırda oyun günü ve gece/gündüz yazar. Her ekranın üst çubuğunda geri düğmesi (`<`), başlık, uygulamanın
 durumu ve oyun içi saat bulunur. Bildirimler de bu çubukta görünür (örn. yeni kritik madenci uyarısı);
 dokununca kapanır.
 
@@ -43,6 +43,7 @@ dokununca kapanır.
 | `MADENCI TAKIP` | Hivemind ekipleri, turtle'lar ve uyarılar (salt okunur) | hive, gps, target |
 | `DEPO DURUMU` | `storage_server.lua` doluluk bilgisi | storage |
 | `DRONE` | Kargo dronu kumandası (çağır, peşime, eve, kalk/in, acil durdurma, elle kumanda) | drone, gps |
+| `ISINLANMA` | `teleport/teleport.lua` bilgisayarındaki yerler. Dokununca ışınlar; barrel'da olmayan yer gri ve basılamaz, son ışınlanılan yer sarı. İlk açılışta cihazı kendisi bulur, `CIHAZ DEGISTIR` ile başkası seçilir | teleport |
 | `SISTEM` | Cihaz bilgisi, servislerin durumu (dokununca yeniden başlar), hata kaydı, güncelleme, yeniden başlatma, kabuğa dönüş | hepsi |
 
 Gizli bir yardımcı uygulama daha var: `HEDEF SEC`. Harita ve pusula bunu açar. Seçim ortak hedef
@@ -62,6 +63,7 @@ Hedef yeniden açılışta hatırlanır.
 | `drone` | Drone bağlantısı (`kargo_drone` protokolü) | `drone.act(a)`, `drone.goTo(p)`, `drone.pos`, `drone.live()`, `drone.stream(açık)` |
 | `target` | Bütün uygulamaların ortak hedefi | `target.set(h)`, `target.get()`, `target.pos()`, `target.label()`, `target.route()` |
 | `storage` | Depo sunucularına doluluk sorar | `storage.refresh()`, `storage.replies` |
+| `teleport` | Işınlanma bilgisayarı bağlantısı. Seçili cihaz `/teleport_cep.cfg`'de. Uygulama açıkken 10 sn'de bir liste sorar, arada bilgisayar değişiklikleri kendisi yollar | `teleport.state`, `teleport.refresh()`, `teleport.go(yer)`, `teleport.find()`, `teleport.pick(id, ad)` |
 
 Hedef biçimleri: `{kind="turtle", id}`, `{kind="wp", id}`, `{kind="drone"}`, `{kind="pos", pos={x,y,z}, label}`.
 `target.pos()` turtle'ı ve drone'u canlı izler.

@@ -12,6 +12,7 @@ local FILES = {
   "lib/util.lua", "lib/ui.lua",
   "services/net.lua", "services/clock.lua", "services/gps.lua", "services/hive.lua", "services/mapdata.lua",
   "services/waypoints.lua", "services/drone.lua", "services/target.lua", "services/storage.lua",
+  "services/teleport.lua", "apps/teleport.lua",
   "apps/home.lua", "apps/harita.lua", "apps/pusula.lua", "apps/konumlar.lua", "apps/hedef.lua",
   "apps/madenci.lua", "apps/depo.lua", "apps/drone.lua", "apps/sistem.lua",
 }
