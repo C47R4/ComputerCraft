@@ -36,6 +36,7 @@ Duvara takılı thruster'ın 4 linki geminin yönlerine göre adlandırılır:
 |---|---|---|
 | **Gimbal Sensor** | Geminin öne/yana yatmasını ölçer, program yatan tarafı kaldırarak gemiyi düz tutar | devrilmemesi için evet |
 | **Altitude Sensor** | Yükseklik ve dikey hız; GPS'ten hızlı ve doğru | önerilir (yoksa GPS) |
+| **Velocity Sensor** ×2 | Biri ileri, biri yan eksende: tuş bırakılınca konum tutma (CC: Sable varsa gerekmez) | konum tutma için |
 | **Avionics Controller** + wired modem + kablo | Sensörleri bilgisayara bağlar (drone'daki gibi: bilgisayara wired modem, controller'a **düz kablo** değmeli) | sensörler için evet |
 
 Sensörlerin yönü önemli değil. Program geminin önünü `arac kur` ile öğrenir.
@@ -83,25 +84,30 @@ CC:Tweaked'in **Redstone Relay** bloğu verdiği sinyali tutar; bridge'in sinyal
 
 | Tuş | İşlev |
 |---|---|
-| W / S | İleri / geri |
-| A / D | Sola / sağa kay |
-| Q / E | Sola / sağa dön |
-| Space / Ctrl | Basılıyken hedef yüksekliği yükselt / alçalt (2 blok/sn). Shift de alçaltır |
-| 1-9 | Güç (yatay hareket ve dönme) |
+| W / S | İleri / geri. Hız sensörü varsa modun hızına kadar hızlanır |
+| A / D | Sola / sağa dön. Gimbal varsa moda göre hedef dönme hızı tutulur (bkz. 1/2/3); A/D basılı değilken istenmeyen dönme frenlenir. Gimbal yoksa güç `DONUS_GUC` = 0.22 ile çarpılır. Dönme yönü otomatik öğrenilip `/arac.cfg`'ye kaydedilir. |
+| Q / E | Yatış (roll): basılı tuttukça gemi o tarafa yatar (`ROLL_HIZI` 20°/sn, en fazla ±`ROLL_MAX` 45°) ve yattığı tarafa kayar; yana düzeltme yapılmaz. Bırakınca `ROLL_DONUS` (30°/sn) hızla kendini düzeltir. E sağ, Q sol tarafı indirir |
+| T | Yan hız sensörü testi: gemi 2.5 sn sağa, 2.5 sn sola itilir; sensörün yönü ölçülüp kaydedilir |
+| Space / Ctrl | Basılıyken hedef yüksekliği yükselt / alçalt (moda göre 1/2/4 blok/sn). Shift de alçaltır |
+| Space ×2 | Yukarı dash: 2 sn (`DASH_UCUS`) boyunca her an, o anda dünyaya göre yukarı iten memeler tam güç çalışır (diğerleri kapalı, denge/dönüş düzeltmesi yok). Ekranda hangi memelerin yandığı yazar. Sonra durduğu yükseklikte kalır |
+| Ctrl ×2 | Aşağı dash: 0.5 sn kaldırmayı kesip düşer, sonra durduğu yükseklikte kalır. Başlangıç yüksekliğinin altına inmez |
+| 1 / 2 / 3 | Hız modu: YAVAŞ (4 blok/sn, 20°/sn dönüş), NORMAL (12 blok/sn, 45°/sn), HIZLI (40 blok/sn, 75°/sn). Dönme hızı yavaşça artar ve azalır; gemi frenleyemeyeceği kadar hızlı dönmez. Ayarlar `MODLAR` tablosunda |
 | X | Acil dur: bütün thruster'lar kapanır, yükseklik tutma kapanır |
 | G | Denge kontrolünü aç/kapa (sallanmanın kaynağını bulmak için) |
 | - / = | Denge kontrolünü yumuşat / sertleştir (×0.7 / ×1.4) |
 | [ / ] | Yükseklik tutmayı yumuşat / sertleştir |
 | H | Yükseklik tutmayı aç: **şu anki** yükseklikte durur |
+| P | Konum tutmayı ve yan kayma düzeltmesini aç/kapa (ayar `/arac.cfg`'ye kaydedilir) |
 | Backspace / Ctrl+T | Çıkış (tüm linkler 0'a çekilir) |
 
 - **Sallanma ayarı:** ekranda son 3 sn'deki en büyük eğim ve yükseklik oynaması yazar.
   Gemi öne/yana yatıp geri geliyorsa `-` ile denge kontrolünü yumuşatın; aşağı yukarı inip
   çıkıyorsa `[` ile yükseklik tutmayı yumuşatın. Ayar `/arac.cfg`'ye kaydedilir.
-- **Denge:** Gimbal sensörü varsa gemi yatınca yatan tarafın thruster'ları güçlenir. Gemi
-  60°'den fazla yatarsa bütün thruster'lar kapanır (ekranda DEVRILDI). H ile devam edilir.
-  Gemi denge kurarken sallanıyorsa (hızlı sağa-sola, öne-arkaya) `DENGE_P` ve `DENGE_D`'yi
-  yarıya indirin; yavaş düzeliyorsa ya da hep biraz yatık kalıyorsa `DENGE_P`'yi artırın.
+- **Denge:** Gimbal sensörü varsa gemi yatınca yatan tarafın thruster'ları güçlenir. Varsayılan
+  sertlik ×0.2 (`DENGE_KAT`); oyunda `-` / `=` ile değişir ve kaydedilir.
+- **Ters dönerse:** thruster'lar kapanmaz; gemi kendini çevirip düzeltir (ekranda `TERS: donuyor`).
+  Yükseklik tutma dünyaya göre "yukarı" iter, böylece yatıkken ve dönerken de yüksekliğini korur.
+  Durdurmak için X.
 - Sinyal varsayılan olarak sadece değişince gönderilir (dokümana göre kalıcı). `arac sinyal`
   başka bir şekil seçtiyse ona göre tekrar gönderilir.
 - **Konum:** sırayla irtifa sensörü, CC: Sable, Astrocompass, GPS denenir (ekranda hangisi kullanıldığı yazar).
@@ -117,6 +123,56 @@ Program basılı tuşlara göre 16 memenin gücünü hesaplar: istenen yöne ite
 yatırmaz. Örnek: yükselmek için 4 thruster'ın ALT memeleri, ileri gitmek için arka
 thruster'ın 4 memesi + yan thruster'ların ARKA memeleri çalışır.
 
+### Ağırlık merkezi ortada değilse
+
+Gemi kalkarken hep aynı tarafa yatıyor ya da takla atıyorsa ağırlık merkezi ortada değildir. Program
+gereken sabit düzeltmeyi uçarken öğrenir (ekranda `Agirlik duzeltme: burun … yatis …`). Gemi düz ve sakin
+uçtuğu anki değeri çıkışta `/arac.cfg`'ye kaydeder; sonraki açılışta gemi bu düzeltmeyle kalkar.
+
+- Düzeltme sadece gemi sabit yatıkken öğrenilir; sallanırken öğrenmez. 2 sn düz ve sakin uçtuğu anki
+  değer kaydedilir. Kaydedilen değer bozuksa: `arac sifirla`.
+- Gemi beşik gibi sağa sola sallanıyorsa `-` ile dengeyi yumuşatın; yatıp geri gelmiyorsa `=` ile sertleştirin.
+- Ekranda `SINIRDA!` yazıyorsa ağırlık o kadar kayık ki thruster'lar düzeltemiyor: ağır blokları
+  ortaya alın ya da thruster'ları ağır tarafa yaklaştırın.
+- `Kaldirma` sürekli %100'e yakınsa gemi bu thruster'lar için fazla ağır; dengeye güç kalmaz.
+
+### Kontrol paneli ile (Create Redstone Link)
+
+Kontrol paneli modu her tuşa basıldığında bir Redstone Link frekansına sinyal yollar. Gemideki
+bilgisayar bu frekansları **bridge** üzerinden okur (`getLinkSignal`) ve ona göre thruster'ları sürer.
+Ayrı bir alıcı link koymaya gerek yok; panel ile bridge'in aynı yüklü dünyada olması yeter.
+
+Paneldeki tuşlara şu frekansları verin (1. slot hep **Pusula**):
+
+| Komut | Klavyedeki karşılığı | 2. slot | Davranış |
+|---|---|---|---|
+| İleri | W | Ok | basılı tuttukça |
+| Geri | S | Kemik | basılı tuttukça |
+| Sola dön | A | Kırmızı boya | basılı tuttukça |
+| Sağa dön | D | Mavi boya | basılı tuttukça |
+| Sola yat | Q | Kırmızı yün | basılı tuttukça (bırakınca düzelir) |
+| Sağa yat | E | Mavi yün | basılı tuttukça (bırakınca düzelir) |
+| Yüksel | Space | Tüy | basılı tuttukça hedef yükseklik artar |
+| Alçal | Shift | Taş | basılı tuttukça hedef yükseklik azalır |
+| Acil dur | X | TNT | basıldığı an bir kez |
+| Burada tut | H | Örs | basıldığı an bir kez |
+| Denge aç/kapa | G | Balçık topu | basıldığı an bir kez |
+
+Başka frekanslar kullanacaksanız:
+```
+arac panel
+```
+Her komut için iki eşyayı yazın (örn. `compass arrow`; Enter: aynen kalsın, `-`: kullanma). Program
+thruster frekanslarıyla çakışma varsa uyarır, `/arac.cfg`'ye kaydeder, sonra canlı ekranda her
+komutun o anki sinyalini gösterir: panelde tuşlara basıp doğru satırın dolduğunu görün.
+Sadece canlı ekran için: `arac panel test`.
+
+- Sinyal gücü hareketin gücü olur (15 = tam). Panel hep 15 veriyorsa klavyedeki 1-9 güç ayarı geçerli.
+  İstemezseniz dosyanın başında `PANEL_ANALOG = false`.
+- Panel, klavye ile birlikte çalışır; cep kumandası bağlıyken kumanda önceliklidir (acil dur/burada tut
+  panelden yine çalışır).
+- Thruster frekanslarıyla **aynı çift** kullanılmamalı (bridge kendi sinyalini panel sinyali sanar).
+
 ### Cep bilgisayarından
 
 Bridge'li bilgisayara ve cep bilgisayarına kablosuz/ender modem takın; bridge'li bilgisayarda
@@ -125,3 +181,17 @@ Bridge'li bilgisayara ve cep bilgisayarına kablosuz/ender modem takın; bridge'
 arac kumanda <bridge'li bilgisayarın ID'si>
 ```
 Tuşlar aynı. Kumandadan 0.8 sn mesaj gelmezse gemi tuşları bırakılmış sayar ve olduğu yükseklikte durmaya devam eder.
+
+## Konum ve yön tutma
+
+W/S bırakılınca gemi önce frenler, yavaşlayınca (veya 2 sn sonra) o noktayı kaydeder ve orada durmaya çalışır.
+A/D bırakılınca dönme durur ve o yön tutulur. P ile kapatılabilir.
+
+Yan hız sensörü varsa gemi yana hiç kaymamaya çalışır (P kapalıyken ve W/S basılıyken de). Gemi yatıkken kaldırmanın yana kaçan kısmını bir katsayı olarak öğrenir (ekranda `yan duzeltme x1.60`, hız `YAN_G`); katsayı `/arac.cfg`'ye kaydedilir. Yana itiş tamamen dolduğu halde gemi kayıyorsa yatış o açıyı taşıyamıyordur: program yatışı yavaşça azaltır.
+
+Konumu ölçmek için biri yeterli:
+* **2 hız sensörü (velocity sensor):** biri geminin ileri eksenine, biri yan eksenine bakacak şekilde. Bilgisayara kabloyla bağlayın.
+* **CC: Sable** kuruluysa ek bir şey gerekmez (dünya konumu + yön).
+
+Ayarlar (`arac.lua` başında): `POZ_P` (blok başına itiş), `POZ_D` (fren), `POZ_MAX`, `YON_P`.
+Gemi noktanın etrafında gidip geliyorsa `POZ_P`'yi düşürün; yavaş geri dönüyorsa artırın.
