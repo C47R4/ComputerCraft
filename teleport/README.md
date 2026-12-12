@@ -1,6 +1,7 @@
 # Işınlanma / asansör kontrolcüsü
 
-Barrel'daki minecart contraption'ları gelişmiş monitörde düğme olarak listeler. Bir düğmeye
+Barrel'daki minecart contraption'ları gelişmiş monitörde sabit boyutlu küçük tuşlar olarak listeler
+(3 sütun; sığmazsa `<` `>` ile sayfa değişir). Tuşa sığmayan uzun isim tuşun içinde kayar. Bir düğmeye
 dokununca o contraption dispenser'a konur. Dispenser onu atar, birkaç saniye sonra hopper onu
 barrel'a geri getirir. Program bu sırada düğmeleri gri yapar ve dispenser boşalana kadar
 yeni seçim almaz.
@@ -56,6 +57,9 @@ yazılır. Ş, Ğ, ı ise CC'den zaten `?` olarak gelir; örste bu harfleri kull
 | Alan | Varsayılan | Ne |
 |---|---|---|
 | `title` | `"ISINLANMA"` | Monitör başlığı, ör. `"ASANSOR"` |
-| `scale` | otomatik | Monitör yazı boyutu (0.5 – 5) |
+| `scale` | `0.5` | Monitör yazı boyutu (0.5 – 5) |
+| `cols` | `3` | Tuş sütunu sayısı. Tuşlar soldan sağa, yukarıdan aşağı dizilir |
+| `btnW` | hesaplanır | Tuş genişliği (karakter). Boşsa monitör genişliği sütunlara bölünür |
+| `btnH` | `3` | Tuş yüksekliği |
 | `redstone` | yok | Ör. `"back"`: contraption konunca bu yandan kısa redstone sinyali verir. Dispenser kendi kendine ateşlenmiyorsa kullan |
 | `wait` | `15` | Dispenser bu kadar saniyede boşalmazsa uyarı verip yeniden seçime açılır |

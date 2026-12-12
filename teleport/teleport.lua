@@ -19,7 +19,10 @@ local cfg = {
   dispenser = nil,
   monitor = nil,
   title = "ISINLANMA", -- monitordeki baslik (ornek "ASANSOR")
-  scale = nil,       -- monitor yazi boyutu; nil ise otomatik
+  scale = nil,       -- monitor yazi boyutu; nil ise 0.5
+  cols = 3,          -- dugme sutunu sayisi
+  btnW = nil,        -- dugme genisligi; nil ise sutunlara gore hesaplanir
+  btnH = 3,          -- dugme yuksekligi
   redstone = nil,    -- ornek "back": koyduktan sonra bu yandan kisa sinyal verir
   wait = 15,
   last = nil,        -- en son isinlanilan contraption'in anahtari
@@ -153,10 +156,7 @@ local function setPalette(on)
 end
 
 local function pickScale()
-  if cfg.scale then mon.setTextScale(cfg.scale) return end
-  mon.setTextScale(1)
-  local w, h = mon.getSize()
-  if w < 20 or h < 8 then mon.setTextScale(0.5) end
+  mon.setTextScale(cfg.scale or 0.5)
 end
 
 local function center(y, text, fg, bg, x1, x2)
@@ -178,9 +178,21 @@ local function fill(x1, y1, x2, y2, bg)
   end
 end
 
+-- Uzun isim dugmenin icinde sola dogru kayar. Basta biraz bekler.
+local scrollTick = 0
+local needScroll = false
+local function fitText(text, width)
+  if #text <= width then return text end
+  needScroll = true
+  local s = text .. "   "
+  local off = math.max(0, scrollTick % (#s + 6) - 6) % #s
+  return (s .. s):sub(off + 1, off + width)
+end
+
 local function draw()
   local w, h = mon.getSize()
   buttons = {}
+  needScroll = false
   mon.setBackgroundColor(colors.black)
   mon.clear()
 
@@ -189,68 +201,55 @@ local function draw()
   center(1, cfg.title or "ISINLANMA", colors.yellow, colors.gray)
 
   -- alt bilgi satiri
-  fill(1, h, w, h, colors.black)
-  center(h, status, statusCol, colors.black)
+  center(h, fitText(status, w - 2), statusCol, colors.black, 2, w - 1)
 
-  local top, bottom = 3, h - 2
-  local area = bottom - top + 1
-  -- hepsini tek sayfaya sigdiran en buyuk dugme boyunu sec
-  local rowH, gap, perPage
-  for _, l in ipairs({ { 3, 1 }, { 1, 1 }, { 1, 0 } }) do
-    rowH, gap = l[1], l[2]
-    perPage = math.max(1, math.floor((area + gap) / (rowH + gap)))
-    if perPage >= #items then break end
-  end
-  if perPage < #items then
-    -- sayfa oklarina yer ac
-    bottom = h - 3
-    area = bottom - top + 1
-    perPage = math.max(1, math.floor((area + gap) / (rowH + gap)))
-  end
+  -- sabit boyutlu dugme izgarasi: soldan saga, yukaridan asagi
+  local cols = cfg.cols or 3
+  local gx, gy = 2, 1                -- dugmeler arasi bosluk
+  local bw = cfg.btnW or math.max(3, math.floor((w - 4 - (cols - 1) * gx) / cols))
+  local bh = cfg.btnH or 3
+  local top, bottom = 3, h - 3       -- h-2: sayfa satiri, h: durum
+  local rows = math.max(1, math.floor((bottom - top + 1 + gy) / (bh + gy)))
+  local perPage = cols * rows
   local pages = math.max(1, math.ceil(#items / perPage))
   if page > pages then page = pages end
   if page < 1 then page = 1 end
+  local x0 = math.floor((w - (cols * bw + (cols - 1) * gx)) / 2) + 1
 
   if #items == 0 then
     center(math.floor(h / 2), "Barrel bos", colors.lightGray, colors.black)
   end
 
   local first = (page - 1) * perPage + 1
-  local shown = math.min(#items, first + perPage - 1) - first + 1
-  local used = shown * rowH + math.max(0, shown - 1) * gap
-  if pages == 1 then top = top + math.floor((area - used) / 2) end
   for i = first, math.min(#items, first + perPage - 1) do
     local e = items[i]
-    local y1 = top + (i - first) * (rowH + gap)
-    local y2 = y1 + rowH - 1
-    local bg = (gap == 0 and i % 2 == 0) and colors.cyan or colors.brown
-    local fg = colors.white
+    local k = i - first
+    local x1 = x0 + (k % cols) * (bw + gx)
+    local y1 = top + math.floor(k / cols) * (bh + gy)
+    local x2, y2 = x1 + bw - 1, y1 + bh - 1
+    local bg, fg = colors.brown, colors.white
+    if cfg.last == e.key then fg = colors.yellow end
     if busy then bg, fg = colors.gray, colors.lightGray end
     if flash == e.slot then bg, fg = colors.orange, colors.black end
-    local text = e.label
-    if cfg.last == e.key and flash ~= e.slot then
-      fg = colors.yellow
-      if #text + 4 <= w - 2 then text = "> " .. text .. " <" end
-    end
-    fill(2, y1, w - 1, y2, bg)
-    center(y1 + math.floor(rowH / 2), text, fg, bg, 2, w - 1)
-    buttons[#buttons + 1] = { 2, y1, w - 1, y2, { "go", i } }
+    fill(x1, y1, x2, y2, bg)
+    center(y1 + math.floor((bh - 1) / 2), fitText(e.label, bw - 2), fg, bg, x1 + 1, x2 - 1)
+    buttons[#buttons + 1] = { x1, y1, x2, y2, { "go", i } }
   end
 
   -- sayfa oklari
   if pages > 1 then
     local y = h - 2
-    fill(1, y, w, y, colors.black)
     if page > 1 then
-      mon.setCursorPos(2, y); mon.setBackgroundColor(colors.gray); mon.setTextColor(colors.white)
+      mon.setCursorPos(x0, y); mon.setBackgroundColor(colors.gray); mon.setTextColor(colors.white)
       mon.write(" < ")
-      buttons[#buttons + 1] = { 1, y, 5, y, { "page", -1 } }
+      buttons[#buttons + 1] = { x0, y, x0 + 2, y, { "page", -1 } }
     end
     center(y, page .. "/" .. pages, colors.lightGray, colors.black)
     if page < pages then
-      mon.setCursorPos(w - 3, y); mon.setBackgroundColor(colors.gray); mon.setTextColor(colors.white)
+      local xr = w - x0 - 1
+      mon.setCursorPos(xr, y); mon.setBackgroundColor(colors.gray); mon.setTextColor(colors.white)
       mon.write(" > ")
-      buttons[#buttons + 1] = { w - 4, y, w, y, { "page", 1 } }
+      buttons[#buttons + 1] = { xr, y, xr + 2, y, { "page", 1 } }
     end
   end
   mon.setBackgroundColor(colors.black)
@@ -309,6 +308,7 @@ end
 
 local function monitorLoop()
   local timer = os.startTimer(0)
+  local anim = os.startTimer(0.3)
   while true do
     local ev, a, b, c = os.pullEvent()
     if ev == "timer" and a == timer then
@@ -316,6 +316,10 @@ local function monitorLoop()
       updateBusy()
       draw()
       timer = os.startTimer(busy and 0.5 or 2)
+    elseif ev == "timer" and a == anim then
+      scrollTick = scrollTick + 1
+      if needScroll then draw() end
+      anim = os.startTimer(0.3)
     elseif ev == "monitor_touch" and a == monName then
       for _, bt in ipairs(buttons) do
         if b >= bt[1] and b <= bt[3] and c >= bt[2] and c <= bt[4] then
