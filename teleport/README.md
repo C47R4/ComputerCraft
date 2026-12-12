@@ -58,6 +58,33 @@ Bu durumda bilgisayarı yeniden başlatmak listeyi temizler.
 Monitöre yazılan metinde Türkçe karakter olamaz (CC fontunda yok). Ö, Ü, Ç harfleri O, U, C olarak
 yazılır. Ş, Ğ, ı ise CC'den zaten `?` olarak gelir; örste bu harfleri kullanma.
 
+## Uzaktan kontrol (cep bilgisayarı)
+
+Bilgisayara bir **kablosuz ya da ender modem** tak. Program açılınca bütün modemleri açar ve
+`teleport` protokolüyle rednet mesajı dinler. Bilgisayarın ID'si açılışta ekrana yazılır.
+
+| Gönderilen | Cevap |
+|---|---|
+| `{t="find"}` (broadcast olabilir) | `{t="here", name="ISINLANMA"}` |
+| `{t="list"}` | `{t="list", name, busy, last, items={ {i, key, name, ready}, ... }}` |
+| `{t="go", i=2}` ya da `{t="go", name="Ev"}` ya da `{t="go", key=...}` | `{t="go", ok, name, err}` |
+
+- `ready=false`: contraption barrel'da değil ya da sistem şu an meşgul.
+- `busy`: şu an ışınlanılan yerin adı. `last`: en son ışınlanılan yer.
+- `err` şunlardan biri olabilir: `mesgul`, `barrelda degil`, `boyle bir yer yok`, `dispenser dolu`,
+  `aktarilamadi`.
+- Son 30 saniye içinde `list` ya da `go` gönderen bilgisayarlara, durum değişince istemeden de
+  yeni bir `{t="list", ...}` gönderilir. Cep uygulaması ekranını bununla tazeleyebilir.
+- `name` büyük/küçük harf farkı gözetmeden eşleşir.
+
+Cepten deneme (Lua komut satırında):
+
+```lua
+rednet.open("back")
+rednet.send(<bilgisayar id>, {t="list"}, "teleport")
+print(textutils.serialize(select(2, rednet.receive("teleport", 2))))
+```
+
 ## Ayarlar (`/teleport.cfg`)
 
 | Alan | Varsayılan | Ne |
@@ -68,4 +95,5 @@ yazılır. Ş, Ğ, ı ise CC'den zaten `?` olarak gelir; örste bu harfleri kull
 | `btnW` | hesaplanır | Tuş genişliği (karakter). Boşsa monitör genişliği sütunlara bölünür |
 | `btnH` | `3` | Tuş yüksekliği |
 | `redstone` | yok | Ör. `"back"`: contraption konunca bu yandan kısa redstone sinyali verir. Dispenser kendi kendine ateşlenmiyorsa kullan |
+| `allow` | herkes | Uzaktan komut gönderebilecek bilgisayar ID'leri, ör. `{12, 15}` |
 | `wait` | `15` | Dispenser bu kadar saniyede boşalmazsa uyarı verip yeniden seçime açılır |

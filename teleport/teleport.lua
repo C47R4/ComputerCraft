@@ -10,6 +10,15 @@
 --   sil <no>         verilen ismi sil
 --   liste            numaralari yazdir
 --   cik              programi kapat
+--
+-- Uzaktan kontrol (rednet, protokol "teleport"). Bilgisayarda kablosuz/ender modem olmali.
+-- Istek -> cevap:
+--   {t="find"}                    -> {t="here", name=<baslik>}
+--   {t="list"}                    -> {t="list", name, busy=<isim|nil>, last=<isim|nil>,
+--                                     items={ {i=1, key=.., name=.., ready=true|false}, ... }}
+--   {t="go", i=<no>|key=..|name=..} -> {t="go", ok=true|false, name=.., err=<neden|nil>}
+-- Son 30 sn icinde "list" isteyenlere durum degisince (gonderim, donus, yeni contraption)
+-- istenmeden de {t="list", ...} gonderilir. ready=false: barrelda degil ya da sistem mesgul.
 
 local CFG_FILE = "/teleport.cfg"
 local DEFAULT_NAMES = { ["Minecart Contraption"] = true, ["Minecart"] = true }
@@ -26,6 +35,7 @@ local cfg = {
   redstone = nil,    -- ornek "back": koyduktan sonra bu yandan kisa sinyal verir
   wait = 15,         -- dispenser bosalana kadar en fazla bu kadar saniye bekle
   names = {},        -- [anahtar] = isim
+  allow = nil,       -- uzaktan izinli bilgisayar ID'leri, ornek {12, 15}; nil ise herkes
 }
 
 local function loadCfg()
@@ -283,7 +293,7 @@ end
 local function send(e)
   if not dispenserEmpty() then
     setStatus("Dispenser dolu, bekle", colors.orange, true)
-    return
+    return nil, "dispenser dolu"
   end
   local ok, n = pcall(barrel.pushItems, dispName, e.slot, 1)
   if not ok or not n or n < 1 then
@@ -291,7 +301,8 @@ local function send(e)
     if ok2 and n2 and n2 > 0 then ok, n = true, n2
     else
       setStatus("Aktarilamadi! Kablolu modem?", colors.red)
-      return
+      return nil, "aktarilamadi"
+
     end
   end
   if cfg.redstone then
@@ -303,6 +314,27 @@ local function send(e)
   lastKey = e.key
   flash = e.key
   setStatus("Isinlaniyor: " .. e.label, colors.orange)
+  return true
+end
+
+-- Monitor ve uzaktan gelen secimler buradan gecer.
+local sending = false   -- aktarim surerken ikinci secimi engeller
+local function go(e)
+  if busy or sending then
+    if not busy then return nil, "mesgul" end
+    setStatus("Bekle: " .. busy.label, colors.orange)
+    return nil, "mesgul"
+  end
+  if not e then return nil, "boyle bir yer yok" end
+  if not e.present then
+    setStatus("Barrelda degil: " .. e.label, colors.orange, true)
+    return nil, "barrelda degil"
+  end
+  sending = true
+  local ok, r1, r2 = pcall(send, e)
+  sending = false
+  if not ok then return nil, tostring(r1) end
+  return r1, r2
 end
 
 local function updateBusy()
@@ -327,6 +359,95 @@ local function printList()
   end
 end
 
+-- ---------------------------------------------------------------------------
+-- Uzaktan kontrol
+
+local PROTO = "teleport"
+local watchers = {}     -- [bilgisayar id] = son "list" istegi zamani
+local lastSig = nil     -- durum degisti mi diye karsilastirmak icin
+
+local function stateMsg()
+  local list = {}
+  for i, e in ipairs(items) do
+    list[i] = { i = i, key = e.key, name = e.label, ready = e.present and not busy }
+  end
+  local le = lastKey and byKey[lastKey]
+  return {
+    t = "list", name = cfg.title or "ISINLANMA",
+    busy = busy and busy.label or nil, last = le and le.label or nil, items = list,
+  }
+end
+
+local function stateSig()
+  local parts = { busy and busy.label or "-", lastKey or "-" }
+  for _, e in ipairs(items) do parts[#parts + 1] = e.key .. (e.present and "+" or "-") .. e.label end
+  return table.concat(parts, "|")
+end
+
+local function notify()
+  local sig = stateSig()
+  if sig == lastSig then return end
+  lastSig = sig
+  if not rednet.isOpen() then return end
+  local msg
+  for id, t in pairs(watchers) do
+    if os.clock() - t > 30 then watchers[id] = nil
+    else
+      msg = msg or stateMsg()
+      rednet.send(id, msg, PROTO)
+    end
+  end
+end
+
+local function allowed(id)
+  if not cfg.allow then return true end
+  for _, a in ipairs(cfg.allow) do if a == id then return true end end
+  return false
+end
+
+local function findItem(m)
+  if m.key and byKey[m.key] then return byKey[m.key] end
+  if tonumber(m.i) then return items[tonumber(m.i)] end
+  if type(m.name) == "string" then
+    for _, e in ipairs(items) do
+      if e.label:lower() == m.name:lower() then return e end
+    end
+  end
+end
+
+local function openModems()
+  local any = false
+  for _, name in ipairs(peripheral.getNames()) do
+    if peripheral.hasType(name, "modem") then
+      if not rednet.isOpen(name) then rednet.open(name) end
+      any = true
+    end
+  end
+  return any
+end
+
+local function netLoop()
+  while true do
+    local id, m = rednet.receive(PROTO)
+    if type(m) == "table" and allowed(id) then
+      if m.t == "find" then
+        rednet.send(id, { t = "here", name = cfg.title or "ISINLANMA" }, PROTO)
+      elseif m.t == "list" then
+        watchers[id] = os.clock()
+        scan()
+        rednet.send(id, stateMsg(), PROTO)
+      elseif m.t == "go" then
+        watchers[id] = os.clock()
+        scan()
+        local e = findItem(m)
+        local ok, err = go(e)
+        rednet.send(id, { t = "go", ok = ok == true, name = e and e.label, err = err }, PROTO)
+        os.queueEvent("teleport_redraw")
+      end
+    end
+  end
+end
+
 local function monitorLoop()
   local timer = os.startTimer(0)
   local anim = os.startTimer(0.3)
@@ -337,6 +458,7 @@ local function monitorLoop()
       updateBusy()
       restoreStatus()
       draw()
+      notify()
       timer = os.startTimer(busy and 0.5 or 2)
     elseif ev == "timer" and a == anim then
       scrollTick = scrollTick + 1
@@ -348,18 +470,19 @@ local function monitorLoop()
           local act = bt[5]
           if act[1] == "page" then
             page = page + act[2]
-          elseif act[1] == "go" and not busy then
-            local e = items[act[2]]
-            if e and e.present then send(e)
-            elseif e then setStatus("Barrelda degil: " .. e.label, colors.orange, true) end
-          elseif busy then
-            setStatus("Bekle: " .. busy.label, colors.orange)
+          elseif act[1] == "go" then
+            go(items[act[2]])
           end
           break
         end
       end
       draw()
+      notify()
+    elseif ev == "teleport_redraw" then
+      draw()
+      notify()
     elseif ev == "monitor_resize" or ev == "peripheral" or ev == "peripheral_detach" then
+      if ev == "peripheral" then openModems() end
       pickScale()
       draw()
     end
@@ -372,6 +495,11 @@ local function termLoop()
   print("Isinlanma secici calisiyor.")
   print("Barrel: " .. barrelName .. "  Dispenser: " .. dispName)
   print("Komutlar: ad <no> <isim> | sil <no> | liste | cik")
+  if openModems() then
+    print("Uzaktan kontrol acik. Bu bilgisayarin ID'si: " .. os.getComputerID())
+  else
+    print("Modem yok: uzaktan kontrol kapali.")
+  end
   scan()
   printList()
   while true do
@@ -404,7 +532,7 @@ end
 pickScale()
 setPalette(true)
 setStatus("Hazir")
-parallel.waitForAny(monitorLoop, termLoop)
+parallel.waitForAny(monitorLoop, termLoop, netLoop)
 setPalette(false)
 mon.setBackgroundColor(colors.black)
 mon.clear()
