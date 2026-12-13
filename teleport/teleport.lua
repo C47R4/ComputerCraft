@@ -9,16 +9,25 @@
 --   ad <no> <isim>   o siradaki contraption'a isim ver (kaydedilir)
 --   sil <no>         verilen ismi sil
 --   liste            numaralari yazdir
+--   iptal            siradaki secimi iptal et
 --   cik              programi kapat
+--
+-- Sira: monitorden ve uzaktan gelen her secim tek bir "sira"ya yazilir; yeni secim eskisinin yerine
+-- gecer (spam makineyi bozmaz, en son basilan kalir). Siradaki yer ancak sistem bostayken, bilinen
+-- butun contraption'lar barreldayken ve dispenser bosken gonderilir.
 --
 -- Uzaktan kontrol (rednet, protokol "teleport"). Bilgisayarda kablosuz/ender modem olmali.
 -- Istek -> cevap:
 --   {t="find"}                    -> {t="here", name=<baslik>}
 --   {t="list"}                    -> {t="list", name, busy=<isim|nil>, last=<isim|nil>,
---                                     items={ {i=1, key=.., name=.., ready=true|false}, ... }}
---   {t="go", i=<no>|key=..|name=..} -> {t="go", ok=true|false, name=.., err=<neden|nil>}
--- Son 30 sn icinde "list" isteyenlere durum degisince (gonderim, donus, yeni contraption)
--- istenmeden de {t="list", ...} gonderilir. ready=false: barrelda degil ya da sistem mesgul.
+--                                     queued=<siradaki isim|nil>, waiting=<bekleme nedeni|nil>,
+--                                     items={ {i=1, key=.., name=.., here=barrelda mi,
+--                                              ready=secilirse hemen gider mi}, ... }}
+--   {t="go", i=<no>|key=..|name=..} -> {t="go", ok=true|false, queued=true|false, name=.., err=..}
+--                                     ok=true, queued=true: siraya kondu, uygun olunca gidecek
+--   {t="cancel"}                  -> {t="cancel", ok=true}  (sirayi bosaltir)
+-- Son 30 sn icinde istek gonderenlere durum degisince (gonderim, donus, sira, yeni contraption)
+-- istenmeden de {t="list", ...} gonderilir. ready=true: secilirse hemen gider.
 
 local CFG_FILE = "/teleport.cfg"
 local DEFAULT_NAMES = { ["Minecart Contraption"] = true, ["Minecart"] = true }
@@ -151,6 +160,8 @@ local page = 1
 local status, statusCol = "", colors.lightGray
 local busy = nil        -- { label, t0 }
 local lastKey = nil     -- en son isinlanilan (yalniz bellekte)
+local queued = nil      -- siradaki contraption'in anahtari (tek yer; yenisi eskisini siler)
+local sending = false   -- aktarim surerken ikinci gonderimi engeller
 local flash = nil       -- secilen contraption'in anahtari
 local buttons = {}      -- { x1, y1, x2, y2, action }
 
@@ -163,6 +174,7 @@ end
 -- Gecici uyari bitince: son isinlanilan yer ya da "Hazir"
 local function restoreStatus()
   if not statusUntil or os.clock() < statusUntil or busy then return end
+  statusUntil = nil
   local e = lastKey and byKey[lastKey]
   if e then setStatus("Son: " .. e.label, colors.yellow) else setStatus("Hazir") end
 end
@@ -177,6 +189,7 @@ local PALETTE = {
   [colors.white] = 0xEDE4D6,     -- yazi
   [colors.yellow] = 0xF2C94C,    -- son isinlanilan yer
   [colors.orange] = 0xD9822B,    -- secilen / uyari
+  [colors.purple] = 0xB08A4A,    -- sirada bekleyen
 }
 
 local function setPalette(on)
@@ -262,6 +275,7 @@ local function draw()
     if lastKey == e.key then fg = colors.yellow end
     if busy then bg, fg = colors.gray, colors.lightGray end
     if not e.present then bg, fg = colors.gray, colors.lightGray end
+    if queued == e.key then bg, fg = colors.purple, colors.black end
     if flash == e.key then bg, fg = colors.orange, colors.black end
     fill(x1, y1, x2, y2, bg)
     center(y1 + math.floor((bh - 1) / 2), fitText(e.label, bw - 2), fg, bg, x1 + 1, x2 - 1)
@@ -300,9 +314,8 @@ local function send(e)
     local ok2, n2 = pcall(disp.pullItems, barrelName, e.slot, 1)
     if ok2 and n2 and n2 > 0 then ok, n = true, n2
     else
-      setStatus("Aktarilamadi! Kablolu modem?", colors.red)
+      setStatus("Aktarilamadi! Kablolu modem?", colors.red, true)
       return nil, "aktarilamadi"
-
     end
   end
   if cfg.redstone then
@@ -317,24 +330,53 @@ local function send(e)
   return true
 end
 
--- Monitor ve uzaktan gelen secimler buradan gecer.
-local sending = false   -- aktarim surerken ikinci secimi engeller
-local function go(e)
-  if busy or sending then
-    if not busy then return nil, "mesgul" end
-    setStatus("Bekle: " .. busy.label, colors.orange)
-    return nil, "mesgul"
+-- Monitor ve uzaktan gelen secimler sadece sirayi (queued) degistirir. Gondermeyi tryQueue yapar.
+
+-- Siradaki neden bekliyor? nil: simdi gonderilebilir
+local function waitReason()
+  if busy or sending then return "isinlanma suruyor" end
+  for _, e in ipairs(items) do
+    if not e.present then return e.label .. " donmedi" end
   end
-  if not e then return nil, "boyle bir yer yok" end
-  if not e.present then
-    setStatus("Barrelda degil: " .. e.label, colors.orange, true)
-    return nil, "barrelda degil"
-  end
+  return nil
+end
+
+local function tryQueue()
+  if not queued or sending then return end
+  local e = byKey[queued]
+  if not e then queued = nil; return end
+  if waitReason() then return end
   sending = true
+  local key = queued
+  queued = nil
   local ok, r1, r2 = pcall(send, e)
   sending = false
-  if not ok then return nil, tostring(r1) end
-  return r1, r2
+  if ok and r1 then return end
+  local err = ok and r2 or tostring(r1)
+  -- dispenser hala doluysa sirada kalsin (bu arada yeni secim geldiyse o kalir)
+  if err == "dispenser dolu" and queued == nil then queued = key end
+end
+
+local function request(e)
+  if not e then return nil, "boyle bir yer yok" end
+  queued = e.key
+  setStatus("Sirada: " .. e.label, colors.orange)
+  tryQueue()
+  return true, queued ~= nil
+end
+
+-- Sira varsa alt satirda "Sirada: X (neden)" yazar; gecici uyarilar once gosterilir.
+local function queueStatus()
+  if not queued or statusUntil then return end
+  local e = byKey[queued]
+  if not e then return end
+  local why = waitReason()
+  setStatus("Sirada: " .. e.label .. (why and (" (" .. why .. ")") or ""), colors.orange)
+end
+
+local function cancelQueue()
+  queued = nil
+  setStatus("Sira iptal", colors.lightGray, true)
 end
 
 local function updateBusy()
@@ -369,17 +411,19 @@ local lastSig = nil     -- durum degisti mi diye karsilastirmak icin
 local function stateMsg()
   local list = {}
   for i, e in ipairs(items) do
-    list[i] = { i = i, key = e.key, name = e.label, ready = e.present and not busy }
+    list[i] = { i = i, key = e.key, name = e.label, here = e.present, ready = e.present and not waitReason() }
   end
   local le = lastKey and byKey[lastKey]
+  local qe = queued and byKey[queued]
   return {
     t = "list", name = cfg.title or "ISINLANMA",
     busy = busy and busy.label or nil, last = le and le.label or nil, items = list,
+    queued = qe and qe.label or nil, waiting = qe and waitReason() or nil,
   }
 end
 
 local function stateSig()
-  local parts = { busy and busy.label or "-", lastKey or "-" }
+  local parts = { busy and busy.label or "-", lastKey or "-", queued or "-" }
   for _, e in ipairs(items) do parts[#parts + 1] = e.key .. (e.present and "+" or "-") .. e.label end
   return table.concat(parts, "|")
 end
@@ -440,8 +484,14 @@ local function netLoop()
         watchers[id] = os.clock()
         scan()
         local e = findItem(m)
-        local ok, err = go(e)
-        rednet.send(id, { t = "go", ok = ok == true, name = e and e.label, err = err }, PROTO)
+        local ok, q = request(e)
+        rednet.send(id, { t = "go", ok = ok == true, queued = ok and q or false, name = e and e.label,
+          err = (not ok) and q or nil }, PROTO)
+        os.queueEvent("teleport_redraw")
+      elseif m.t == "cancel" then
+        watchers[id] = os.clock()
+        cancelQueue()
+        rednet.send(id, { t = "cancel", ok = true }, PROTO)
         os.queueEvent("teleport_redraw")
       end
     end
@@ -456,10 +506,12 @@ local function monitorLoop()
     if ev == "timer" and a == timer then
       scan()
       updateBusy()
+      tryQueue()
       restoreStatus()
+      queueStatus()
       draw()
       notify()
-      timer = os.startTimer(busy and 0.5 or 2)
+      timer = os.startTimer((busy or queued) and 0.5 or 2)
     elseif ev == "timer" and a == anim then
       scrollTick = scrollTick + 1
       if needScroll then draw() end
@@ -471,7 +523,8 @@ local function monitorLoop()
           if act[1] == "page" then
             page = page + act[2]
           elseif act[1] == "go" then
-            go(items[act[2]])
+            request(items[act[2]])
+            queueStatus()
           end
           break
         end
@@ -494,7 +547,7 @@ local function termLoop()
   term.setCursorPos(1, 1)
   print("Isinlanma secici calisiyor.")
   print("Barrel: " .. barrelName .. "  Dispenser: " .. dispName)
-  print("Komutlar: ad <no> <isim> | sil <no> | liste | cik")
+  print("Komutlar: ad <no> <isim> | sil <no> | liste | iptal | cik")
   if openModems() then
     print("Uzaktan kontrol acik. Bu bilgisayarin ID'si: " .. os.getComputerID())
   else
@@ -508,6 +561,7 @@ local function termLoop()
     local cmd, rest = line:match("^%s*(%S+)%s*(.-)%s*$")
     if cmd == "cik" then return
     elseif cmd == "liste" then scan(); printList()
+    elseif cmd == "iptal" then cancelQueue(); draw(); print("Sira bos.")
     elseif cmd == "ad" then
       local no, name = rest:match("^(%d+)%s+(.+)$")
       local e = no and items[tonumber(no)]
