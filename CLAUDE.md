@@ -54,7 +54,7 @@ onu git söyler. Kodda zaten yazan API listelerini de buraya kopyalama.
 | `kargo_drone_pod` | drone → pod | `drone/pod.lua` |
 | `storage_data_ping` | cep → depo sunucusu | Broadcast; cevap `{ {name, value}, ... }` |
 | `arac`, `arac_durum` | cep ↔ gemi | `arac/arac.lua` |
-| `teleport` | cep ↔ ışınlanma bilgisayarı | `teleport/teleport.lua`'nın başında |
+| `teleport` | cep ↔ ışınlanma bilgisayarı | `teleport/teleport.lua` ve `cepos/services/teleport.lua`'nın başında |
 
 ## Test
 

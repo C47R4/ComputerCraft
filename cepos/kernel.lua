@@ -30,8 +30,8 @@ ENV.U = U
 local UI = OS.loadRel("lib/ui.lua", U)
 ENV.UI = UI
 
-local SERVICE_LIST = { "net", "clock", "gps", "hive", "mapdata", "waypoints", "drone", "target", "storage" }
-local APP_LIST = { "home", "harita", "pusula", "konumlar", "madenci", "depo", "drone", "sistem", "hedef" }
+local SERVICE_LIST = { "net", "clock", "gps", "hive", "mapdata", "waypoints", "drone", "target", "storage", "teleport" }
+local APP_LIST = { "home", "harita", "pusula", "konumlar", "madenci", "depo", "drone", "sistem", "hedef", "teleport" }
 local TICK = 0.5
 local LOG_FILE = fs.combine(ROOT, "hata.log")
 

@@ -60,6 +60,9 @@ yazılır. Ş, Ğ, ı ise CC'den zaten `?` olarak gelir; örste bu harfleri kull
 
 ## Uzaktan kontrol (cep bilgisayarı)
 
+CepOS'ta **ISINLANMA** uygulaması bu protokolü kullanır: yerler tuş olarak listelenir, dokununca
+ışınlanılır. CepOS'u güncellemek yeter (SISTEM > `GUNCELLE`). Aşağısı kendi programını yazmak isteyenler için.
+
 Bilgisayara bir **kablosuz ya da ender modem** tak. Program açılınca bütün modemleri açar ve
 `teleport` protokolüyle rednet mesajı dinler. Bilgisayarın ID'si açılışta ekrana yazılır.
 
