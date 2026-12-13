@@ -43,7 +43,7 @@ dokununca kapanır.
 | `MADENCI TAKIP` | Hivemind ekipleri, turtle'lar ve uyarılar (salt okunur) | hive, gps, target |
 | `DEPO DURUMU` | `storage_server.lua` doluluk bilgisi | storage |
 | `DRONE` | Kargo dronu kumandası (çağır, peşime, eve, kalk/in, acil durdurma, elle kumanda) | drone, gps |
-| `ISINLANMA` | `teleport/teleport.lua` bilgisayarındaki yerler. Dokununca ışınlar; barrel'da olmayan yer gri ve basılamaz, son ışınlanılan yer sarı. İlk açılışta cihazı kendisi bulur, `CIHAZ DEGISTIR` ile başkası seçilir | teleport |
+| `ISINLANMA` | `teleport/teleport.lua` bilgisayarındaki yerler. Dokununca yeri sıraya koyar; bütün kartlar barrel'dayken gider (tek sıra, son dokunulan kalır, `SIRAYI IPTAL ET` ile boşalır). Barrel'da olmayan yer gri, sıradaki turuncu, son ışınlanılan yer sarı. İlk açılışta cihazı kendisi bulur, `CIHAZ DEGISTIR` ile başkası seçilir | teleport |
 | `SISTEM` | Cihaz bilgisi, servislerin durumu (dokununca yeniden başlar), hata kaydı, güncelleme, yeniden başlatma, kabuğa dönüş | hepsi |
 
 Gizli bir yardımcı uygulama daha var: `HEDEF SEC`. Harita ve pusula bunu açar. Seçim ortak hedef

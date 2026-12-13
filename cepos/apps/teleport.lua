@@ -1,5 +1,7 @@
 -- ISINLANMA: teleport/teleport.lua bilgisayarindaki yerleri listeler, dokununca isinlar.
--- Barrelda olmayan (ya da sistem mesgulken) yerler gri ve basilamaz. Son isinlanilan yer sari.
+-- Her yere dokunulabilir: bilgisayar secimi siraya koyar (tek sira, son dokunulan kalir) ve
+-- butun kartlar barrela donunce gonderir. Barrelda olmayan yer gri, sirada olan turuncu,
+-- son isinlanilan yer sari.
 -- Klavye: r yenile.
 local A = { name = "ISINLANMA", color = colors.brown, single = true }
 
@@ -8,6 +10,7 @@ function A.summary()
   if not T.cfg.id then return "cihaz secilmedi", colors.lightGray end
   local s = T.state
   if not s or not T.live() then return "cevap yok", colors.orange end
+  if s.queued then return "Sirada: " .. s.queued, colors.orange end
   if s.busy then return "Isinlaniyor: " .. s.busy, colors.orange end
   if s.last then return "Son: " .. s.last, colors.yellow end
   return #s.items .. " yer", colors.lightGray
@@ -41,6 +44,9 @@ function A.new()
       end
     else
       if T.pending then L:row({ UI.T(U.fit(" Gonderiliyor: " .. T.pending, W), colors.yellow) })
+      elseif s.queued then
+        L:row({ UI.T(U.fit(" Sirada: " .. s.queued, W), colors.orange) })
+        if s.waiting then L:row({ UI.T(U.fit(" (" .. s.waiting .. ")", W), colors.lightGray) }) end
       elseif s.busy then L:row({ UI.T(U.fit(" Isinlaniyor: " .. s.busy, W), colors.orange) })
       elseif s.last then L:row({ UI.T(U.fit(" Son: " .. s.last, W), colors.yellow) })
       else L:row({ UI.T(" Bir yer sec", colors.lightGray) }) end
@@ -48,22 +54,17 @@ function A.new()
       if #s.items == 0 then L:para("Barrelda contraption yok.", colors.lightGray, nil, 1) end
       for _, it in ipairs(s.items) do
         local name = tostring(it.name)
-        local ready = it.ready and not T.pending
-        local bg = ready and colors.brown or colors.gray
-        local fg = ready and colors.white or colors.lightGray
+        local here = it.here ~= false
+        local bg = here and colors.brown or colors.gray
+        local fg = here and colors.white or colors.lightGray
         if s.last == name then fg = colors.yellow end
-        local fn
-        if ready then
-          fn = function() T.go(it); OS.redraw() end
-        else
-          fn = function()
-            OS.notify(s.busy and ("Mesgul: " .. s.busy) or (name .. " barrelda degil"), colors.orange)
-          end
-        end
+        if s.queued == name then bg, fg = colors.orange, colors.black end
+        local fn = function() T.go(it); OS.redraw() end
         L:row({ UI.T(U.padr(" " .. scrollText(name, W - 2), W), fg, bg) }, fn, bg)
         L:blank()
       end
     end
+    if s and s.queued then L:button("SIRAYI IPTAL ET", colors.red, T.cancel) end
     L:button("YENILE (R)", colors.lightGray, T.refresh)
     L:button("CIHAZ DEGISTIR", colors.lightGray, openFind)
     L:draw(2, UI.H)

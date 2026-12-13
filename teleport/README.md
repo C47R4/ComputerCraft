@@ -7,8 +7,25 @@ barrel'a geri getirir. Program bu sırada düğmeleri gri yapar ve dispenser bo�
 yeni seçim almaz.
 
 Barrel'da bir kez görülen her contraption hatırlanır. Barrel'dan çıkınca (ışınlanmada ya da elle
-alınınca) listede gri olarak kalır ve basılamaz; barrel'a geri konunca yeniden basılabilir. Bu liste
-yalnız bellektedir: bilgisayar yeniden başlayınca silinir ve o an barrel'da olanlarla yeniden başlar.
+alınınca) listede gri olarak kalır. Bu liste yalnız bellektedir: bilgisayar yeniden başlayınca silinir
+ve o an barrel'da olanlarla yeniden başlar.
+
+### Sıra
+
+Tuşa basmak (ya da cepten seçmek) yeri **sıraya** koyar. Sırada tek yer olur: başka bir tuşa basılırsa
+sıradaki onunla değişir. Biri bütün tuşlara art arda bassa da makine tek seferde bir kart gönderir ve en
+son basılanı aklında tutar. Sıradaki yer ancak şunlar sağlanınca gönderilir:
+
+- şu an ışınlanma sürmüyor,
+- bilinen bütün kartlar barrel'da (biri dışarıdaysa önce o dönmeli),
+- dispenser boş.
+
+Her şey hazırsa basınca hemen gider. Sıradaki tuş altın renginde görünür, altta
+`Sirada: Ev (Maden donmedi)` gibi neyi beklediği yazar. Sırayı bilgisayarda `iptal` yazarak ya da cepte
+`SIRAYI IPTAL ET` ile boşaltabilirsin.
+
+Bir kartı elle barrel'dan alıp geri koymazsan sıradaki hiç gitmez; bilgisayarı yeniden başlatmak listeyi
+ve sırayı temizler.
 
 En son ışınlanılan yerin tuşu sarı yazılır, altta da `Son: Ev` yazar. Bu da yeniden başlayınca silinir.
 Renkler kahve/gri tonlardadır (program yalnız kendi monitörünün paletini değiştirir).
@@ -46,6 +63,7 @@ En sağlam yol contraption'ları örste isimlendirmek. Bilgisayar klavyesinden d
 | Komut | Ne yapar |
 |---|---|
 | `liste` | Numaraları gösterir |
+| `iptal` | Sıradaki seçimi iptal eder |
 | `ad 2 Maden` | 2 numaraya "Maden" adını verir (kaydedilir) |
 | `sil 2` | Verilen adı siler |
 | `cik` | Programı kapatır |
@@ -69,13 +87,15 @@ Bilgisayara bir **kablosuz ya da ender modem** tak. Program açılınca bütün 
 | Gönderilen | Cevap |
 |---|---|
 | `{t="find"}` (broadcast olabilir) | `{t="here", name="ISINLANMA"}` |
-| `{t="list"}` | `{t="list", name, busy, last, items={ {i, key, name, ready}, ... }}` |
-| `{t="go", i=2}` ya da `{t="go", name="Ev"}` ya da `{t="go", key=...}` | `{t="go", ok, name, err}` |
+| `{t="list"}` | `{t="list", name, busy, last, queued, waiting, items={ {i, key, name, here, ready}, ... }}` |
+| `{t="go", i=2}` ya da `{t="go", name="Ev"}` ya da `{t="go", key=...}` | `{t="go", ok, queued, name, err}` |
+| `{t="cancel"}` | `{t="cancel", ok=true}` |
 
-- `ready=false`: contraption barrel'da değil ya da sistem şu an meşgul.
-- `busy`: şu an ışınlanılan yerin adı. `last`: en son ışınlanılan yer.
-- `err` şunlardan biri olabilir: `mesgul`, `barrelda degil`, `boyle bir yer yok`, `dispenser dolu`,
-  `aktarilamadi`.
+- `go` yeri sıraya koyar (yukarıdaki "Sıra" bölümü). `ok=true, queued=false`: hemen gönderildi.
+  `ok=true, queued=true`: sırada bekliyor. `ok=false`: `err="boyle bir yer yok"`.
+- `here`: kart barrel'da mı. `ready`: seçilirse hemen gider mi.
+- `busy`: şu an ışınlanılan yer. `last`: en son ışınlanılan yer. `queued`: sıradaki yer,
+  `waiting`: neyi beklediği (ör. `Maden donmedi`).
 - Son 30 saniye içinde `list` ya da `go` gönderen bilgisayarlara, durum değişince istemeden de
   yeni bir `{t="list", ...}` gönderilir. Cep uygulaması ekranını bununla tazeleyebilir.
 - `name` büyük/küçük harf farkı gözetmeden eşleşir.

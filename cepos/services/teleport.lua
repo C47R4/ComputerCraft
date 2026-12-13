@@ -1,13 +1,16 @@
 -- Isinlanma baglantisi (teleport/teleport.lua ile ayni "teleport" protokolu):
 --   {t="find"} (broadcast)  -> {t="here", name}
---   {t="list"}              -> {t="list", name, busy, last, items={ {i, key, name, ready}, ... }}
---   {t="go", key=..}        -> {t="go", ok, name, err}
+--   {t="list"}              -> {t="list", name, busy, last, queued, waiting,
+--                                items={ {i, key, name, here, ready}, ... }}
+--   {t="go", key=..}        -> {t="go", ok, queued, name, err}  (queued: siraya kondu)
+--   {t="cancel"}            -> {t="cancel", ok}  (siradaki secimi iptal eder)
+--   Bilgisayar tek bir sira tutar: yeni secim eskisinin yerine gecer, kartlar donunce gider.
 --   Isinlanma bilgisayari son 30 sn'de istek gonderenlere durum degisince kendiliginden "list" yollar.
 --   Bu yuzden uygulama acikken 10 sn'de bir "list" sorulur (abonelik tazelenir).
 -- API:
 --   teleport.cfg (secili cihaz: cfg.id, cfg.name), teleport.state (son "list"), teleport.live()
 --   teleport.found[id] = ad, teleport.find(), teleport.pick(id, ad), teleport.refresh()
---   teleport.go(yer), teleport.pending (cevap beklenen yerin adi)
+--   teleport.go(yer), teleport.cancel(), teleport.pending (cevap beklenen yerin adi)
 local PROTO = "teleport"
 local CFG = "/teleport_cep.cfg"
 local ASK_EVERY = 10
@@ -46,6 +49,11 @@ function T.go(item)
   return OS.svc.net.send(T.cfg.id, { t = "go", key = item.key, name = item.name }, PROTO)
 end
 
+function T.cancel()
+  if not T.cfg.id then return false end
+  return OS.svc.net.send(T.cfg.id, { t = "cancel" }, PROTO)
+end
+
 function T.start()
   T.cfg = U.readTable(CFG) or {}
   OS.svc.net.on(PROTO, function(id, m)
@@ -62,8 +70,13 @@ function T.start()
       return OS.fg() == "teleport" or OS.fg() == "home"
     elseif m.t == "go" then
       T.pending = nil
-      if m.ok then OS.notify("Isinlaniyor: " .. tostring(m.name or "?"), colors.lime)
+      if m.ok and m.queued then OS.notify("Sirada: " .. tostring(m.name or "?"), colors.orange)
+      elseif m.ok then OS.notify("Isinlaniyor: " .. tostring(m.name or "?"), colors.lime)
       else OS.notify("Olmadi: " .. tostring(m.err or "?"), colors.red) end
+      return true
+    elseif m.t == "cancel" then
+      OS.notify("Sira iptal", colors.lightGray)
+      T.refresh()
       return true
     end
     return false
