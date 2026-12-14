@@ -16,6 +16,7 @@
 --   drone ev      -> su anki yeri ev olarak kaydet (H: eve don)
 --   drone ayar    -> ayarlari listele / degistir (drone ayar kdAtt 2)
 --   drone engel   -> optik sensorlerin yonunu ayarla (yerden mesafe, engelden kacis)
+--   drone tara    -> geo scanner denemesi (drone tara sifirla: dunya/plot sonucunu unut)
 
 local args = { ... }
 local M = {}
@@ -93,6 +94,13 @@ local DEFAULTS = {
   obstBrake = 2,        -- engel icin fren hesabi (m/s^2); kucuk = daha erken yavaslar
   obstClimb = 10,       -- engel gorunce hedef irtifa bu kadar yukari kayar (gorundukce)
   obstSpeedCap = true,  -- engel gorunmese de sensorun menzilinde durabilecegi hizi asma
+  -- Advanced Peripherals geo scanner (deneme): gemide dunyayi gorurse optik sensor gibi kullanilir
+  useGeo = true,        -- geo scanner varsa kullan
+  geoRadius = 8,        -- tarama yaricapi (8'den buyugu enerji ister, en fazla 16)
+  geoBelow = 0,         -- tarayicinin altinda drone'un kac blogu var (yer mesafesinden dusulur)
+  geoFoot = 1,          -- yer mesafesi icin tarayicinin altindaki kare (1 = 3x3 blok)
+  geoWide = 2,          -- engel icin hareket yonunde koridor yarim genisligi (blok)
+  geoUp = 2,            -- engel icin tarayicinin bu kadar ustune kadar bakilir
   winchRPM = 32,
 }
 
@@ -314,7 +322,7 @@ function M.control(cfg, st, s, cmd, dt, L)
     st.att0 = nil -- duzlesti; yeniden kalkisa kadar normal denge
   end
   -- govde egilmeye baslarsa once duzelt: kanat egimini azalt
-  -- Kanat egimi gövdeyi devirmeye calisir. Govde levelTol'u gecerse kanat egimi kisilir.
+  -- Kanat egimi govdeyi devirmeye calisir. Govde levelTol'u gecerse kanat egimi kisilir.
   -- Eskiden bu aninda yapiliyordu: egim kisilir -> govde duzelir -> egim geri gelir -> govde
   -- yine egilir... drone besik gibi sallanir, hiz da salinir. Simdi egim (suzulmus) uzerinden
   -- yavasca ayarlanir: hizli kisilir, yavas acilir; drone govdeyi duz tutabildigi en buyuk
@@ -333,7 +341,7 @@ function M.control(cfg, st, s, cmd, dt, L)
   fwdTilt, sideTilt = fwdTilt * auth, sideTilt * auth
   st.auth = auth
   local yawEff = clamp(cfg.kYaw * (yawCmd * cfg.maxYawRate - s.yawRate), -cfg.maxTilt, cfg.maxTilt)
-  -- Kanat egimi yavasca degisir: hepsi ayni yone egilince gövdeyi sallar (tiltRate).
+  -- Kanat egimi yavasca degisir: hepsi ayni yone egilince govdeyi sallar (tiltRate).
   -- Donus icin sol/sag ters yone egilir; bunlarin tepkisi birbirini goturur, hizli olabilir
   -- (yavas olursa drone donmeyi gec durdurup savrulur).
   st.tc = st.tc or { f = 0, s = 0, y = 0 }
@@ -635,7 +643,7 @@ function M.avoid(cfg, st, s, cmd)
         local free = r or (s.optR and s.optR[key]) or 15
         local room = free - cfg.obstDist
         local vlim = room > 0 and math.sqrt(2 * cfg.obstBrake * room) or 0
-        if r or cfg.obstSpeedCap then
+        if r or (cfg.obstSpeedCap and (not s.optCap or s.optCap[key])) then
           if ax == "f" then
             if cmd.speed then
               if sg > 0 then cmd.speed = math.min(cmd.speed, vlim) end
@@ -655,6 +663,68 @@ function M.avoid(cfg, st, s, cmd)
     end
   end
   return msg
+end
+
+-- Geo scanner taramasindan optik sensor gibi mesafeler.
+-- sc.list: { {x,y,z}, ... } tarayiciya gore dunya eksenlerinde (tarandigi andaki konuma gore)
+-- off: tarandigindan beri drone'un yer degistirmesi {x,y,z} (dunya), hdg: on tarafin yon acisi
+-- donus: { down=, fwd=, back=, left=, right= } (mesafe ya da false; hdg yoksa sadece down)
+function M.geoOpt(cfg, sc, off, hdg)
+  local o = { down = false }
+  local dirs
+  if hdg then
+    local h = math.rad(hdg)
+    local fx, fz = math.sin(h), math.cos(h) -- yawOf'un tersi: 0 = +Z, 90 = +X
+    local rx, rz = -fz, fx                   -- saga 90 derece
+    dirs = { fwd = { fx, fz }, back = { -fx, -fz }, right = { rx, rz }, left = { -rx, -rz } }
+    for k in pairs(dirs) do o[k] = false end
+  end
+  local ox, oy, oz = off and off.x or 0, off and off.y or 0, off and off.z or 0
+  for _, b in ipairs(sc.list) do
+    local x, y, z = b[1] - ox, b[2] - oy, b[3] - oz
+    -- yer: tarayicinin altindaki kare
+    if y < -0.5 and math.abs(x) <= cfg.geoFoot + 0.5 and math.abs(z) <= cfg.geoFoot + 0.5 then
+      local d = -y - 0.5 - cfg.geoBelow
+      if o.down == false or d < o.down then o.down = d end
+    end
+    -- engel: drone'un yuksekligindeki bloklar, hareket yonunde koridorda
+    if dirs and y >= -cfg.geoBelow - 1 and y <= cfg.geoUp then
+      for k, u in pairs(dirs) do
+        local t = x * u[1] + z * u[2]
+        if t > 0.5 and math.abs(-x * u[2] + z * u[1]) <= cfg.geoWide + 0.5 then
+          local d = t - 0.5
+          if o[k] == false or d < o[k] then o[k] = d end
+        end
+      end
+    end
+  end
+  return o
+end
+
+-- Iki taramanin ayni olup olmadigi (drone yukselmisken ayniysa tarayici dunyayi degil
+-- sadece drone'un kendi plot alanini goruyordur)
+function M.geoSame(a, b)
+  if #a.list ~= #b.list then return false end
+  local set = {}
+  for _, p in ipairs(a.list) do set[p[1] .. "," .. p[2] .. "," .. p[3] .. "," .. p[4]] = true end
+  for _, p in ipairs(b.list) do
+    if not set[p[1] .. "," .. p[2] .. "," .. p[3] .. "," .. p[4]] then return false end
+  end
+  return true
+end
+
+-- geo scanner'in scan() cevabini {x,y,z,ad} listesine cevirir (hava ve tarayicinin kendisi haric)
+local function geoList(res)
+  local list = {}
+  for _, b in pairs(res) do
+    if type(b) == "table" and type(b.x) == "number" and type(b.y) == "number" and type(b.z) == "number" then
+      local name = tostring(b.name or "?")
+      if not name:find("air", 1, true) and not (b.x == 0 and b.y == 0 and b.z == 0) then
+        list[#list + 1] = { b.x, b.y, b.z, name }
+      end
+    end
+  end
+  return list
 end
 
 local OPT_DIRS = { "asagi", "ileri", "geri", "sol", "sag" }
@@ -1007,6 +1077,8 @@ local function fly()
   local winch = wrapMotor(cfg.winch)
   if not gimbal or not altS then error("Sensorlere ulasilamiyor (avionics controller / kablo?)", 0) end
   -- optik sensorler: yon -> isimler, menzil (yon basina en kisasi)
+  local geo = cfg.useGeo and namesOfType("geoScanner")[1]
+  geo = geo and peripheral.wrap(geo) or nil
   local opticals, optR = {}, {}
   for _, o in ipairs(cfg.optical or {}) do
     if peripheral.isPresent(o.name) and OPT_VALID[o.dir] then
@@ -1113,7 +1185,23 @@ local function fly()
         if cur == nil or (d and (cur == false or d < cur)) then opt[o.dir] = d end
       end
     end
-    s.opt, s.optR = opt, optR
+    -- optik sensorler engel gorunmese de hiz siniri koyar (menzilleri biliniyor)
+    local cap = {}
+    for k in pairs(optR) do cap[k] = true end
+    -- geo scanner (sadece dunyayi gordugu dogrulandiysa)
+    local sc = st.geo
+    if sc and cfg.geoMode == "dunya" and now() - sc.t < 4 then
+      local off
+      if sc.pos and st.pos then off = { x = st.pos.x - sc.pos.x, y = 0, z = st.pos.z - sc.pos.z } end
+      if r.alt and sc.alt then off = off or { x = 0, z = 0 }; off.y = r.alt - sc.alt end
+      local g = M.geoOpt(cfg, sc, off, st.hdg)
+      opt = opt or {}
+      for k, d in pairs(g) do
+        local cur = opt[k]
+        if cur == nil or (d and (cur == false or d < cur)) then opt[k] = d end
+      end
+    end
+    s.opt, s.optR, s.optCap = opt, optR, cap
     -- kanat acilari her karede yeniden yazilir; okunamayan kanadin motoru durur
     -- (eski aciyla surulurse kanat donmeye devam ederdi)
     local tn = now()
@@ -1405,6 +1493,10 @@ local function fly()
       end
       line("Optik: " .. table.concat(p, "  "))
     end
+    if geo then
+      line(string.format("Geo: %s, %s", ({ dunya = "dunya", plot = "plot (kapali)" })[cfg.geoMode or ""] or "denenecek",
+        st.geoErr and ("hata " .. st.geoErr:sub(1, 20)) or (st.geo and (#st.geo.list .. " blok") or "taraniyor")))
+    end
     if st.pos then
       line(string.format("Konum %d %d %d (%s) yon %s", round(st.pos.x), round(st.pos.y), round(st.pos.z),
         st.posSrc or "?", st.hdg and tostring(round(st.hdg)) or "?"))
@@ -1457,6 +1549,36 @@ local function fly()
         st.hdg = hdg
       end
       sleep(0.2)
+    end
+  end
+
+  -- geo scanner: ayri dongude tarar (her tarama bir tick bekletir, arada bekleme suresi var).
+  -- Ilk kez: yerdeyken bir tarama, drone 2+ blok yukselince bir tarama daha. Ikisi ayniysa
+  -- tarayici plot alanini (drone'un kendisini) goruyordur: kullanilmaz.
+  local function geoLoop()
+    if not geo then while true do sleep(3600) end end
+    local groundScan
+    while true do
+      local ok, res, err = pcall(geo.scan, cfg.geoRadius)
+      if ok and type(res) == "table" then
+        local sc = { t = now(), alt = s.alt, list = geoList(res),
+          pos = st.pos and { x = st.pos.x, z = st.pos.z } or nil }
+        st.geo, st.geoErr = sc, nil
+        local onGround = not st.armed or st.takeoff ~= false
+        if onGround then
+          if #sc.list > 0 then groundScan = sc end
+        elseif groundScan and sc.alt and groundScan.alt and sc.alt - groundScan.alt >= 2 then
+          local same = M.geoSame(groundScan, sc)
+          local mode = same and "plot" or "dunya"
+          msg = same and string.format("Geo: sadece drone'u goruyor (%d blok), kullanilmiyor", #sc.list)
+            or string.format("Geo: dunyayi goruyor (yerde %d, simdi %d blok), aktif", #groundScan.list, #sc.list)
+          if cfg.geoMode ~= mode then cfg.geoMode = mode; saveTable(CFG_PATH, cfg) end
+          groundScan = nil
+        end
+      else
+        st.geoErr = tostring(ok and err or res)
+      end
+      sleep(0.5) -- bekleme suresi dolmadiysa scan hata verir, tekrar denenir
     end
   end
 
@@ -1605,7 +1727,7 @@ local function fly()
   os.pullEvent = os.pullEventRaw
   local crashErr
   while true do
-    local ok, err = pcall(parallel.waitForAny, inputLoop, controlLoop, posLoop)
+    local ok, err = pcall(parallel.waitForAny, inputLoop, controlLoop, posLoop, geoLoop)
     if ok then break end
     -- program hatasi: havadaysa drone'u birakma, dongulere kaldigi yerden devam et
     pcall(function()
@@ -1751,6 +1873,36 @@ elseif args[1] == "sifirla" then trim()
 elseif args[1] == "konum" then locateCmd(false)
 elseif args[1] == "ev" then locateCmd(true)
 elseif args[1] == "ayar" then tuneCmd(args[2], args[3])
+elseif args[1] == "tara" then
+  -- geo scanner denemesi: bir kez tarar, ozet yazar, listeyi /geoscan.txt'e kaydeder
+  local cfg = loadCfg()
+  if args[2] == "sifirla" then
+    cfg.geoMode = nil; saveTable(CFG_PATH, cfg)
+    print("Geo sonucu silindi; sonraki kalkista yeniden denenir.")
+    return
+  end
+  local n = namesOfType("geoScanner")[1]
+  if not n then error("Geo scanner bulunamadi (bilgisayara degiyor mu?)", 0) end
+  local r = tonumber(args[2]) or cfg.geoRadius
+  local res, err = peripheral.call(n, "scan", r)
+  if type(res) ~= "table" then error("Tarama olmadi: " .. tostring(err) .. " (2 sn bekleyip tekrar)", 0) end
+  local list = geoList(res)
+  local f = fs.open("/geoscan.txt", "w")
+  local names, below, minY, maxY = {}, false, 99, -99
+  for _, b in ipairs(list) do
+    f.writeLine(string.format("%d %d %d %s", b[1], b[2], b[3], b[4]))
+    names[b[4]] = (names[b[4]] or 0) + 1
+    minY, maxY = math.min(minY, b[2]), math.max(maxY, b[2])
+    if b[1] == 0 and b[3] == 0 and b[2] < 0 and (not below or b[2] > below[2]) then below = b end
+  end
+  f.close()
+  print(string.format("%s: yaricap %d, %d blok (hava haric), y %d..%d", n, r, #list, minY, maxY))
+  print("Tam alti: " .. (below and string.format("%d blok asagida %s", -below[2], below[4]) or "bos"))
+  local top = {}
+  for k, v in pairs(names) do top[#top + 1] = { k, v } end
+  table.sort(top, function(a, b) return a[2] > b[2] end)
+  for i = 1, math.min(6, #top) do print(string.format("  %4d %s", top[i][2], top[i][1])) end
+  print("Liste: /geoscan.txt  Simdiki sonuc: " .. (cfg.geoMode or "denenmedi"))
 elseif args[1] == "engel" then
   local state = loadTable(STATE_PATH) or {}
   if state.armed then error("Drone ucuyor; once inin.", 0) end

@@ -44,6 +44,7 @@ her motorun çıkışına Create'in **Rotation Speed Controller**'ı konur:
 | 2 × Velocity Sensor (biri ileri, biri yan eksende) | Tuşu bırakınca drone yerinde durur; yoksa rüzgârda kayar | şiddetle önerilir |
 | **Ender modem** (bilgisayara, pod'lara, cep bilgisayarına) | Kumanda ve pod bağlantısı. Gemideki bilgisayarlar uzak "plot" koordinatlarında durduğu için normal kablosuz modemin menzili yetmeyebilir | kumanda için evet |
 | Navigation Table (oku drone'un önüne bakacak) + mıknatıs pusula / harita | Otopilot: hedefe uç, in | isteğe bağlı |
+| Geo Scanner (Advanced Peripherals) | Optik sensör yerine deneme. Aşağıya bakın | isteğe bağlı |
 | **Optical Sensor** (Create Aeronautics) ×1–5 | Biri aşağı bakar: yerden mesafe. İleri (ve isterseniz geri/sol/sağ) bakanlar: dağa, ağaca, binaya çarpmadan yavaşlar ve yükselir. Aşağıya bakın | önerilir |
 | Rope Winch + motor (creative ya da elektrik motoru + speed controller) | Kargo halatı indir/topla | isteğe bağlı |
 
@@ -218,20 +219,31 @@ mesafeyi verir. Uçan gemide de dünyadaki gerçek blokları görür.
 - Uçuş ekranında `Optik: Yer 7  On -` satırı görünür (`-` = bir şey görmüyor).
 - Dağ gibi yüksek bir duvarın önünde drone durup duvarın tepesine kadar yükselir; bu uzun sürebilir.
 
-### Geo Scanner neden kullanılmadı
+### Geo Scanner (deneme)
 
-Advanced Peripherals'ın **Geo Scanner**'ı kendi bulunduğu bloğun etrafını tarar. Gemideki bilgisayar
-ve yanındaki bloklar dünyada değil, uzaktaki "plot" alanında durur (GPS'in yanlış konum vermesinin
-sebebi de bu). Bu yüzden drone üstündeki geo scanner büyük ihtimalle sadece drone'un kendi
-bloklarını görür, altındaki araziyi görmez. CC: Sable modunda da bunu düzelten bir şey yok.
-Ayrıca tarama 2 sn'de bir yapılabiliyor ve menzili 8–16 blok; hızlı uçan drone için yavaş.
+Advanced Peripherals'ın **Geo Scanner**'ı da kullanılabilir. Gemideki bilgisayar uzaktaki "plot"
+alanında durduğu için tarayıcı araziyi değil sadece drone'un kendi bloklarını görüyor olabilir.
+Bu oyunda denenmedi. Program bunu kendisi anlar:
 
-Denemek isterseniz drone havadayken bilgisayarında:
-```
-lua
-#peripheral.find("geoScanner").scan(8)
-```
-Sayı drone'un kendi blok sayısı kadar küçükse plot alanını tarıyordur.
+- Geo scanner'ı drone bilgisayarına (ya da Avionics Controller'ın gördüğü gövdeye) koyun. Kurulum
+  gerekmez, `drone` açılınca bulunur.
+- Drone yerdeyken bir kez tarar. Kalkıp 2+ blok yükselince bir kez daha tarar.
+  - İki tarama **aynıysa** tarayıcı plot alanını görüyordur. Ekranda
+    `Geo: sadece drone'u goruyor, kullanilmiyor` yazar ve kullanılmaz.
+  - **Farklıysa** dünyayı görüyordur. `Geo: dunyayi goruyor ..., aktif` yazar. O andan sonra tarama
+    sonuçları optik sensör gibi kullanılır: altındaki 3x3 kareden yere olan mesafe, gidilen yöndeki
+    bloklardan engel mesafesi. Yönü bilmesi gerekir (CC: Sable ya da uçarken rotadan öğrenilen yön).
+- Sonuç kaydedilir ve her kalkışta yeniden denenir. Uçuş ekranında `Geo:` satırı durumu gösterir.
+- Elle deneme: `drone tara` bir kez tarar. Blok sayısını, tam altındaki ilk bloğu ve en çok
+  görülen blokları yazar, listeyi `/geoscan.txt`'e kaydeder. Drone'u farklı yerlere götürüp tekrar
+  çalıştırın. Sonuç hep aynıysa plot alanını görüyordur. `drone tara 12` daha geniş tarar.
+  `drone tara sifirla` kaydedilen sonucu siler.
+- Sınırlar: tarama yarıçapı 8'dir. 16'ya kadar çıkar ama enerji ister. İki tarama arasında birkaç saniye beklemek gerekir.
+  Tarama arasında drone'un ne kadar yer değiştirdiği hesaba katılır ama yeni giren engeller
+  ancak sonraki taramada görülür. Bu yüzden hızlı uçuşta engeli geç görür. Geo scanner hız
+  sınırı koymaz (`obstSpeedCap` sadece optik sensörde çalışır). Engel görünce yavaşlar ve yükselir.
+- Ayarlar: `useGeo`, `geoRadius`, `geoBelow` (tarayıcının altında drone'un kaç bloğu var),
+  `geoFoot`, `geoWide`, `geoUp`. Aşağıdaki tabloda.
 
 ## Nasıl çalışır
 
@@ -314,6 +326,12 @@ drone ayar kdAtt varsayilan
 | `obstDist` | 8 | Hareket yönündeki engele bundan fazla yaklaşmaz (blok) |
 | `obstBrake` | 2 | Engel için fren hesabı (m/s²). Küçültürseniz daha erken yavaşlar |
 | `obstClimb` | 10 | Engel göründükçe hedef irtifa sürekli bu kadar yukarıda tutulur |
+| `useGeo` | true | Geo scanner varsa kullan (dünyayı gördüğü doğrulanınca) |
+| `geoRadius` | 8 | Tarama yarıçapı. 8'den büyüğü enerji ister, en fazla 16 |
+| `geoBelow` | 0 | Tarayıcının altında drone'un kaç bloğu var. Yer mesafesinden düşülür |
+| `geoFoot` | 1 | Yer mesafesi için tarayıcının altındaki kare (1 = 3x3) |
+| `geoWide` | 2 | Engel için gidilen yöndeki koridorun yarım genişliği |
+| `geoUp` | 2 | Engel için tarayıcının bu kadar üstüne kadar bakılır |
 | `obstSpeedCap` | true | Engel görünmese de sensör menzilinde durabileceği hızdan hızlı gitmez. `false`: sadece engel görünce yavaşlar (hızlı gider ama çarpabilir) |
 
 ## Uçuş kaydı (ayar yapmak için)
