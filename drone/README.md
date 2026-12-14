@@ -44,6 +44,7 @@ her motorun çıkışına Create'in **Rotation Speed Controller**'ı konur:
 | 2 × Velocity Sensor (biri ileri, biri yan eksende) | Tuşu bırakınca drone yerinde durur; yoksa rüzgârda kayar | şiddetle önerilir |
 | **Ender modem** (bilgisayara, pod'lara, cep bilgisayarına) | Kumanda ve pod bağlantısı. Gemideki bilgisayarlar uzak "plot" koordinatlarında durduğu için normal kablosuz modemin menzili yetmeyebilir | kumanda için evet |
 | Navigation Table (oku drone'un önüne bakacak) + mıknatıs pusula / harita | Otopilot: hedefe uç, in | isteğe bağlı |
+| **Optical Sensor** (Create Aeronautics) ×1–5 | Biri aşağı bakar: yerden mesafe. İleri (ve isterseniz geri/sol/sağ) bakanlar: dağa, ağaca, binaya çarpmadan yavaşlar ve yükselir. Aşağıya bakın | önerilir |
 | Rope Winch + motor (creative ya da elektrik motoru + speed controller) | Kargo halatı indir/topla | isteğe bağlı |
 
 ### Hız motoru kanadın üstündeyse: pod bilgisayarı
@@ -184,9 +185,53 @@ navigation table'dan ya da uçarken gittiği rotadan bulunur.
 - **Chunk yükleme:** Drone uzağa giderken yüklü olmayan bölgelere girer. Bilgisayarı durursa
   drone havada kalır/düşer. Dronun evinin ve yolunun yüklü kalması gerekir (sunucunun chunk
   yükleme modu / chunk loader). Bilgisayar yeniden açılırsa yolculuğa kaldığı yerden devam eder.
-- **Engeller:** Drone yolda engel görmez; dağlık bölgede `travelAltMin`'i (örn. 150) yükseltin.
+- **Engeller:** Optik sensör yoksa drone yolda engel görmez; o zaman dağlık bölgede `travelAltMin`'i
+  (örn. 150) yükseltin. Optik sensörle ilgili aşağıdaki bölüme bakın.
 - **Ender modem:** Cep kumandası ve drone'da ender modem olmalı (normal modemin menzili yetmez).
 - Önce kısa mesafede deneyin.
+
+## Yerden mesafe ve engelden kaçış (optik sensör)
+
+Create Aeronautics'in **Optical Sensor**'ü baktığı yöne bir ışın atar ve çarptığı bloğa olan
+mesafeyi verir. Uçan gemide de dünyadaki gerçek blokları görür.
+
+- **Aşağı bakan sensör:** uçarken yer `groundMin` (5) bloktan yakınsa drone yükselir. Elle
+  kumandada, takipte ve yolculukta hep çalışır. Yükselen bir yamaca doğru uçarken drone da
+  yükselir. Alçalan arazide kendiliğinden alçalmaz, olduğu irtifada kalır. İniş (T / varış) ve
+  Shift ile alçalma bu sınırı yok sayar.
+- **İleri bakan sensör** (geri / sol / sağ da olur): drone o yöne giderken
+  - önünde engel görürse yavaşlar, engele `obstDist` (8) bloktan fazla yaklaşmaz ve engel
+    görünmez olana kadar yükselir. Yolculukta seyir irtifası da o kadar yükselir, dağı aşınca
+    hemen geri alçalmaz.
+  - engel görmese de, sensörün menzili içinde durabileceği hızdan hızlı gitmez (`obstSpeedCap`).
+- **Menzil önemli.** Sensörün menzili sunucu ayarıyla sınırlıdır: `simulated-server.toml` içinde
+  `optical_sensor_max_range`, varsayılanı **15**. 15 blokla drone en fazla ~6 m/s gider (fren mesafesi
+  yetmez). Tek oyunculu dünyada bu ayarı büyütün: 64 → ~14 m/s, 128 → ~21 m/s. Program sensörün
+  menzilini kendisi en büyük değere çeker.
+- Sensörler gövdeye sabittir. Gövde hep düz kaldığı için (`levelBody`) ışın uçarken de yatay/dik kalır.
+- Işın drone'un kendi bloklarına (pervane, ayak, vinç halatındaki kargo) çarpmamalı. Sensörü gövdenin
+  dış yüzüne, önü açık olacak şekilde koyun.
+- Kurulum: sensörleri Avionics Controller'ın gördüğü gövdeye koyun, sonra drone yerdeyken
+  `drone engel` (ya da `drone setup`'ın sonunda sorulur). Her sensör için o anki okumayı gösterir ve
+  "govdeye gore nereye bakiyor" diye sorar: `asagi`, `ileri`, `geri`, `sol`, `sag`, `yok`. Hangisi
+  olduğunu bulmak için sensörün önüne blok koyup `o` ile tekrar okuyun.
+- Uçuş ekranında `Optik: Yer 7  On -` satırı görünür (`-` = bir şey görmüyor).
+- Dağ gibi yüksek bir duvarın önünde drone durup duvarın tepesine kadar yükselir; bu uzun sürebilir.
+
+### Geo Scanner neden kullanılmadı
+
+Advanced Peripherals'ın **Geo Scanner**'ı kendi bulunduğu bloğun etrafını tarar. Gemideki bilgisayar
+ve yanındaki bloklar dünyada değil, uzaktaki "plot" alanında durur (GPS'in yanlış konum vermesinin
+sebebi de bu). Bu yüzden drone üstündeki geo scanner büyük ihtimalle sadece drone'un kendi
+bloklarını görür, altındaki araziyi görmez. CC: Sable modunda da bunu düzelten bir şey yok.
+Ayrıca tarama 2 sn'de bir yapılabiliyor ve menzili 8–16 blok; hızlı uçan drone için yavaş.
+
+Denemek isterseniz drone havadayken bilgisayarında:
+```
+lua
+#peripheral.find("geoScanner").scan(8)
+```
+Sayı drone'un kendi blok sayısı kadar küçükse plot alanını tarıyordur.
 
 ## Nasıl çalışır
 
@@ -265,6 +310,11 @@ drone ayar kdAtt varsayilan
 | `followArrive` | 3 | Takip noktasına bu kadar yaklaşınca durur |
 | `followFar` | 48 | Oyuncu bundan uzaktaysa seyir irtifasında yaklaşır |
 | `followTimeout` | 15 | Oyuncunun konumu bu kadar sn gelmezse havada bekler |
+| `groundMin` | 5 | Aşağı bakan optik sensör yeri bundan yakın görürse yükselir (blok) |
+| `obstDist` | 8 | Hareket yönündeki engele bundan fazla yaklaşmaz (blok) |
+| `obstBrake` | 2 | Engel için fren hesabı (m/s²). Küçültürseniz daha erken yavaşlar |
+| `obstClimb` | 10 | Engel göründükçe hedef irtifa sürekli bu kadar yukarıda tutulur |
+| `obstSpeedCap` | true | Engel görünmese de sensör menzilinde durabileceği hızdan hızlı gitmez. `false`: sadece engel görünce yavaşlar (hızlı gider ama çarpabilir) |
 
 ## Uçuş kaydı (ayar yapmak için)
 

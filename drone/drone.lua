@@ -15,6 +15,7 @@
 --   drone konum   -> dronun dunyadaki konumunu okuyabiliyor mu? (cagirma icin gerekli)
 --   drone ev      -> su anki yeri ev olarak kaydet (H: eve don)
 --   drone ayar    -> ayarlari listele / degistir (drone ayar kdAtt 2)
+--   drone engel   -> optik sensorlerin yonunu ayarla (yerden mesafe, engelden kacis)
 
 local args = { ... }
 local M = {}
@@ -86,6 +87,12 @@ local DEFAULTS = {
   followFar = 48,       -- bundan uzaktaysa seyir irtifasinda yaklasir
   followTimeout = 15,   -- bu kadar sn oyuncunun konumu gelmezse oldugu yerde bekler
   useNavHeading = true, -- yon icin navigation table getHeading kullan
+  -- optik sensor (Create Aeronautics Optical Sensor): yerden mesafe ve engelden kacis
+  groundMin = 5,        -- asagi bakan sensor yeri bundan yakin gorurse yukselir (blok)
+  obstDist = 8,         -- hareket yonundeki engele bundan fazla yaklasmaz (blok)
+  obstBrake = 2,        -- engel icin fren hesabi (m/s^2); kucuk = daha erken yavaslar
+  obstClimb = 10,       -- engel gorunce hedef irtifa bu kadar yukari kayar (gorundukce)
+  obstSpeedCap = true,  -- engel gorunmese de sensorun menzilinde durabilecegi hizi asma
   winchRPM = 32,
 }
 
@@ -595,6 +602,65 @@ function M.travel(cfg, st, s, cmd, tnow)
   return m or msg, false
 end
 
+-- Optik sensorlerle yerden mesafe ve engelden kacis (M.travel / otopilottan sonra cagrilir).
+-- s.opt[yon]: mesafe (blok), false (sensor bir sey gormuyor) veya nil (sensor yok).
+-- yonler govdeye gore: down, fwd, back, left, right. s.optR[yon]: sensorun menzili.
+-- cmd'yi (hiz siniri, tirmanma) ve st.altHold'u degistirir; donus: ekran mesaji veya nil
+function M.avoid(cfg, st, s, cmd)
+  local o = s.opt
+  if not o or not st.armed or st.mode == "land" or st.takeoff ~= false then return nil end
+  local msg
+  local function raise(want)
+    -- yukari: elle alcalma (Shift) varken zorlamaz; yolculukta seyir irtifasi da yukselir
+    if cmd.up ~= 0 then return end
+    if not st.altHold or st.altHold < want then st.altHold = want end
+    cmd.climb = math.max(cmd.climb or cfg.maxClimb, cfg.travelClimb)
+    local g = st.goal
+    if st.mode == "travel" and g and g.cruise and g.cruise < want then g.cruise = want end
+  end
+  -- 1) yer: asagidaki sensor yeri groundMin'den yakin goruyorsa yuksel
+  if o.down and o.down < cfg.groundMin then
+    raise(s.alt + (cfg.groundMin - o.down) + 0.5)
+    msg = string.format("Yere yakin (%.1f blok), yukseliyor", o.down)
+  end
+  -- 2) hareket yonundeki engel: durabilecegi hizi asma, engel gorunurse yuksel
+  local DIRS = { { "fwd", "f", 1 }, { "back", "f", -1 }, { "right", "s", 1 }, { "left", "s", -1 } }
+  for _, dd in ipairs(DIRS) do
+    local key, ax, sg = dd[1], dd[2], dd[3]
+    local r = o[key]
+    if r ~= nil then
+      local v = ((ax == "f" and s.vf or s.vs) or 0) * sg
+      local want = ax == "f" and (cmd.speed or cmd.fwd * cfg.maxSpeed) or cmd.side * cfg.maxSpeed
+      if want * sg > 0 or v > 1 then
+        local free = r or (s.optR and s.optR[key]) or 15
+        local room = free - cfg.obstDist
+        local vlim = room > 0 and math.sqrt(2 * cfg.obstBrake * room) or 0
+        if r or cfg.obstSpeedCap then
+          if ax == "f" then
+            if cmd.speed then
+              if sg > 0 then cmd.speed = math.min(cmd.speed, vlim) end
+            elseif sg > 0 then cmd.fwd = math.min(cmd.fwd, vlim / cfg.maxSpeed)
+            else cmd.fwd = math.max(cmd.fwd, -vlim / cfg.maxSpeed) end
+            -- hiz hedefi en az obstBrake'ten hizli dussun (plan bununla yapildi)
+            cmd.brake = math.max(cmd.brake or cfg.accel, cfg.obstBrake * 1.5)
+          elseif sg > 0 then cmd.side = math.min(cmd.side, vlim / cfg.maxSpeed)
+          else cmd.side = math.max(cmd.side, -vlim / cfg.maxSpeed) end
+        end
+        if r then
+          raise(s.alt + cfg.obstClimb)
+          msg = string.format("Engel (%s) %d blok: %s", ({ fwd = "onde", back = "arkada", left = "solda", right = "sagda" })[key],
+            round(r), room > 0 and "yavasliyor, yukseliyor" or "durdu, yukseliyor")
+        end
+      end
+    end
+  end
+  return msg
+end
+
+local OPT_DIRS = { "asagi", "ileri", "geri", "sol", "sag" }
+local OPT_KEY = { asagi = "down", ileri = "fwd", geri = "back", sol = "left", sag = "right" }
+local OPT_VALID = { down = true, fwd = true, back = true, left = true, right = true }
+
 -- ---------------------------------------------------------------- kurulum
 -- Satir okur. anim verilirse cevap gelene kadar arka planda calisir
 -- (ornegin motoru duzenli araliklarla cevirir, boylece bakmaya vakit olur).
@@ -661,6 +727,58 @@ local function wrapMotor(name)
 end
 local function setRPM(name, rpm) peripheral.call(name, motorFn(name), round(rpm)) end
 local function angleOf(name) return peripheral.call(name, "getTargetAngle") end
+
+-- Optik sensor: menzili sunucunun izin verdigi en buyuk degere cek, okunani dondur.
+-- (Sunucu ayari: simulated-server.toml -> optical_sensor_max_range, varsayilan 15)
+local function opticalMaxRange(name)
+  pcall(peripheral.call, name, "setRange", 4096)
+  local ok, r = pcall(peripheral.call, name, "getRange")
+  return ok and type(r) == "number" and r or nil
+end
+local function opticalRead(name)
+  local ok, hit = pcall(peripheral.call, name, "hasHit")
+  if not ok then return nil end
+  if not hit then return false end
+  local ok2, d = pcall(peripheral.call, name, "getDistance")
+  return ok2 and type(d) == "number" and d or nil
+end
+
+-- Optik sensorlerin govdeye gore hangi yone baktigini sorar (cfg.optical)
+local function setupOptical(cfg)
+  local names = namesOfType("optical_sensor")
+  cfg.optical = {}
+  print("")
+  if #names == 0 then
+    print("Optik sensor yok (yerden mesafe / engel kacisi kapali).")
+    return
+  end
+  print("Optik sensorler: asagi bakan yerden mesafeyi tutar, ileri/geri/sol/sag bakanlar")
+  print("engel gorunce drone'u yavaslatip yukseltir. Sensorun onune blok koyup 'o' ile")
+  print("okuyarak hangisi oldugunu bulabilirsiniz.")
+  for _, n in ipairs(names) do
+    local r = opticalMaxRange(n)
+    while true do
+      local d = opticalRead(n)
+      print(string.format("%s: %s (menzil %s)", n, d == nil and "okunamadi" or (d and string.format("%.1f blok", d) or "bos"),
+        r and tostring(r) or "?"))
+      local opts = { "o", "yok" }
+      for i, k in ipairs(OPT_DIRS) do table.insert(opts, i, k) end
+      local a = askChoice("  Govdeye gore nereye bakiyor", opts, "o")
+      if a ~= "o" then
+        if a ~= "yok" then cfg.optical[#cfg.optical + 1] = { name = n, dir = OPT_KEY[a] } end
+        break
+      end
+    end
+  end
+  for _, n in ipairs(names) do
+    local r = opticalMaxRange(n)
+    if r and r < 32 then
+      print("Not: menzil " .. r .. " blok. Hizli ucusta engeli gec gorur; drone bu yuzden yavaslar.")
+      print("  Sunucu ayarinda optical_sensor_max_range'i buyutun (ornek 96).")
+      break
+    end
+  end
+end
 
 local function setup()
   term.clear(); term.setCursorPos(1, 1)
@@ -846,6 +964,8 @@ local function setup()
     end
   end
 
+  setupOptical(cfg)
+
   cfg.winch = nil
   for _, m in ipairs(leftover) do
     if askYes(m .. " vinc (halat) motoru mu?", false) then cfg.winch = m; break end
@@ -886,6 +1006,15 @@ local function fly()
   local velS = cfg.velS and wrap(cfg.velS.name)
   local winch = wrapMotor(cfg.winch)
   if not gimbal or not altS then error("Sensorlere ulasilamiyor (avionics controller / kablo?)", 0) end
+  -- optik sensorler: yon -> isimler, menzil (yon basina en kisasi)
+  local opticals, optR = {}, {}
+  for _, o in ipairs(cfg.optical or {}) do
+    if peripheral.isPresent(o.name) and OPT_VALID[o.dir] then
+      opticals[#opticals + 1] = o
+      local r = opticalMaxRange(o.name)
+      if r then optR[o.dir] = math.min(optR[o.dir] or r, r) end
+    end
+  end
   local rt = {}
   for _, k in ipairs(ORDER) do
     local c = cfg.corners[k]
@@ -970,8 +1099,21 @@ local function fly()
         end
       end
     end
+    local optD = {}
+    for i, o in ipairs(opticals) do jobs[#jobs + 1] = function() optD[i] = opticalRead(o.name) end end
     for _, j in ipairs(extra or {}) do jobs[#jobs + 1] = j end
     parallel.waitForAll(table.unpack(jobs))
+    -- ayni yondeki sensorlerin en yakini; okunamayan sensor yok sayilir
+    local opt
+    for i, o in ipairs(opticals) do
+      local d = optD[i]
+      if d ~= nil then
+        opt = opt or {}
+        local cur = opt[o.dir]
+        if cur == nil or (d and (cur == false or d < cur)) then opt[o.dir] = d end
+      end
+    end
+    s.opt, s.optR = opt, optR
     -- kanat acilari her karede yeniden yazilir; okunamayan kanadin motoru durur
     -- (eski aciyla surulurse kanat donmeye devam ederdi)
     local tn = now()
@@ -1012,7 +1154,7 @@ local function fly()
   local logF, logN, logT0 = nil, 0, 0
   local LOG_COLS = "t,mode,armed,alt,altHold,vz,vzSp,pitch,roll,pitchRate,rollRate,yawRate,vf,vs," ..
     "cFwd,cSide,cUp,cYaw,cSpeed,coll,iz,ip,ir,auth,hover,ffF," ..
-    "rpmFL,rpmFR,rpmBL,rpmBR,tiltFL,tiltFR,tiltBL,tiltBR,angFL,angFR,angBL,angBR,goalDist,hdg,loopMs,gyroP,gyroR,trimP,trimR,dragK,ffS"
+    "rpmFL,rpmFR,rpmBL,rpmBR,tiltFL,tiltFR,tiltBL,tiltBR,angFL,angFR,angBL,angBR,goalDist,hdg,loopMs,gyroP,gyroR,trimP,trimR,dragK,ffS,gnd,obstF"
   local function logStop(why, keep)
     if logF then logF.close(); logF = nil; msg = "Kayit bitti (" .. logN .. " satir) " .. (why or "") end
     if not keep then st.logging = false end
@@ -1065,6 +1207,7 @@ local function fly()
     row[#row + 1] = f(gp and gp.ok and s.gp and s.gp * gp.k or nil); row[#row + 1] = f(gr and gr.ok and s.gr and s.gr * gr.k or nil)
     row[#row + 1] = f(cfg.trimP); row[#row + 1] = f(cfg.trimR)
     row[#row + 1] = string.format("%.3f", cfg.dragK or 0); row[#row + 1] = f(cfg.ffS)
+    row[#row + 1] = f(s.opt and s.opt.down or nil); row[#row + 1] = f(s.opt and s.opt.fwd or nil)
     logF.writeLine(table.concat(row, ","))
     logN = logN + 1
     if logN % 20 == 0 then
@@ -1254,6 +1397,14 @@ local function fly()
     line(string.format("Denge on/arka %+d sag/sol %+d RPM  sonum:%s", round(st.ip or 0), round(st.ir or 0),
       st.gyroUsed and "gyro" or "aci farki"))
     if s.nav then line(string.format("Hedef %.0fm yon %+.0f", s.nav.dist, s.nav.bearing)) end
+    if s.opt then
+      local p = {}
+      for _, d in ipairs({ { "down", "Yer" }, { "fwd", "On" }, { "back", "Arka" }, { "left", "Sol" }, { "right", "Sag" } }) do
+        local v = s.opt[d[1]]
+        if v ~= nil then p[#p + 1] = d[2] .. " " .. (v and string.format("%.0f", v) or "-") end
+      end
+      line("Optik: " .. table.concat(p, "  "))
+    end
     if st.pos then
       line(string.format("Konum %d %d %d (%s) yon %s", round(st.pos.x), round(st.pos.y), round(st.pos.z),
         st.posSrc or "?", st.hdg and tostring(round(st.hdg)) or "?"))
@@ -1364,6 +1515,10 @@ local function fly()
           end
         end
 
+        -- optik sensor: yerden mesafe, engelden kacis
+        local am = M.avoid(cfg, st, s, cmd)
+        if am then msg = am end
+
         out = M.control(cfg, st, s, cmd, dt, L)
         primed = true
         if st.tipAbort then
@@ -1432,6 +1587,7 @@ local function fly()
       if modem and t - telT > 0.25 then
         telT = t
         local tel = { t = "tel", name = cfg.name, armed = st.armed, mode = st.mode, alt = s.alt, vz = s.vz,
+          gnd = s.opt and s.opt.down or nil,
           vf = s.vf, vs = s.vs, pitch = s.pitch, roll = s.roll, hold = st.altHold, msg = msg,
           dist = (st.mode == "travel" and st.goalDist) or (s.nav and s.nav.dist), rpm = out.rpm,
           pos = st.pos, goal = st.mode == "travel" and st.goal and st.goal.kind or nil }
@@ -1595,4 +1751,11 @@ elseif args[1] == "sifirla" then trim()
 elseif args[1] == "konum" then locateCmd(false)
 elseif args[1] == "ev" then locateCmd(true)
 elseif args[1] == "ayar" then tuneCmd(args[2], args[3])
+elseif args[1] == "engel" then
+  local state = loadTable(STATE_PATH) or {}
+  if state.armed then error("Drone ucuyor; once inin.", 0) end
+  local cfg = loadCfg()
+  setupOptical(cfg)
+  if not saveTable(CFG_PATH, cfg) then error("Kaydedilemedi (disk dolu?)", 0) end
+  print(#cfg.optical .. " optik sensor kaydedildi.")
 else fly() end
